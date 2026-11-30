@@ -23,10 +23,11 @@ export function readRoleBackups(value) {
 
 export function roleBackup(selections, profileKey, section, role, catalog) {
   const choice = selections?.profiles?.[profileKey]?.[section]?.[role] ?? '';
+  const runtimeEffect = section === 'primary' ? 'selection-only' : 'config-models';
   if (typeof choice === 'object') {
     return {
       alias: '', provider: choice.provider, model: choice.provider + '/' + choice.model,
-      thinking: choice.thinking, runtimeEffect: 'selection-only',
+      thinking: choice.thinking, runtimeEffect,
     };
   }
   const alias = choice;
@@ -34,7 +35,7 @@ export function roleBackup(selections, profileKey, section, role, catalog) {
   return {
     alias: alias || '', model: definition?.model ?? alias ?? '',
     thinking: definition?.reasoning ?? definition?.variant ?? '',
-    runtimeEffect: 'selection-only',
+    runtimeEffect,
   };
 }
 

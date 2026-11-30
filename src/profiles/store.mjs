@@ -34,7 +34,7 @@ import {
   isPlainObject, memoryFingerprint, mergeProfileLayerIntoActiveScopes, migrateReviewerKeys,
   readConfig, readCompactionSummarizer, readMainOverride, reflectionMemoryFingerprint, removeNullModelProfile,
   resolveMainDefaults, selectionState, setCompactionSummarizer, setMainLayerOverride,
-  setModelProfileSelection, setProfileLayerModel, stripEngineSectionAlias,
+  setModelProfileSelection, setProfileLayerModel, setProfileLayerRoleBackup, stripEngineSectionAlias,
   syncStable500RoleModels,
 } from './merge.mjs';
 import {
@@ -1505,6 +1505,30 @@ export function openProfilesStore(options = {}) {
           if (!valid.ok) return refusal(valid.code, 'This backup is not served by every required home.');
         }
         setRoleBackup({ selections: context.roleBackups, profileKey, section: change.section, role: change.role, alias: change.alias, selection });
+        if (change.section === 'agents' || change.section === 'categories') {
+          let backupAlias = '';
+          let fullBackupModel = '';
+          if (direct) {
+            fullBackupModel = getFullModelId(change.provider, change.model);
+            backupAlias = getOrCreateCatalogAlias({
+              catalog, provider: change.provider, model: fullBackupModel, reasoning: change.thinking,
+            }).alias;
+          } else {
+            backupAlias = change.alias ?? '';
+          }
+          const updated = setProfileLayerRoleBackup({
+            config,
+            profileKey,
+            section: change.section,
+            role: change.role,
+            alias: backupAlias,
+            ensureCatalogAlias: direct && Boolean(backupAlias),
+            ensureModelId: direct ? fullBackupModel : '',
+            ensureVariant: direct ? change.thinking : '',
+            effortValidated: true,
+          });
+          if (!updated.skipped) context.configTouched = true;
+        }
         break;
       }
       case 'setMain': {
@@ -1891,6 +1915,19 @@ export function openProfilesStore(options = {}) {
       const result = applyChange(context, change);
       if (!result.ok) return result;
     }
+    const activeAfter = context.selectedProfile ?? activeProfile(context.files);
+    const activeProfileEdited = !selectProfileChanges.length && Boolean(activeAfter)
+      && context.configTouched
+      && isPlainObject(context.config.profiles?.[activeAfter.omoProfile])
+      && orderedChanges.some((c) => {
+        if (c.kind !== 'setRoute' && c.kind !== 'setRoleBackup' && c.kind !== 'setModelProfile') return false;
+        const target = c.profileKey ? getEffectiveProfile(c.profileKey, context.cards) : null;
+        const targetKey = target?.omoProfile ?? c.profileKey ?? activeAfter.omoProfile;
+        return targetKey === activeAfter.omoProfile;
+      });
+    if (activeProfileEdited) {
+      mergeProfileLayerIntoActiveScopes({ config: context.config, profile: activeAfter });
+    }
     const mainApplied = body.changes.some((change) => change.kind === 'setMain' || change.kind === 'selectProfile')
       || settings.value.defaultProvider !== settingsFile.value.defaultProvider
       || settings.value.defaultModel !== settingsFile.value.defaultModel;
@@ -1965,7 +2002,7 @@ export function openProfilesStore(options = {}) {
       let stableConfig = context.extraUpdates.has('stable/omo.jsonc')
         ? readConfig(context.extraUpdates.get('stable/omo.jsonc').value) : null;
       let stableTouched = Boolean(stableConfig);
-      const selected = context.selectedProfile;
+      const selected = context.selectedProfile ?? (activeProfileEdited ? activeAfter : null);
       if (selected) {
         let source = savedConfig;
         let selectionProfile = '';
@@ -2057,6 +2094,31 @@ export function openProfilesStore(options = {}) {
             const target = getEffectiveProfile(change.profileKey, context.cards);
             routeChange(mirrorConfig, target?.custom ? { ...change, profileKey: target.omoProfile } : change, mirrorProfile);
             configTouched = true;
+          } else if (change.kind === 'setRoleBackup' && (change.section === 'agents' || change.section === 'categories')) {
+            const target = getEffectiveProfile(change.profileKey, context.cards);
+            const mProfileKey = target?.omoProfile ?? change.profileKey ?? mirrorProfile?.omoProfile;
+            const mCatalog = (mirrorConfig['[senpi]'] ?? mirrorConfig['[native]'])?.models;
+            let backupAlias = change.alias ?? '';
+            let fullBackupModel = '';
+            const direct = ['provider', 'model', 'thinking'].some((key) => Object.hasOwn(change, key));
+            if (direct) {
+              fullBackupModel = getFullModelId(change.provider, change.model);
+              backupAlias = getOrCreateCatalogAlias({
+                catalog: mCatalog, provider: change.provider, model: fullBackupModel, reasoning: change.thinking,
+              }).alias;
+            }
+            const updated = setProfileLayerRoleBackup({
+              config: mirrorConfig,
+              profileKey: mProfileKey,
+              section: change.section,
+              role: change.role,
+              alias: backupAlias,
+              ensureCatalogAlias: direct && Boolean(backupAlias),
+              ensureModelId: direct ? fullBackupModel : '',
+              ensureVariant: direct ? change.thinking : '',
+              effortValidated: true,
+            });
+            if (!updated.skipped) configTouched = true;
           } else if (change.kind === 'setModelProfile') {
             modelProfileChange(mirrorConfig, change,
               change.profileKey ? getEffectiveProfile(change.profileKey, context.cards) : mirrorProfile);
@@ -2071,6 +2133,14 @@ export function openProfilesStore(options = {}) {
           }
         } catch (error) {
           warn(`${change.kind}: ${error.message}`);
+        }
+      }
+      if (!profileSelection && activeProfileEdited && mirrorProfile && isPlainObject(mirrorConfig.profiles?.[mirrorProfile.omoProfile])) {
+        try {
+          mergeProfileLayerIntoActiveScopes({ config: mirrorConfig, profile: mirrorProfile });
+          configTouched = true;
+        } catch (error) {
+          warn(`activeProfileSync: ${error.message}`);
         }
       }
       if (configTouched) {

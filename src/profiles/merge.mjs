@@ -204,6 +204,66 @@ export function setProfileLayerModel({
   return { config, catalog, layer, createdAlias };
 }
 
+export function setProfileLayerRoleBackup({
+  config, profileKey, section, role, alias,
+  ensureCatalogAlias = false, ensureModelId = '', ensureVariant = '', modelReasoning = {},
+  effortValidated = false,
+}) {
+  if (section !== 'agents' && section !== 'categories') {
+    return { config, catalog: null, layer: null, createdAlias: false, skipped: true };
+  }
+  if (!isPlainObject(config?.profiles)) throw new Error(`프로필 ${profileKey} 레이어를 찾을 수 없습니다.`);
+  const profile = config.profiles[profileKey];
+  if (!isPlainObject(profile)) throw new Error(`프로필 ${profileKey} 레이어를 찾을 수 없습니다.`);
+  const layer = profile['[senpi]'] ?? profile['[native]'];
+  if (!isPlainObject(layer)) throw new Error(`프로필 ${profileKey} 레이어를 찾을 수 없습니다.`);
+  const catalog = (config['[senpi]'] ?? config['[native]'])?.models;
+  if (!isPlainObject(catalog)) throw new Error('모델 카탈로그를 찾을 수 없습니다.');
+
+  const rows = layer[section];
+  if (!isPlainObject(rows)) return { config, catalog, layer, createdAlias: false, skipped: true };
+  if (section === 'agents') role = canonicalAgentRole(role);
+  const entry = rows[role];
+  if (!isPlainObject(entry)) return { config, catalog, layer, createdAlias: false, skipped: true };
+
+  const primary = Array.isArray(entry.models) && typeof entry.models[0] === 'string' && entry.models[0].trim()
+    ? entry.models[0].trim()
+    : (typeof entry.model === 'string' ? entry.model.trim() : '');
+  if (!primary) return { config, catalog, layer, createdAlias: false, skipped: true };
+
+  let createdAlias = false;
+  if (!alias) {
+    if (Object.hasOwn(entry, 'models')) delete entry.models;
+    return { config, catalog, layer, createdAlias: false, skipped: false };
+  }
+
+  if (ensureCatalogAlias) {
+    const existing = catalog[alias];
+    if (isPlainObject(existing)) {
+      ensureModelId = String(existing.model ?? '');
+      ensureVariant = getMemoryReasoning(existing);
+    }
+    if (!String(ensureModelId ?? '').trim() || !String(ensureVariant ?? '').trim()) {
+      throw new Error(`별칭 ${alias} 생성에 필요한 모델/강도 정보가 없습니다.`);
+    }
+    if (!effortValidated) {
+      const reasoningFlag = Object.hasOwn(modelReasoning, ensureModelId) ? Boolean(modelReasoning[ensureModelId]) : true;
+      if (!testReasoningLevelSupported(ensureModelId, ensureVariant, reasoningFlag)) {
+        throw new Error(`모델 ${ensureModelId} 이(가) 지원하지 않는 추론 강도입니다: ${ensureVariant}`);
+      }
+    }
+    if (!isPlainObject(existing)) {
+      catalog[alias] = { model: ensureModelId, variant: ensureVariant };
+      createdAlias = true;
+    }
+  } else {
+    assertCatalogAlias(catalog, alias);
+  }
+
+  entry.models = primary === alias ? [primary] : [primary, alias];
+  return { config, catalog, layer, createdAlias, skipped: false };
+}
+
 // ── model_profile settings ──────────────────────────────────────────────────────
 export function mergeModelProfileSettings(active, selected) {
   if (!isPlainObject(active) || !isPlainObject(selected)) return active;
@@ -533,7 +593,21 @@ export function syncStable500RoleModels({
           getMemoryReasoning(existing) !== getMemoryReasoning(definition))) {
         throw new Error(`stable-500 역할 동기화 거부: 모델 별칭 ${alias} 이(가) 다른 모델을 가리킵니다.`);
       }
-      updates.push({ section, role, alias, definition });
+      const modelsList = Array.isArray(row.models) ? row.models.filter((m) => typeof m === 'string' && m.trim()) : null;
+      const extraAliases = [];
+      if (modelsList) {
+        for (const extraAlias of modelsList) {
+          const extraDef = sourceEngine.models[extraAlias];
+          if (isPlainObject(extraDef) && String(extraDef.model ?? '').trim() && getMemoryReasoning(extraDef).trim()) {
+            const targetExtra = targetEngine.models[extraAlias];
+            if (!isPlainObject(targetExtra) || (String(targetExtra.model) === String(extraDef.model) &&
+                getMemoryReasoning(targetExtra) === getMemoryReasoning(extraDef))) {
+              extraAliases.push({ alias: extraAlias, definition: extraDef });
+            }
+          }
+        }
+      }
+      updates.push({ section, role, alias, definition, modelsList, extraAliases });
     }
   }
 
@@ -546,11 +620,29 @@ export function syncStable500RoleModels({
       nextEngine.models[item.alias] = clone(item.definition);
       changed = true;
     }
+    for (const extra of item.extraAliases ?? []) {
+      if (!isPlainObject(nextEngine.models[extra.alias])) {
+        nextEngine.models[extra.alias] = clone(extra.definition);
+        changed = true;
+      }
+    }
     for (const rows of [nextLayer[item.section], nextEngine[item.section]]) {
       const role = rows[item.role];
-      if (role === undefined) { rows[item.role] = { model: item.alias }; changed = true; }
-      else if (!isPlainObject(role)) { rows[item.role] = { model: item.alias }; changed = true; }
-      else if (String(role.model) !== item.alias) { role.model = item.alias; changed = true; }
+      if (role === undefined) {
+        rows[item.role] = item.modelsList ? { model: item.alias, models: [...item.modelsList] } : { model: item.alias };
+        changed = true;
+      } else if (!isPlainObject(role)) {
+        rows[item.role] = item.modelsList ? { model: item.alias, models: [...item.modelsList] } : { model: item.alias };
+        changed = true;
+      } else {
+        if (String(role.model) !== item.alias) { role.model = item.alias; changed = true; }
+        if (item.modelsList) {
+          if (!deepEqual(role.models, item.modelsList)) { role.models = [...item.modelsList]; changed = true; }
+        } else if (Object.hasOwn(role, 'models')) {
+          delete role.models;
+          changed = true;
+        }
+      }
     }
   }
 

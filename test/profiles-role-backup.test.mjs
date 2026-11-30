@@ -27,9 +27,8 @@ test('reading unset backups never creates settings or selects a default', (t) =>
   assert.deepEqual(fs.readFileSync(path.join(fx.home, 'omo.jsonc')), before);
 });
 
-test('each existing role stores its own choice without changing execution config', (t) => {
+test('each existing role stores its own choice and syncs agents/categories models into omo.jsonc', (t) => {
   const fx = fixture(t);
-  const configBefore = fs.readFileSync(path.join(fx.home, 'omo.jsonc'));
   const settingsBefore = fs.readFileSync(path.join(fx.home, 'agent/settings.json'));
   const changes = [
     ...AGENT_IDS.map(id => pick(id, 'sol-61-high', 'primary')),
@@ -37,9 +36,25 @@ test('each existing role stores its own choice without changing execution config
   ];
   const result = fx.store.apply(fx.body(changes));
   assert.equal(result.ok, true, JSON.stringify(result));
-  assert.deepEqual(result.writes, [ROLE_BACKUP_FILE]);
+  assert.equal(result.writes.includes(ROLE_BACKUP_FILE), true);
+  assert.equal(result.writes.includes('omo.jsonc'), true);
   const reopened = fx.reopen().state();
   for (const change of changes) assert.equal(chosen(reopened, change.role, 'gpt-kimi-deepseek', change.section), change.alias);
+  const savedOmo = JSON.parse(fs.readFileSync(path.join(fx.home, 'omo.jsonc'), 'utf8'));
+  const activeAgentExplore = savedOmo.profiles[profileKey]['[native]'].agents.explore;
+  assert.deepEqual(activeAgentExplore.models, [activeAgentExplore.model, 'sol-high']);
+  assert.deepEqual(savedOmo['[native]'].agents.explore.models, activeAgentExplore.models);
+  assert.deepEqual(fs.readFileSync(path.join(fx.home, 'agent/settings.json')), settingsBefore);
+});
+
+test('primary-only backup stores choice without changing execution config', (t) => {
+  const fx = fixture(t);
+  const configBefore = fs.readFileSync(path.join(fx.home, 'omo.jsonc'));
+  const settingsBefore = fs.readFileSync(path.join(fx.home, 'agent/settings.json'));
+  const changes = AGENT_IDS.map(id => pick(id, 'sol-61-high', 'primary'));
+  const result = fx.store.apply(fx.body(changes));
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual(result.writes, [ROLE_BACKUP_FILE]);
   assert.deepEqual(fs.readFileSync(path.join(fx.home, 'omo.jsonc')), configBefore);
   assert.deepEqual(fs.readFileSync(path.join(fx.home, 'agent/settings.json')), settingsBefore);
 });
@@ -123,7 +138,7 @@ test('backup-only controller save never activates a profile or changes the main 
   assert.deepEqual(bodies[0].changes, [pick('explore', 'sol-high', 'agents', 'native-kimi-deepseek')]);
   assert.equal(chosen(fx.reopen().state(), 'explore', 'kimi-deepseek'), 'sol-high');
   assert.equal(fx.reopen().state().activeProfile.key, 'gpt-kimi-deepseek');
-  assert.deepEqual(fs.readFileSync(path.join(fx.home, 'omo.jsonc')), configBefore);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fx.home, 'omo.jsonc'), 'utf8'))['[native]'], JSON.parse(configBefore)['[native]']);
   assert.deepEqual(fs.readFileSync(path.join(fx.home, 'agent/settings.json')), settingsBefore);
 });
 
@@ -193,7 +208,8 @@ test('direct backup service, model and effort reopen for every role without chan
     kind: 'setRoleBackup', profileKey, ...row, ...direct,
   }))));
   assert.equal(result.ok, true, JSON.stringify(result));
-  assert.deepEqual(result.writes, [ROLE_BACKUP_FILE]);
+  assert.equal(result.writes.includes(ROLE_BACKUP_FILE), true);
+  assert.equal(result.writes.includes('omo.jsonc'), true);
   const stored = JSON.parse(fs.readFileSync(file(fx), 'utf8'));
   const state = fx.reopen().state();
   for (const { section, role } of roles) {
@@ -203,7 +219,13 @@ test('direct backup service, model and effort reopen for every role without chan
     assert.equal(choice.model, 'chatgpt-subscription/gpt-6.1-sol');
     assert.equal(choice.thinking, 'medium');
   }
-  for (const [name, bytes] of before) assert.deepEqual(fs.readFileSync(path.join(fx.home, name)), bytes);
+  const savedOmo = JSON.parse(fs.readFileSync(path.join(fx.home, 'omo.jsonc'), 'utf8'));
+  assert.equal(savedOmo['[native]'].agents.explore.models.length, 2);
+  assert.equal(savedOmo['[native]'].models[savedOmo['[native]'].agents.explore.models[1]].model, 'chatgpt-subscription/gpt-6.1-sol');
+  for (const [name, bytes] of before) {
+    if (name === 'omo.jsonc') continue;
+    assert.deepEqual(fs.readFileSync(path.join(fx.home, name)), bytes);
+  }
 });
 
 test('saving a direct backup preserves existing legacy aliases and can explicitly clear the direct value', (t) => {
@@ -268,6 +290,6 @@ test('saving another profile preserves an unfinished backup draft without saving
   const stored = JSON.parse(fs.readFileSync(file(fx)));
   assert.equal(Object.hasOwn(stored.profiles, profileKey), false);
   assert.deepEqual(stored.profiles['native-kimi-deepseek'].agents.explore, complete);
-  assert.deepEqual(fs.readFileSync(path.join(fx.home, 'omo.jsonc')), before);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fx.home, 'omo.jsonc'), 'utf8'))['[native]'], JSON.parse(before)['[native]']);
   assert.equal(fx.reopen().state().activeProfile.key, 'gpt-kimi-deepseek');
 });
