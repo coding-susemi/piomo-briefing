@@ -141,8 +141,11 @@ const ai = engineDependencyDir(senpi, '@earendil-works/pi-ai');
 if (!ai) throw new Error('Native model catalog is missing');
 const { builtinProviders } = await import(pathToFileURL(path.join(ai, 'dist/providers/all.js')));
 const { getSupportedThinkingLevels } = await import(pathToFileURL(path.join(ai, 'dist/models.js')));
-const { ModelConfig } = await import(pathToFileURL(path.join(senpi, 'dist/core/model-config.js')));
-const { composeModelProvider } = await import(pathToFileURL(path.join(senpi, 'dist/core/provider-composer.js')));
+const bundled = fs.existsSync(path.join(senpi, 'dist/bundle/model-config.js'));
+const configModule = await import(pathToFileURL(path.join(senpi, bundled ? 'dist/bundle/model-config.js' : 'dist/core/model-config.js')));
+const { ModelConfig } = configModule;
+const { composeModelProvider } = bundled ? configModule :
+  await import(pathToFileURL(path.join(senpi, 'dist/core/provider-composer.js')));
 
 const modelsPath = process.argv[2];
 const cfg = ModelConfig.parse(fs.existsSync(modelsPath) ? fs.readFileSync(modelsPath, 'utf8') : '{"providers":{}}', modelsPath);
@@ -194,15 +197,23 @@ if (fs.existsSync(settingsPath)) {
     }
   } catch {}
 }
+const direct = path.join(agentDir, 'extensions', 'dori-google.js');
+if (fs.existsSync(direct) && !extPaths.includes(direct)) extPaths.push(direct);
 const extensionProviders = new Map();
 if (extPaths.length > 0) {
-  const loader = await import(pathToFileURL(path.join(senpi, 'dist/core/extensions/loader.js')));
-  const runtime = loader.createExtensionRuntime();
+  const loader = await import(pathToFileURL(path.join(senpi, bundled ? 'dist/bundle/index.js' : 'dist/core/extensions/loader.js')));
+  let runtime;
   const origLog = console.log;
   console.log = () => {};
   try {
-    await loader.loadExtensions(extPaths, agentDir, undefined, runtime);
-  } catch {
+    if (bundled) {
+      // Suppress discovery of unrelated project and global extensions in this probe.
+      const isolated = path.join(modelsPath, 'registry-only');
+      ({runtime} = await loader.discoverAndLoadExtensions(extPaths, isolated, isolated));
+    } else {
+      runtime = loader.createExtensionRuntime();
+      await loader.loadExtensions(extPaths, agentDir, undefined, runtime);
+    }
   } finally {
     console.log = origLog;
   }
@@ -272,7 +283,13 @@ export function composeHomeRegistry(agentDir, options = {}) {
   const { settingsBytes, targets } = resolveExtensionTargets(settingsPath);
   const extFingerprint = targets.map((t) => `${t.entryPath}:${t.stat.size}:${t.stat.mtimeMs}:${sha256(t.packageJsonBytes)}`).join('|');
   const senpiVersion = getSenpiVersion(lib);
-  const cacheKey = sha256(Buffer.concat([modelsBytes, storeBytes, settingsBytes, Buffer.from(extFingerprint), Buffer.from(senpiVersion)]));
+  const root = path.dirname(modelsPath);
+  const direct = path.join(root, 'extensions', 'dori-google.js');
+  const directInputs = fs.existsSync(direct) ? [
+    readSafeBytes(direct), readSafeBytes(path.resolve(root, '../../.dori/direct/provider.js')),
+    readSafeBytes(path.resolve(root, '../../.dori/google-direct.json')),
+  ] : [];
+  const cacheKey = sha256(Buffer.concat([modelsBytes, storeBytes, settingsBytes, Buffer.from(extFingerprint), Buffer.from(senpiVersion), ...directInputs]));
 
   if (registryCache.has(cacheKey)) {
     return registryCache.get(cacheKey);

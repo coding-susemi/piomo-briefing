@@ -269,8 +269,9 @@
     options.forEach(function (option) {
       if (option.placeholder || has(parts, option.model)) return;
       models.push(option.model);
-      parts[option.model] = option.model === 'antigravity-ocx/google-antigravity/gemini-4-neon'
-        ? ['Gemini 4 Neon'] : bareModel(option.model).split('/');
+      var gemini = /^(?:dori-google|antigravity-ocx\/google-antigravity)\/gemini-4-(neon|hydrogen)$/.exec(option.model);
+      parts[option.model] = gemini
+        ? ['Gemini 4 ' + (gemini[1] === 'neon' ? 'Neon' : 'Hydrogen')] : bareModel(option.model).split('/');
     });
     models.forEach(function (model) {
       var path = parts[model], label = '';
@@ -370,7 +371,8 @@
   }
   function providerSelect(name, attrs, providers, current, disabled) {
     var opts = providers.map(function (p) {
-      return '<option value="' + esc(p) + '"' + (p === current ? ' selected' : '') + '>' + esc(p) + '</option>';
+      var name = p === 'dori-google' ? 'Google 직결 (dori-google)' : p;
+      return '<option value="' + esc(p) + '"' + (p === current ? ' selected' : '') + '>' + esc(name) + '</option>';
     }).join('');
     if (!opts) opts = '<option value="" selected>(서비스 없음)</option>';
     return select(name, attrs, opts, disabled);

@@ -24,8 +24,9 @@ const OUTPUT = join(ROOT, 'src', 'page', 'generated', 'profiles-view.min.js');
 // 2026-11-13 (G5/1508): ACK disables every busy-gated control and a refused save refocuses its button; IIFE-local var and closure only, classic this/strictness unchanged.
 // 2026-11-13 (task16): new-profile form, controller newProfile state and standalone addProfile send inside the IIFE; no new top-level bindings, classic this/strictness unchanged.
 // 2026-11-20: friendly Neon and xhigh labels, deduplicated model options; classic scope and strictness unchanged.
-const REVIEWED_SOURCE = '5f857f38638b28401c26526da905a767c59864a8e399f8e0494da62941ad65f3';
-const REVIEWED_PAYLOAD = 'ee235a7a4e3fdfb88adeb28ed34f59f65769f62ba1978d96de55bb261362a3d4';
+// Google direct: only local labels change; no new globals or strictness changes.
+const REVIEWED_SOURCE = 'cc02ec96a515067b7981b72c2dd096ae08c08f5b8e9ca29385d6bfd5de83577c';
+const REVIEWED_PAYLOAD = 'd3cc86154a849705248eafa950dcabfafef7dc23730c387278565b552190a4ab';
 
 try {
   if (typeof Bun === 'undefined' || Bun.version !== '1.4.0') throw new Error('regeneration requires Bun 1.4.0');
