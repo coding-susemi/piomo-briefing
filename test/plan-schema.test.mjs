@@ -167,6 +167,7 @@ test('다른 한도 경계: stageNote 40, what/done 50, component text 60, outOf
   const r = validatePlanBrief(bad, opts());
   assert.equal(r.ok, false);
   assert.match(err(r), /stageNote: 40자 초과\(41\)/);
+  assert.match(err(r), /stageNote: 40자 초과\(41\).*1자 이상 줄이기.*단계/);
   assert.match(err(r), /tasks\[0\]\.what: 50자 초과\(51\)/);
   assert.match(err(r), /tasks\[0\]\.done: 50자 초과\(51\)/);
   assert.match(err(r), /components\[0\]\.text: 60자 초과\(61\)/);

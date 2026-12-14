@@ -204,7 +204,13 @@ export function checkStr(errors, path, v, { min = 1, max }) {
   if (typeof v !== 'string') { errors.push(`${path}: 문자열 필요`); return null; }
   const n = len(v);
   if (n < min) { errors.push(`${path}: ${min}자 이상 필요(현재 ${n})`); return null; }
-  if (max !== undefined && n > max) { errors.push(`${path}: ${max}자 초과(${n})`); return null; }
+  if (max !== undefined && n > max) {
+    const hint = path === 'headline' ? '. 결과만 남기고 상세는 reports[].summary로'
+      : path === 'stageNote' ? '. 현재 단계만 한 구절로'
+      : path === 'goal' ? '. 목표만 남기고 조건은 ideal[].text로' : '';
+    errors.push(`${path}: ${max}자 초과(${n}) - ${n - max}자 이상 줄이기${hint}`);
+    return null;
+  }
   return v;
 }
 
@@ -399,8 +405,7 @@ export function validateBrief(input, fns = {}) {
   if (!STATUSES.includes(v.status)) errors.push('status: 허용 값 in_progress|blocked|needs_decision|done 필요');
   checkStr(errors, 'headline', v.headline, { min: 1, max: 100 });
   // next: 0..100 (빈 문자열 허용)
-  if (typeof v.next !== 'string') errors.push('next: 문자열 필요');
-  else if (len(v.next) > 100) errors.push(`next: 100자 초과(${len(v.next)})`);
+  checkStr(errors, 'next', v.next, { min: 0, max: 100 });
   // changes 0..8, done 0..12
   for (const [name, max] of [['changes', 8], ['done', 12]]) {
     const arr = v[name];

@@ -37,6 +37,16 @@ test('한글 100자 통과·101자 거절', () => {
   assert.match(r.errors.join('\n'), /headline.*100자 초과/);
 });
 
+test('한도 초과 시 필드마다 줄일 글자 수를 알려주고 원문은 보존한다', () => {
+  const b = { ...base(), headline: '😀'.repeat(110), next: '가'.repeat(102) };
+  const r = validateBrief(b);
+  assert.equal(r.ok, false);
+  assert.equal(r.normalized, null);
+  assert.match(r.errors.join('\n'), /headline: 100자 초과\(110\).*10자 이상 줄이기.*reports/);
+  assert.match(r.errors.join('\n'), /next: 100자 초과\(102\).*2자 이상 줄이기/);
+  assert.equal(b.headline, '😀'.repeat(110));
+});
+
 test('배열 개수 초과 거절', () => {
   const b = base();
   b.changes = Array.from({ length: 9 }, (_, i) => ({ text: 'c' + i, truth: 'reported', applied: 'candidate' }));

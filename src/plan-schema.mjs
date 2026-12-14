@@ -300,8 +300,8 @@ export const PLAN_BRIEF_PARAMETERS = {
 
 export const PLAN_BRIEF_DESCRIPTION = [
   '계획(ulw-plan)을 상황판 계획 보기에 올리는 도구. 계획 파일을 쓰거나 고친 뒤, 검토를 반영한 뒤, 승인을 묻기 직전에 한 번 호출한다.',
-  '한도(유니코드 글자 수, 넘으면 필드명·한도가 오류로 돌아옴): planPath 또는 draftPath 최소 하나(절대경로, .omo/plans|drafts 안 .md, 존재해야 함),',
-  'stage shaping|gate|review|ready|running|done|dropped, stageNote 0..40, goal 1..80, ideal ≤8{id IS-1, text 1..80},',
+  '한도(공백 포함, 초과 시 줄일 글자 수 안내): planPath 또는 draftPath 최소 하나(절대경로, .omo/plans|drafts 안 .md, 존재해야 함),',
+  'stage shaping|gate|review|ready|running|done|dropped, stageNote 0..40(단계만), goal 1..80(한 문장), ideal ≤8{id IS-1, text 1..80},',
   'components ≤8{id 1..12, label 1..14, text 0..60}, waves ≤10{n 1..99, label 1..14},',
   'tasks ≤40{id 7|F1 형식, wave(waves 안), label 1..14, what 1..50, done 1..50, deps ≤12(같은 호출의 id만)},',
   'questions ≤12{id Q1, text 1..100, state open|answered|default, answered·default는 answer 1..60과 by owner|agent,',

@@ -206,7 +206,7 @@ const BRIEF_DESCRIPTION = [
   '블록은 데이터만 받음: HTML·마크다운·URL·스타일은 텍스트 값으로만 보존하며 실행·변환하지 않음. 알 수 없는 필드와 한도 초과는 잘라내지 않고 정확한 경로로 거절.',
   '각 changes/done 항목에는 truth(evidence|reported|unverified)와 applied(candidate|live|none)가 반드시 있다.',
   'truth=evidence는 C:/ 로 시작하는 절대경로 evidence가 있을 때만. 기존 열린 결정을 유지하려면 decisions[].id에 번호를 넣는다.',
-  '한도를 넘으면 거절되고 필드명과 한도가 돌아오니 줄여서 다시 호출한다.',
+  '공백도 1자다. headline은 결과만 80자 안팎으로 쓰고 상세는 reports[].summary로 옮긴다. 거절 시 표시된 글자 수만큼 줄여 다시 호출한다.',
 ].join('\n');
 
 const textOf = (content) => {
