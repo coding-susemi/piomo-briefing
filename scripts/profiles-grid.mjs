@@ -114,7 +114,7 @@ export async function measurePurposeGrid(page, { boundary = false } = {}) {
   }
   const expanded = [];
   // Move the one open row between groups without resetting the page.
-  for (const row of ['route:agents/explore', 'route:agents/plan-consultant', 'route:categories/deep-high']) {
+  for (const row of ['route:agents/explore', 'route:agents/plan-consultant', 'route:categories/deep']) {
     const tab = row.split(':')[1].split('/')[0];
     await page.eval(`(() => {
       document.querySelector('[data-tab="${tab}"]').click();
@@ -232,8 +232,8 @@ export function assertPurposeGrid(result, label) {
     assert.deepEqual(m.dom, m.visual, `${label}: visual group order`);
     assert.deepEqual(m.keyboard, m.visual, `${label}: native Tab order`);
     if (mode === 'closed') {
-      assert.deepEqual(m.dom.filter(r => /categories\/(deep-low|deep-high|ultrabrain)$/.test(r)),
-        ['route:categories/deep-low', 'route:categories/deep-high', 'route:categories/ultrabrain']);
+      assert.deepEqual(m.dom.filter(r => /categories\/(deep|ultrabrain)$/.test(r)),
+        ['route:categories/deep', 'route:categories/ultrabrain']);
     } else if (mode.startsWith('search') && mode !== 'searchAllTabs') {
       assert.ok(m.dom.length > 0, `${label}: search has real results`);
       assert.deepEqual(m.dom, baselineRows.filter(row => m.dom.includes(row)), `${label}: search preserves group subsequence`);

@@ -11,7 +11,10 @@ import {
   ABSENT_LABEL, AGENT_IDS, DEFAULT_LANE, INVENTORY_VERSION, agentRosterRows, buildRoster, chatGptPickerModels,
   inventoryStatus, recommendationGuide, refreshRoutingRows,
 } from '../src/profiles/refresh.mjs';
-import { ROLE_INVENTORY } from '../src/profiles/model.mjs';
+import {
+  BUILTIN_CATEGORY_DEFAULTS, BUILTIN_MODEL_PROFILES, BUILTIN_ROLE_CATEGORIES,
+  LATEST_MODEL_BY_FAMILY, ROLE_INVENTORY, canonicalCategoryRole,
+} from '../src/profiles/model.mjs';
 import { pinnedOmoPath, pinnedPackageVersion, pinnedPluginDir } from './helpers/pinned-plugin.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -178,9 +181,37 @@ test('inventoryStatus flags a stale bundle hash', () => {
   assert.deepEqual(stale.staleSources, ['omo']);
 });
 
-test('the ported RoleInventory stays the parity baseline (21 display rows)', () => {
+test('the ported RoleInventory stays the parity baseline (19 display rows)', () => {
   const rows = refreshRoutingRows({ inventory });
   assert.equal(rows.filter((row) => !row.readOnly).length, inventory.agents.length + inventory.categories.length);
-  assert.equal(ROLE_INVENTORY.agents.length + ROLE_INVENTORY.categories.length, 20);
-  assert.equal(rows.length, 20);
+  assert.equal(ROLE_INVENTORY.agents.length + ROLE_INVENTORY.categories.length, 19);
+  assert.equal(rows.length, 19);
+});
+
+test('5.1.111 deep category merge, legacy deep-low/deep-high compat and model defaults', () => {
+  assert.equal(inventory.version, '5.1.111');
+  assert.ok(inventory.categories.includes('deep'));
+  assert.equal(inventory.categories.includes('deep-low'), false);
+  assert.equal(inventory.categories.includes('deep-high'), false);
+  assert.deepEqual(BUILTIN_ROLE_CATEGORIES['omo-native-gate-reviewer'], ['deep', 'unspecified-high']);
+  assert.deepEqual(BUILTIN_ROLE_CATEGORIES['omo-native-qa-executor'], ['deep', 'unspecified-low']);
+  assert.equal(canonicalCategoryRole('deep-low'), 'deep');
+  assert.equal(canonicalCategoryRole('deep-high'), 'deep');
+  assert.equal(LATEST_MODEL_BY_FAMILY.gptAstra, 'gpt-6.3-astra');
+  assert.equal(BUILTIN_CATEGORY_DEFAULTS.deep.model, 'chatgpt-subscription/gpt-6.3-astra');
+  assert.equal(BUILTIN_CATEGORY_DEFAULTS.deep.variant, 'medium');
+  assert.equal(BUILTIN_MODEL_PROFILES['geeky-normal'][0].model, 'gpt-6.3-astra');
+  assert.equal(BUILTIN_MODEL_PROFILES['geeky-heavy'][0].model, 'gpt-6.3-astra');
+
+  // Legacy layers that still declare deep-low or deep-high keep them editable alongside deep.
+  const rows = refreshRoutingRows({
+    inventory,
+    layer: { categories: { deep: { model: 'sol-medium' }, 'deep-low': { model: 'sol' } } },
+  });
+  const deepRow = rows.find((row) => row.section === 'categories' && row.role === 'deep');
+  const legacyRow = rows.find((row) => row.section === 'categories' && row.role === 'deep-low');
+  assert.equal(deepRow.readOnly, false);
+  assert.equal(deepRow.group, 'reasoning');
+  assert.equal(legacyRow.readOnly, false);
+  assert.equal(legacyRow.group, 'extras');
 });

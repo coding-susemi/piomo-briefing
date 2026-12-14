@@ -1,16 +1,16 @@
 {
   "schema": 1,
-  "version": "5.1.81",
+  "version": "5.1.111",
   "sources": {
     "omoTask": {
-      "path": "C:\\Users\\USER\\.omo-stable-500\\staging\\memory-rollback-5.1.81-r1\\package\\plugin\\extensions\\omo-task.js",
-      "sha256": "6d66684e90dfa303bacc098997b42ac6301154bf5060d590e901a39b8e4054e4",
-      "bytes": 1323991
+      "path": "C:\\Users\\USER\\.omo-stable-500\\staging\\memory-rollback-5.1.111-r1\\package\\plugin\\extensions\\omo-task.js",
+      "sha256": "bca038eec7fbab06c05771cc19e9bea5e101bf69b63f04baf3a32c29cbc05af1",
+      "bytes": 1427844
     },
     "omo": {
-      "path": "C:\\Users\\USER\\.omo-stable-500\\staging\\memory-rollback-5.1.81-r1\\package\\plugin\\extensions\\omo.js",
-      "sha256": "37022d7f3363e8661e498176d43e6aef71994746f8aaac850482d3b0b69b1ea5",
-      "bytes": 1564223
+      "path": "C:\\Users\\USER\\.omo-stable-500\\staging\\memory-rollback-5.1.111-r1\\package\\plugin\\extensions\\omo.js",
+      "sha256": "24af8dff288acca36f88424177af36330e96820d15c4061e1e12db206b9e8703",
+      "bytes": 1538669
     }
   },
   "agents": [
@@ -26,8 +26,7 @@
     "visual-engineering",
     "artistry",
     "ultrabrain",
-    "deep-low",
-    "deep-high",
+    "deep",
     "quick",
     "unspecified-low",
     "unspecified-high",
@@ -62,7 +61,9 @@
       "side_panel",
       "computer",
       "disabled_skills",
+      "enabled_skills",
       "keyword_detector",
+      "github_cli_reminder",
       "exclude_models",
       "[opencode]",
       "[native]",
@@ -92,7 +93,9 @@
       "side_panel",
       "computer",
       "disabled_skills",
+      "enabled_skills",
       "keyword_detector",
+      "github_cli_reminder",
       "exclude_models",
       "[opencode]",
       "[native]",

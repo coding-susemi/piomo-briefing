@@ -382,21 +382,21 @@
       "surface": "top",
       "reason": "Full model ID and alias description for the existing model control; referenced by aria-describedby.",
       "value": {
-        "id": "pf-route-categories-deep-high-model-fullid"
+        "id": "pf-route-categories-deep-model-fullid"
       }
     },
     {
       "surface": "top",
       "reason": "Full model ID and alias description for the existing model control; referenced by aria-describedby.",
       "value": {
-        "id": "pf-route-categories-deep-high-backup-model-fullid"
+        "id": "pf-route-categories-deep-backup-model-fullid"
       }
     },
     {
       "surface": "top",
       "reason": "Full model ID and alias description for the existing model control; referenced by aria-describedby.",
       "value": {
-        "id": "pf-route-categories-deep-high-backup-fullid"
+        "id": "pf-route-categories-deep-backup-fullid"
       }
     },
     {
@@ -914,21 +914,21 @@
       "surface": "agents",
       "reason": "Full model ID and alias description for the existing model control; referenced by aria-describedby.",
       "value": {
-        "id": "pf-route-categories-deep-high-model-fullid"
+        "id": "pf-route-categories-deep-model-fullid"
       }
     },
     {
       "surface": "agents",
       "reason": "Full model ID and alias description for the existing model control; referenced by aria-describedby.",
       "value": {
-        "id": "pf-route-categories-deep-high-backup-model-fullid"
+        "id": "pf-route-categories-deep-backup-model-fullid"
       }
     },
     {
       "surface": "agents",
       "reason": "Full model ID and alias description for the existing model control; referenced by aria-describedby.",
       "value": {
-        "id": "pf-route-categories-deep-high-backup-fullid"
+        "id": "pf-route-categories-deep-backup-fullid"
       }
     },
     {
@@ -1446,21 +1446,21 @@
       "surface": "categories",
       "reason": "Full model ID and alias description for the existing model control; referenced by aria-describedby.",
       "value": {
-        "id": "pf-route-categories-deep-high-model-fullid"
+        "id": "pf-route-categories-deep-model-fullid"
       }
     },
     {
       "surface": "categories",
       "reason": "Full model ID and alias description for the existing model control; referenced by aria-describedby.",
       "value": {
-        "id": "pf-route-categories-deep-high-backup-model-fullid"
+        "id": "pf-route-categories-deep-backup-model-fullid"
       }
     },
     {
       "surface": "categories",
       "reason": "Full model ID and alias description for the existing model control; referenced by aria-describedby.",
       "value": {
-        "id": "pf-route-categories-deep-high-backup-fullid"
+        "id": "pf-route-categories-deep-backup-fullid"
       }
     },
     {
@@ -1978,21 +1978,21 @@
       "surface": "memory",
       "reason": "Full model ID and alias description for the existing model control; referenced by aria-describedby.",
       "value": {
-        "id": "pf-route-categories-deep-high-model-fullid"
+        "id": "pf-route-categories-deep-model-fullid"
       }
     },
     {
       "surface": "memory",
       "reason": "Full model ID and alias description for the existing model control; referenced by aria-describedby.",
       "value": {
-        "id": "pf-route-categories-deep-high-backup-model-fullid"
+        "id": "pf-route-categories-deep-backup-model-fullid"
       }
     },
     {
       "surface": "memory",
       "reason": "Full model ID and alias description for the existing model control; referenced by aria-describedby.",
       "value": {
-        "id": "pf-route-categories-deep-high-backup-fullid"
+        "id": "pf-route-categories-deep-backup-fullid"
       }
     },
     {
@@ -2510,21 +2510,21 @@
       "surface": "expanded",
       "reason": "Full model ID and alias description for the existing model control; referenced by aria-describedby.",
       "value": {
-        "id": "pf-route-categories-deep-high-model-fullid"
+        "id": "pf-route-categories-deep-model-fullid"
       }
     },
     {
       "surface": "expanded",
       "reason": "Full model ID and alias description for the existing model control; referenced by aria-describedby.",
       "value": {
-        "id": "pf-route-categories-deep-high-backup-model-fullid"
+        "id": "pf-route-categories-deep-backup-model-fullid"
       }
     },
     {
       "surface": "expanded",
       "reason": "Full model ID and alias description for the existing model control; referenced by aria-describedby.",
       "value": {
-        "id": "pf-route-categories-deep-high-backup-fullid"
+        "id": "pf-route-categories-deep-backup-fullid"
       }
     },
     {
@@ -2944,7 +2944,7 @@
       "surface": "top",
       "reason": "Allocation guide per-row detail row referenced by aria-controls.",
       "value": {
-        "id": "pf-gd-categories-deep-high"
+        "id": "pf-gd-categories-deep"
       }
     },
     {
@@ -3371,7 +3371,7 @@
       "surface": "agents",
       "reason": "Allocation guide per-row detail row referenced by aria-controls.",
       "value": {
-        "id": "pf-gd-categories-deep-high"
+        "id": "pf-gd-categories-deep"
       }
     },
     {
@@ -3798,7 +3798,7 @@
       "surface": "categories",
       "reason": "Allocation guide per-row detail row referenced by aria-controls.",
       "value": {
-        "id": "pf-gd-categories-deep-high"
+        "id": "pf-gd-categories-deep"
       }
     },
     {
@@ -4225,7 +4225,7 @@
       "surface": "memory",
       "reason": "Allocation guide per-row detail row referenced by aria-controls.",
       "value": {
-        "id": "pf-gd-categories-deep-high"
+        "id": "pf-gd-categories-deep"
       }
     },
     {
@@ -4652,7 +4652,7 @@
       "surface": "expanded",
       "reason": "Allocation guide per-row detail row referenced by aria-controls.",
       "value": {
-        "id": "pf-gd-categories-deep-high"
+        "id": "pf-gd-categories-deep"
       }
     },
     {
@@ -5079,7 +5079,7 @@
       "surface": "guide",
       "reason": "Allocation guide per-row detail row referenced by aria-controls.",
       "value": {
-        "id": "pf-gd-categories-deep-high"
+        "id": "pf-gd-categories-deep"
       }
     },
     {

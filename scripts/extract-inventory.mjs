@@ -5,12 +5,12 @@
 // Anchor-string search (never a fixed byte offset). Minified identifiers change per release, so
 // every structure lists the anchors of each known release as alternatives; the first one present
 // wins and the matched anchor is written to inventory-diff.md:
-//   * builtin agent ids            -> var aE=[ (5.1.81) / var F$=[ (5.1.69) / var B$=[ (5.1.60) / var s$=[ / var iE=[ / var dC=[ / var _T=[
-//   * builtin category ids         -> ,py=[...[ (5.1.81) / ,oy=[...[ (5.1.69) / Z_=[...D_,...J_,...M_,...L_] (5.1.60) / F_=[...[ / ,Gb=[ / ,yb=[ / ,mb=[
-//   * lane-id array                -> var lfe=[ (5.1.81) / var xae=[ (5.1.69) / var Xse=[ (5.1.60) / var Qoe=[ / var mce=[ / var noe=[ / var Rde=[
-//   * strict-schema key sets       -> root: Nl=Po({ (5.1.81) / Tl=To({ (5.1.69) / hf=gd({ (5.1.60) / yf=bd({ / qu=Jl({ / Ru=Kl({ / Mu=Kl({
-//                                     native/senpi layer: Rl=Po({ (5.1.81) / Ol=To({ (5.1.69) / ff=gd({ (5.1.60) / mf=bd({ / zu=Jl({ / Nu=Kl({ / Cu=Kl({
-//                                     agent entry: Po({description:Gi().optional(),prompt:... (5.1.81) / To({description:Bi()... (5.1.69) / gd({description:Cl()... / bd({description:jl()... / Hd=_d(
+//   * builtin agent ids            -> var aE=[ (5.1.111, 5.1.81) / var F$=[ (5.1.69) / var B$=[ (5.1.60) / var s$=[ / var iE=[ / var dC=[ / var _T=[
+//   * builtin category ids         -> ,Hy=[...[ (5.1.111) / ,py=[...[ (5.1.81) / ,oy=[...[ (5.1.69) / Z_=[...D_,...J_,...M_,...L_] (5.1.60) / F_=[...[ / ,Gb=[ / ,yb=[ / ,mb=[
+//   * lane-id array                -> var eue=[ (5.1.111) / var lfe=[ (5.1.81) / var xae=[ (5.1.69) / var Xse=[ (5.1.60) / var Qoe=[ / var mce=[ / var noe=[ / var Rde=[
+//   * strict-schema key sets       -> root: zl=Po({ (5.1.111) / Nl=Po({ (5.1.81) / Tl=To({ (5.1.69) / hf=gd({ (5.1.60) / yf=bd({ / qu=Jl({ / Ru=Kl({ / Mu=Kl({
+//                                     native/senpi layer: Ll=Po({ (5.1.111) / Rl=Po({ (5.1.81) / Ol=To({ (5.1.69) / ff=gd({ (5.1.60) / mf=bd({ / zu=Jl({ / Nu=Kl({ / Cu=Kl({
+//                                     agent entry: Po({description:Gi().optional(),prompt:... (5.1.111, 5.1.81) / To({description:Bi()... (5.1.69) / gd({description:Cl()... / bd({description:jl()... / Hd=_d(
 // Usage: node scripts/extract-inventory.mjs [--plugin <dir>] [--check]
 // Writes src/profiles/inventory.json and src/profiles/inventory-diff.md.
 // Exit codes: 0 ok (or --check current), 1 stale/failed, 2 usage (no plugin, missing package.json).
@@ -102,7 +102,7 @@ export function extractInventory({ omo, omoTask, omoPath, omoTaskPath, version }
   const agents = JSON.parse(extractBalanced(omo, omo.indexOf('[', agentAnchor.index)));
   if (!Array.isArray(agents) || agents.length === 0) fail('agent id array is empty');
 
-  const categoryAnchor = findAnchor(omo, [',py=[...[', ',oy=[...[', 'Z_=[...D_,...J_,...M_,...L_]', 'F_=[...[', ',Gb=[', ',yb=[', ',mb=['], 'omo.js');
+  const categoryAnchor = findAnchor(omo, [',Hy=[...[', ',py=[...[', ',oy=[...[', 'Z_=[...D_,...J_,...M_,...L_]', 'F_=[...[', ',Gb=[', ',yb=[', ',mb=['], 'omo.js');
   anchors.categories = categoryAnchor.anchor;
   const categoryArray = categoryAnchor.anchor.startsWith('Z_=')
     ? ['D_=[', 'J_=[', 'M_=[', 'L_=['].map((anchor) => {
@@ -113,15 +113,15 @@ export function extractInventory({ omo, omoTask, omoPath, omoTaskPath, version }
   const categories = [...categoryArray.matchAll(/\{name:"([a-z0-9-]+)",config:/g)].map((match) => match[1]);
   if (categories.length === 0) fail('category id array is empty');
 
-  const laneAnchor = findAnchor(omo, ['var lfe=[', 'var xae=[', 'var Xse=[', 'var Qoe=[', 'var mce=[', 'var noe=[', 'var Rde=['], 'omo.js');
+  const laneAnchor = findAnchor(omo, ['var eue=[', 'var lfe=[', 'var xae=[', 'var Xse=[', 'var Qoe=[', 'var mce=[', 'var noe=[', 'var Rde=['], 'omo.js');
   anchors.lanes = laneAnchor.anchor;
   const lanes = JSON.parse(extractBalanced(omo, omo.indexOf('[', laneAnchor.index)));
   if (!Array.isArray(lanes) || lanes.length === 0) fail('lane id array is empty');
 
-  const rootAnchor = findAnchor(omo, ['Nl=Po({', 'Tl=To({', 'hf=gd({', 'yf=bd({', 'qu=Jl({', 'Ru=Kl({', 'Mu=Kl({'], 'omo.js');
+  const rootAnchor = findAnchor(omo, ['zl=Po({', 'Nl=Po({', 'Tl=To({', 'hf=gd({', 'yf=bd({', 'qu=Jl({', 'Ru=Kl({', 'Mu=Kl({'], 'omo.js');
   anchors.root = rootAnchor.anchor;
   const rootKeys = objectKeys(extractBalanced(omo, omo.indexOf('{', rootAnchor.index), '{', '}'));
-  const nativeAnchor = findAnchor(omo, ['Rl=Po({', 'Ol=To({', 'ff=gd({', 'mf=bd({', 'zu=Jl({', 'Nu=Kl({', 'Cu=Kl({'], 'omo.js');
+  const nativeAnchor = findAnchor(omo, ['Ll=Po({', 'Rl=Po({', 'Ol=To({', 'ff=gd({', 'mf=bd({', 'zu=Jl({', 'Nu=Kl({', 'Cu=Kl({'], 'omo.js');
   anchors.native = nativeAnchor.anchor;
   const nativeKeys = objectKeys(extractBalanced(omo, omo.indexOf('{', nativeAnchor.index), '{', '}'));
   const entry = agentEntryKeys(omo);

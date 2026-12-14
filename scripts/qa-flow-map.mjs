@@ -127,6 +127,20 @@ export function assertFixtureRoot(root) {
   }
 }
 
+function migrateDeepCategories(node) {
+  if (Array.isArray(node)) { node.forEach(migrateDeepCategories); return node; }
+  if (!node || typeof node !== 'object') return node;
+  if (node.categories && typeof node.categories === 'object' && !Array.isArray(node.categories)) {
+    for (const legacy of ['deep-low', 'deep-high']) {
+      if (!Object.hasOwn(node.categories, legacy)) continue;
+      if (!Object.hasOwn(node.categories, 'deep')) node.categories.deep = node.categories[legacy];
+      delete node.categories[legacy];
+    }
+  }
+  for (const val of Object.values(node)) migrateDeepCategories(val);
+  return node;
+}
+
 export function seedHomes(root) {
   assertFixtureRoot(root);
   const primary = path.join(root, 'primary');
@@ -135,11 +149,11 @@ export function seedHomes(root) {
   fs.mkdirSync(path.join(stable, 'agent'), { recursive: true });
   const write = (file, value) => fs.writeFileSync(file, formatJsonText(value, PS_STYLE));
   const golden = (name) => JSON.parse(fs.readFileSync(path.join(GOLDEN, name), 'utf8'));
-  write(path.join(primary, 'omo.jsonc'), golden('primary/omo.jsonc.json'));
+  write(path.join(primary, 'omo.jsonc'), migrateDeepCategories(golden('primary/omo.jsonc.json')));
   write(path.join(primary, 'agent', 'settings.json'), golden('primary/settings.json.json'));
   write(path.join(primary, 'native-profile-selection.json'), { key: 'gpt-kimi-deepseek', profile: 'native-gpt-kimi-deepseek' });
   write(path.join(primary, 'agent', 'native-profile-selection.json'), { key: 'gpt-kimi-deepseek', profile: 'native-gpt-kimi-deepseek' });
-  write(path.join(stable, 'omo.jsonc'), golden('stable/omo.jsonc.json'));
+  write(path.join(stable, 'omo.jsonc'), migrateDeepCategories(golden('stable/omo.jsonc.json')));
   fs.writeFileSync(path.join(stable, 'agent', 'settings.json'), '{"packages":["stable"]}');
   fs.copyFileSync(path.join(REGISTRY, 'primary/agent/models.json'), path.join(primary, 'agent', 'models.json'));
   fs.copyFileSync(path.join(REGISTRY, 'stable/agent/models.json'), path.join(stable, 'agent', 'models.json'));

@@ -115,7 +115,7 @@ test('selected gate current, untracked recommendation and inactive link coexist 
   assert.equal(row.recommended.provenance.available, false);
   assert.equal(row.linked.active, false);
   assert.equal(row.linked.reason, 'explicit-alias');
-  assert.deepEqual(row.linked.candidates, ['deep-high', 'unspecified-high']);
+  assert.deepEqual(row.linked.candidates, ['deep', 'unspecified-high']);
   assert.equal(row.linked.EffectiveCategory, '');
   assert.equal(Object.hasOwn(row.current, 'description'), false);
   const detail = state.details['gpt-kimi-deepseek'].routing.rows.find((row) => row.role === 'omo-native-gate-reviewer');
@@ -124,14 +124,14 @@ test('selected gate current, untracked recommendation and inactive link coexist 
   assert.deepEqual(detail.linked, row.linked);
 });
 
-test('alias-less gate uses registered deep-high but never treats an unregistered category as effective', (t) => {
+test('alias-less gate uses registered deep but never treats an unregistered category as effective', (t) => {
   for (const category of [undefined, { model: 'not-registered' }, { model: 'empty' }, { model: 'numeric' }, { model: 'sol-61-high' }]) {
     const omo = readGolden('primary/omo.jsonc.json');
     const layer = omo.profiles['native-gpt-kimi-deepseek']['[native]'];
     delete layer.agents['omo-native-gate-reviewer'];
     delete layer.categories['unspecified-high'];
-    if (category) layer.categories['deep-high'] = category;
-    else delete layer.categories['deep-high'];
+    if (category) layer.categories.deep = category;
+    else delete layer.categories.deep;
     omo['[native]'].models.empty = { model: '   ' };
     omo['[native]'].models.numeric = { model: 7 };
     const fx = makeFixture(t, { omo });
@@ -141,7 +141,7 @@ test('alias-less gate uses registered deep-high but never treats an unregistered
     assert.equal(row.current.effective, false);
     assert.equal(row.linked.active, true);
     assert.equal(row.linked.effective, registered);
-    assert.equal(row.linked.EffectiveCategory, registered ? 'deep-high' : '');
+    assert.equal(row.linked.EffectiveCategory, registered ? 'deep' : '');
     assert.equal(row.linked.EffectiveAlias, registered ? 'sol-61-high' : '');
     assert.equal(row.linked.reason, registered ? null : 'no-registered-category-model');
   }
@@ -151,7 +151,7 @@ test('an unresolved explicit alias stays unresolved even with a registered linke
   const omo = readGolden('primary/omo.jsonc.json');
   const layer = omo.profiles['native-gpt-kimi-deepseek']['[native]'];
   layer.agents['omo-native-gate-reviewer'] = { model: 'unknown-explicit' };
-  layer.categories['deep-high'] = { model: 'sol-61-high' };
+  layer.categories.deep = { model: 'sol-61-high' };
   const row = makeFixture(t, { omo }).store.state().routing.rows.find((row) => row.role === 'omo-native-gate-reviewer');
   assert.equal(row.current.alias, 'unknown-explicit');
   assert.equal(row.current.modelId, '');
@@ -164,18 +164,22 @@ test('an unresolved explicit alias stays unresolved even with a registered linke
   assert.equal(row.linked.EffectiveCategory, '');
 });
 
-test('guide base set has 27 unique ids and summary; inventory and layer extras append once by id', (t) => {
-  const fx = makeFixture(t);
+test('guide base set has 26 unique ids and summary; inventory, layer extras and legacy deep-low append once by id', (t) => {
+  const cleanOmo = readGolden('primary/omo.jsonc.json');
+  delete cleanOmo.profiles['native-gpt-kimi-deepseek']['[native]'].categories['deep-low'];
+  const fx = makeFixture(t, { omo: cleanOmo });
   const base = fx.store.state().guide.rows;
-  assert.equal(base.length, 27);
+  assert.equal(base.length, 26);
   assert.equal(new Set(base.map((row) => row.id)).size, base.length);
   assert.deepEqual(Object.fromEntries(['primary', 'routing', 'memory', 'summary']
     .map((group) => [group, base.filter((row) => row.group === group).length])),
-  { primary: 4, routing: 20, memory: 2, summary: 1 });
+  { primary: 4, routing: 19, memory: 2, summary: 1 });
+  assert.ok(base.some((row) => row.id === 'categories/deep'), '5.1.111 deep category is present');
   assert.equal(base.at(-1).id, 'summary');
   assert.ok(base.every((row) => row.applyScope && row.current && row.recommended && row.linked));
   const omo = readGolden('primary/omo.jsonc.json');
   const layer = omo.profiles['native-gpt-kimi-deepseek']['[native]'];
+  delete layer.categories['deep-low'];
   layer.agents.extra = { model: 'sol' };
   layer.categories.extra = { model: 'flash' };
   const inventory = { ...REAL_INVENTORY, agents: [...REAL_INVENTORY.agents, 'extra', 'new-agent', 'new-agent'] };
@@ -183,6 +187,8 @@ test('guide base set has 27 unique ids and summary; inventory and layer extras a
   assert.deepEqual(extra.slice(0, base.length).map((row) => row.id), base.map((row) => row.id));
   assert.deepEqual(extra.slice(base.length).map((row) => row.id), ['agents/extra', 'categories/extra', 'agents/new-agent']);
   assert.equal(new Set(extra.map((row) => row.id)).size, extra.length);
+  const legacy = makeFixture(t).store.state().guide.rows;
+  assert.equal(legacy.at(-1).id, 'categories/deep-low', 'legacy golden deep-low remains visible after summary');
 });
 
 test('a missing summary keeps an explained guide row and previews preserve current bytes', (t) => {
@@ -206,7 +212,7 @@ test('model descriptions pass through only when present in the source catalog', 
   omo['[native]'].models['sol-61-high'].description = 'Source description, unchanged.';
   const layer = omo.profiles['native-gpt-kimi-deepseek']['[native]'];
   layer.agents['omo-native-code-reviewer'] = { model: 'sol-61-high' };
-  layer.categories['deep-high'] = { model: 'sol-61-high' };
+  layer.categories.deep = { model: 'sol-61-high' };
   const rows = makeFixture(t, { omo }).store.state().routing.rows;
   assert.equal(rows.find((row) => row.role === 'omo-native-code-reviewer').current.description, 'Source description, unchanged.');
   assert.equal(rows.find((row) => row.role === 'omo-native-gate-reviewer').linked.description, 'Source description, unchanged.');

@@ -10,7 +10,7 @@ fixture.guide.rows = [{
   current: { alias: 'fable', modelId: 'anthropic/claude-opus-5-5', thinking: 'medium', origin: 'profile',
     sourceFile: 'fixture/omo.jsonc', sourcePath: '$.profiles.native.agents.explore', reason: 'explicit route' },
   recommended: { HasRecommendation: true, status: 'recommended', Official: 'anthropic/claude-opus-5-5 / medium' },
-  linked: { active: false, effective: false, candidates: ['deep-low', 'deep-high'] },
+  linked: { active: false, effective: false, candidates: ['deep', 'unspecified-high'] },
 }];
 const edit = () => ({ live: true, pending: [], draft: {}, preview: null, busy: false, loading: false });
 

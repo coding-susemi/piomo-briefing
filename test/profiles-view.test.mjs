@@ -58,19 +58,19 @@ test('purpose groups: metadata order, empty groups, unknown ids and extras stay 
 });
 
 test('preview: reproduced lexical mismatch uses routing order only in display, pending keeps change time', () => {
-  const roles = ['deep-high', 'deep-low', 'ultrabrain'];
+  const roles = ['deep', 'quick', 'ultrabrain'];
   const preview = { diffs: [{ file: 'omo.jsonc', changes: roles.map(role => ({
     path: '$.[native].categories.' + role + '.model', before: 'old', after: 'new',
   })) }] };
-  const pending = ['ultrabrain', 'deep-high', 'deep-low'].map(role => ({
+  const pending = ['ultrabrain', 'quick', 'deep'].map(role => ({
     kind: 'setRoute', section: 'categories', role, provider: 'fixture', model: 'fixture/new', thinking: 'high',
   }));
   const before = JSON.stringify({ preview, pending });
   const html = load().render(purposeState(), live({ pending, preview }));
   assert.deepEqual(all(html, /class="pf-diff-path">[^<]*categories\.([^.]+)\.model/g),
-    ['deep-low', 'deep-high', 'ultrabrain']);
+    ['quick', 'deep', 'ultrabrain']);
   const labels = all(html, /class="pf-pending-t">([^<]+)/g);
-  assert.deepEqual(labels.map(label => /categories\/([^ ]+)/.exec(label)[1]), ['ultrabrain', 'deep-high', 'deep-low']);
+  assert.deepEqual(labels.map(label => /categories\/([^ ]+)/.exec(label)[1]), ['ultrabrain', 'quick', 'deep']);
   assert.equal(JSON.stringify({ preview, pending }), before);
 });
 

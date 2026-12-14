@@ -19,7 +19,7 @@ const manifest = {
     { route: true, section: 'agents', role: 'oracle', recommendation: 'primary', expectationRole: 'oracle' },
     { route: true, section: 'categories', role: 'quick', recommendation: 'primary', expectationRole: 'quick' },
     { route: true, section: 'categories', role: 'unspecified-low', recommendation: 'primary', expectationRole: 'unspecified-low' },
-    { route: true, section: 'categories', role: 'deep-low', recommendation: 'primary', expectationRole: 'deep-low' },
+    { route: true, section: 'categories', role: 'deep', recommendation: 'primary', expectationRole: 'deep' },
   ],
   expectations: [
     { role: 'explore', candidates: [{ model: 'anthropic/claude-opus-5-5', tier: 'recommended', variants: ['medium'] }] },
@@ -27,7 +27,7 @@ const manifest = {
     { role: 'oracle', candidates: [{ model: 'openai/gpt-6.1-sol', tier: 'recommended', variants: ['high'] }] },
     { role: 'quick', candidates: [{ model: 'x/glm-5.3', tier: 'recommended', variants: ['max'] }] },
     { role: 'unspecified-low', candidates: [{ model: 'x/deepseek-v4', tier: 'recommended', variants: ['high'] }] },
-    { role: 'deep-low', candidates: [{ model: 'x/claude-fable-5-1', tier: 'recommended', variants: [] }] },
+    { role: 'deep', candidates: [{ model: 'x/claude-fable-5-1', tier: 'recommended', variants: [] }] },
   ],
 };
 
@@ -45,7 +45,7 @@ const routes = [
   route({ Role: 'oracle', ModelId: 'openai/gpt-6.1-sol', Variant: 'low' }),
   route({ Section: 'categories', Role: 'quick', ModelId: 'x/deepseek-v4', Variant: 'max' }),
   route({ Section: 'categories', Role: 'unspecified-low', ModelId: '', Variant: '' }),
-  route({ Section: 'categories', Role: 'deep-low', ModelId: 'x/claude-fable-5-1', ModelKey: 'ghost', Unresolved: true }),
+  route({ Section: 'categories', Role: 'deep', ModelId: 'x/claude-fable-5-1', ModelKey: 'ghost', Unresolved: true }),
   route({ Section: 'categories', Role: 'writing', ModelId: 'x/whatever', ModelKey: 'w' }),
 ];
 
@@ -57,11 +57,11 @@ test('every recommendation status has a case', () => {
   assert.equal(byRole['agents/oracle'].Status, 'variant-different');
   assert.equal(byRole['categories/quick'].Status, 'different');
   assert.equal(byRole['categories/unspecified-low'].Status, 'unassigned');
-  assert.equal(byRole['categories/deep-low'].Status, 'unresolved');
+  assert.equal(byRole['categories/deep'].Status, 'unresolved');
   assert.equal(byRole['categories/writing'].Status, 'untracked');
   assert.equal(byRole['agents/explore'].Tier, 'recommended');
   assert.equal(byRole['agents/oracle'].Tier, 'recommended');
-  assert.equal(byRole['categories/deep-low'].Tier, '');
+  assert.equal(byRole['categories/deep'].Tier, '');
   assert.equal(byRole['agents/explore'].Official, 'anthropic/claude-opus-5-5 / medium');
   assert.equal(byRole['agents/explore'].Current, 'Provider · Model [alias]');
   assert.equal(byRole['categories/writing'].Official, '공식 권장 없음');
@@ -111,6 +111,15 @@ test('revision tracking reports current, changed and incomplete', () => {
   const incomplete = testRecommendationRevision(manifest, { a: 'aaa' });
   assert.equal(incomplete.Status, 'incomplete');
   assert.deepEqual(incomplete.MissingSources, ['b']);
+});
+
+test('legacy deep-low and deep-high resolve canonical deep recommendation when manifest uses deep', () => {
+  const result = compareRecommendation([
+    route({ Section: 'categories', Role: 'deep-low', ModelId: 'x/claude-fable-5-1', Variant: '' }),
+    route({ Section: 'categories', Role: 'deep-high', ModelId: 'x/other', Variant: '' }),
+  ], manifest);
+  assert.equal(result.Items[0].Status, 'recommended');
+  assert.equal(result.Items[1].Status, 'different');
 });
 
 test('the manifest shape guard rejects the wrong schema and source count', () => {

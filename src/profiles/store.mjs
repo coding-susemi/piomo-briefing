@@ -73,15 +73,17 @@ export const REAPPLY_LABEL = '다시 적용';
 // sent to the board.
 export const CREDENTIAL_KEY = /^(apiKey|api_key|apikey|accessToken|access_token|refreshToken|refresh_token|token|secret|password|authorization)$/i;
 
-const ROOT_KEYS = new Set(['$schema', 'formatOnMutation', 'gateway', 'categories', 'agents', 'git_master',
-  'task', 'teams', 'models', 'model_profiles', 'model_profile', 'memory', 'telemetry', 'side_panel',
-  'computer', 'disabled_skills', 'exclude_models', '[opencode]', '[native]', '[senpi]', '[codex]', 'profiles',
-  '_migrations', 'legacy_migrations']);
-const NATIVE_KEYS = new Set(['formatOnMutation', 'gateway', 'categories', 'agents', 'git_master', 'task',
-  'teams', 'models', 'model_profiles', 'model_profile', 'memory', 'telemetry', 'side_panel',
-  'computer', 'disabled_skills', 'exclude_models']);
-const AGENT_ENTRY_KEYS = new Set(['description', 'prompt', 'model', 'models', 'reasoning', 'variant',
-  'reasoningEffort', 'tools', 'execution_mode', 'background', 'max_depth', 'allowed_subagents',
+const ROOT_KEYS = new Set(['provenance', 'session_wake', 'operator_alerts', 'formatOnMutation', '$schema',
+  'categories', 'agents', 'git_master', 'task', 'teams', 'models', 'model_profiles', 'model_profile', 'model_pad',
+  'memory', 'telemetry', 'device_service', 'side_panel', 'computer', 'disabled_skills', 'enabled_skills',
+  'keyword_detector', 'github_cli_reminder', 'exclude_models', '[opencode]', '[native]', '[senpi]', '[codex]',
+  'profiles', '_migrations', 'legacy_migrations']);
+const NATIVE_KEYS = new Set(['provenance', 'session_wake', 'operator_alerts', 'formatOnMutation', 'categories',
+  'agents', 'git_master', 'task', 'teams', 'models', 'model_profiles', 'model_profile', 'model_pad', 'memory',
+  'telemetry', 'device_service', 'side_panel', 'computer', 'disabled_skills', 'enabled_skills', 'keyword_detector',
+  'github_cli_reminder', 'exclude_models', '[opencode]', '[native]', '[senpi]', '[codex]']);
+const AGENT_ENTRY_KEYS = new Set(['description', 'prompt', 'model', 'models', 'models_distribution', 'reasoning',
+  'variant', 'reasoningEffort', 'tools', 'execution_mode', 'background', 'max_depth', 'allowed_subagents',
   'disallowed_tools', 'max_turns', 'temperature', 'disable', 'permission', 'prompt_append']);
 const PRIMARY_AGENT_KEYS = new Set(AGENT_IDS);
 const CHANGE_KINDS = new Set(['selectProfile', 'setRoute', 'setRoleBackup', 'setMain', 'setModelProfile',

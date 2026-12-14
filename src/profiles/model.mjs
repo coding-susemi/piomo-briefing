@@ -62,8 +62,8 @@ export function getProfile(key) {
 // Native built-in roles are display defaults, never persisted during load.
 export const BUILTIN_ROLE_CATEGORIES = {
   'omo-native-code-reviewer': ['unspecified-high'],
-  'omo-native-gate-reviewer': ['deep-high', 'unspecified-high'],
-  'omo-native-qa-executor': ['deep-low', 'unspecified-low'],
+  'omo-native-gate-reviewer': ['deep', 'unspecified-high'],
+  'omo-native-qa-executor': ['deep', 'unspecified-low'],
 };
 
 export const ROLE_DISPLAY_NAMES = {
@@ -83,6 +83,7 @@ export const ROLE_DISPLAY_NAMES = {
   'visual-engineering': { Ko: '시각 엔지니어링', En: 'Visual Engineering' },
   artistry: { Ko: '예술·디자인', En: 'Artistry' },
   architect: { Ko: '아키텍처', En: 'Architect' },
+  deep: { Ko: '심층 추론', En: 'Deep' },
   'deep-low': { Ko: '심층 추론(저)', En: 'Deep low' },
   'deep-high': { Ko: '심층 추론(고)', En: 'Deep high' },
   ultrabrain: { Ko: '초고난도', En: 'Ultrabrain' },
@@ -93,8 +94,8 @@ export const ROLE_DISPLAY_NAMES = {
 export const ROLE_INVENTORY = {
   agents: ['explore', 'librarian', 'plan-consultant', 'ouroboros', 'oracle', 'plan-reviewer',
     'omo-native-code-reviewer', 'omo-native-gate-reviewer', 'omo-native-qa-executor'],
-  categories: ['fast-explore', 'quick', 'unspecified-low', 'unspecified-high', 'deep-low',
-    'deep-high', 'ultrabrain', 'architect', 'visual-engineering', 'artistry', 'writing'],
+  categories: ['fast-explore', 'quick', 'unspecified-low', 'unspecified-high', 'deep',
+    'ultrabrain', 'architect', 'visual-engineering', 'artistry', 'writing'],
 };
 
 // Display-only purpose groups; never used to resolve or persist a route.
@@ -113,7 +114,7 @@ export const ROUTING_GROUPS = {
     groups: {
       general: { label: '빠른 작업 · 일반 작업', roles: ['fast-explore', 'quick',
         'unspecified-low', 'unspecified-high'] },
-      reasoning: { label: '심층 추론', roles: ['deep-low', 'deep-high', 'ultrabrain'] },
+      reasoning: { label: '심층 추론', roles: ['deep', 'ultrabrain'] },
       specialism: { label: '전문 작업', roles: ['architect', 'visual-engineering',
         'artistry', 'writing'] },
     },
@@ -576,6 +577,10 @@ export const MODEL_ALIAS_LABELS = {
     "En": "Jev (Decision)",
     "Ko": "제브 (결정 모델)"
   },
+  "anthropic-subscription/claude-fable-5-2": {
+    "En": "Claude Fable 5.2",
+    "Ko": "Claude Fable 5.2"
+  },
   "anthropic-subscription/claude-fable-5-1": {
     "En": "Claude Fable 5.1",
     "Ko": "Claude Fable 5.1"
@@ -635,6 +640,26 @@ export const MODEL_ALIAS_LABELS = {
   "opencode/gemini-4-argon": {
     "En": "Argon (Gemini 4)",
     "Ko": "Argon (Gemini 4)"
+  },
+  "chatgpt-subscription/gpt-6.3-astra": {
+    "En": "GPT-6.3 Astra",
+    "Ko": "GPT-6.3 아스트라"
+  },
+  "chatgpt-subscription/gpt-6.2-astra": {
+    "En": "GPT-6.2 Astra",
+    "Ko": "GPT-6.2 아스트라"
+  },
+  "chatgpt-subscription/gpt-6.2-sol": {
+    "En": "GPT-6.2 Sol",
+    "Ko": "GPT-6.2 솔"
+  },
+  "chatgpt-subscription/gpt-6.2-sol-fast": {
+    "En": "GPT-6.2 Sol Fast",
+    "Ko": "GPT-6.2 솔 고속"
+  },
+  "chatgpt-subscription/gpt-6-luna-fast": {
+    "En": "GPT-6 Luna Fast",
+    "Ko": "GPT-6 루나 고속"
   },
   "dots-reviewer": {
     "En": "Dots Reviewer Pro",
@@ -730,12 +755,19 @@ export const CHATGPT_SUBSCRIPTION_PROVIDER_CHOICE = 'chatgpt-subscription';
 export const ANTHROPIC_SUBSCRIPTION_PROVIDER_CHOICE = 'anthropic-subscription';
 export const ZEN_FREE_PROVIDER_CHOICE = 'opencode-zen-free';
 export const CHATGPT_SUBSCRIPTION_MODEL_IDS = [
+  'chatgpt-subscription/gpt-6.3-astra',
+  'chatgpt-subscription/gpt-6.2-astra',
   'chatgpt-subscription/gpt-6-astra',
-  'chatgpt-subscription/gpt-6-sol',
+  'chatgpt-subscription/gpt-6.2-sol',
+  'chatgpt-subscription/gpt-6.2-sol-fast',
   'chatgpt-subscription/gpt-6.1-sol',
+  'chatgpt-subscription/gpt-6.1-sol-fast',
+  'chatgpt-subscription/gpt-6-sol',
   'chatgpt-subscription/gpt-6-luna',
+  'chatgpt-subscription/gpt-6-luna-fast',
 ];
 export const ANTHROPIC_SUBSCRIPTION_MODEL_IDS = [
+  'anthropic-subscription/claude-fable-5-2',
   'anthropic-subscription/claude-fable-5-1',
   'anthropic-subscription/claude-fable-5',
   'anthropic-subscription/claude-opus-5-5',
@@ -767,22 +799,59 @@ export const ENGINE_SURFACED_MODELS = { opencode: ['gemini-4-argon'] };
 
 export const OMO_BETA_LABEL = '5.1.33';
 
+// Official 5.1.111 family-latest models and builtin category defaults (bv / Hy in omo.js).
+export const LATEST_MODEL_BY_FAMILY = {
+  claudeOpus: 'claude-opus-5-5',
+  claudeSonnet: 'claude-sonnet-5-5',
+  claudeHaiku: 'claude-haiku-5-5',
+  claudeFable: 'claude-fable-5-2',
+  gptAstra: 'gpt-6.3-astra',
+  gptSol: 'gpt-6.2-sol',
+  gptSolFast: 'gpt-6.2-sol-fast',
+  gptLunaFast: 'gpt-6-luna-fast',
+  glm: 'glm-5.3',
+  glmFlash: 'glm-5.3-flash',
+  kimi: 'kimi-k3.1-pro',
+  kimiK3: 'kimi-k3',
+  geminiPro: 'gemini-4-argon',
+};
+
+export const BUILTIN_CATEGORY_DEFAULTS = {
+  'visual-engineering': { model: `google/${LATEST_MODEL_BY_FAMILY.geminiPro}`, variant: 'low' },
+  artistry: { model: `anthropic/${LATEST_MODEL_BY_FAMILY.claudeFable}`, variant: 'max' },
+  ultrabrain: { model: `chatgpt-subscription/${LATEST_MODEL_BY_FAMILY.gptAstra}`, variant: 'max' },
+  deep: { model: `chatgpt-subscription/${LATEST_MODEL_BY_FAMILY.gptAstra}`, variant: 'medium' },
+  quick: { model: `chatgpt-subscription/${LATEST_MODEL_BY_FAMILY.gptLunaFast}`, variant: 'low' },
+  'unspecified-low': { model: `anthropic/${LATEST_MODEL_BY_FAMILY.claudeSonnet}`, variant: 'medium' },
+  'unspecified-high': { model: `anthropic/${LATEST_MODEL_BY_FAMILY.claudeOpus}`, variant: 'medium' },
+  architect: { model: `anthropic/${LATEST_MODEL_BY_FAMILY.claudeFable}`, variant: 'xhigh' },
+  writing: { model: `google/${LATEST_MODEL_BY_FAMILY.geminiPro}`, variant: 'low' },
+};
+
 // Display builtin chains without writing them over user model_profiles.
 export const BUILTIN_MODEL_PROFILES = {
   'daily-normal': [
     { providers: ['anthropic-subscription', 'anthropic', 'anthropic-api', 'github-copilot', 'opencode'], model: 'claude-opus-5-5', variant: 'medium' },
-    { providers: ['kimi-coding', 'kimi-for-coding', 'moonshotai', 'opencode-go'], model: 'kimi-k3', variant: 'max' },
-    { providers: ['zai', 'zai-coding-cn', 'opencode-go'], model: 'glm-5.3', variant: 'max' },
+    { providers: ['anthropic-subscription', 'anthropic', 'anthropic-api', 'github-copilot', 'opencode'], model: 'claude-fable-5-2', variant: 'medium' },
+    { providers: ['kimi-coding', 'kimi-for-coding', 'moonshotai', 'opencode-go'], model: 'kimi-k3.1-pro', variant: 'max' },
   ],
   'daily-heavy': [
+    { providers: ['anthropic-subscription', 'anthropic', 'anthropic-api', 'github-copilot', 'opencode'], model: 'claude-fable-5-2', variant: 'high' },
     { providers: ['anthropic-subscription', 'anthropic', 'anthropic-api', 'github-copilot', 'opencode'], model: 'claude-fable-5-1', variant: 'xhigh' },
   ],
   'geeky-normal': [
+    { providers: ['chatgpt-subscription', 'openai', 'opencode'], model: 'gpt-6.3-astra', variant: 'medium' },
+    { providers: ['chatgpt-subscription', 'openai', 'opencode'], model: 'gpt-6.2-astra', variant: 'medium' },
+    { providers: ['chatgpt-subscription', 'openai', 'github-copilot', 'opencode'], model: 'gpt-6-astra', variant: 'medium' },
+    { providers: ['chatgpt-subscription', 'openai'], model: 'gpt-6.2-sol-fast', variant: 'medium' },
+    { providers: ['chatgpt-subscription', 'openai'], model: 'gpt-6.2-sol', variant: 'medium' },
     { providers: ['chatgpt-subscription', 'openai'], model: 'gpt-6.1-sol-fast', variant: 'medium' },
     { providers: ['chatgpt-subscription', 'openai'], model: 'gpt-6.1-sol', variant: 'medium' },
     { providers: ['chatgpt-subscription', 'openai', 'github-copilot', 'opencode'], model: 'gpt-5.6-sol', variant: 'medium' },
   ],
   'geeky-heavy': [
+    { providers: ['chatgpt-subscription', 'openai', 'opencode'], model: 'gpt-6.3-astra', variant: 'high' },
+    { providers: ['chatgpt-subscription', 'openai', 'opencode'], model: 'gpt-6.2-astra', variant: 'high' },
     { providers: ['chatgpt-subscription', 'openai', 'github-copilot', 'opencode'], model: 'gpt-6-astra', variant: 'high' },
   ],
 };
@@ -2002,7 +2071,8 @@ export const MAX_MODEL_IDS = [
   "opus-5",
   "sonnet-5",
   "fable-5",
-  "fable-5-1"
+  "fable-5-1",
+  "fable-5-2"
 ];
 export const XHIGH_MODEL_IDS = [
   "gpt-5.2",
@@ -2013,9 +2083,14 @@ export const XHIGH_MODEL_IDS = [
   "gpt-5.6-sol",
   "gpt-5.6-terra",
   "gpt-6-astra",
+  "gpt-6.2-astra",
+  "gpt-6.3-astra",
   "gpt-6-sol",
   "gpt-6-luna",
   "gpt-6.1-sol",
+  "gpt-6.1-sol-fast",
+  "gpt-6.2-sol",
+  "gpt-6.2-sol-fast",
   "deepseek-v4-pro",
   "deepseek-v4-flash",
   "opus-4-6",
@@ -2027,7 +2102,8 @@ export const XHIGH_MODEL_IDS = [
   "opus-5",
   "sonnet-5",
   "fable-5",
-  "fable-5-1"
+  "fable-5-1",
+  "fable-5-2"
 ];
 export const OPENAI_MAX_APIS = [
   "openai-responses",
@@ -2122,9 +2198,14 @@ export function getMemoryReasoning(entry) {
 }
 
 const LEGACY_AGENT_ALIASES = { metis: 'plan-consultant', momus: 'plan-reviewer' };
+export const LEGACY_CATEGORY_ALIASES = { 'deep-low': 'deep', 'deep-high': 'deep' };
 
 export function canonicalAgentRole(role) {
   return LEGACY_AGENT_ALIASES[role] ?? role;
+}
+
+export function canonicalCategoryRole(role) {
+  return LEGACY_CATEGORY_ALIASES[role] ?? role;
 }
 
 // Explicit normalizers only; the ordinary read/save path never renames reviewer keys.
@@ -2327,6 +2408,10 @@ export const MODEL_TABLES = {
   providerLabels: PROVIDER_LABELS,
   chatgptSubscriptionModelIds: CHATGPT_SUBSCRIPTION_MODEL_IDS,
   anthropicSubscriptionModelIds: ANTHROPIC_SUBSCRIPTION_MODEL_IDS,
+  latestModelByFamily: LATEST_MODEL_BY_FAMILY,
+  builtinCategoryDefaults: BUILTIN_CATEGORY_DEFAULTS,
+  builtinRoleCategories: BUILTIN_ROLE_CATEGORIES,
+  legacyCategoryAliases: LEGACY_CATEGORY_ALIASES,
   builtinModelProfiles: BUILTIN_MODEL_PROFILES,
   thinkingMaps: BUILTIN_THINKING_MAPS,
 };

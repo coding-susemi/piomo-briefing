@@ -192,7 +192,7 @@ test('F8 is additive: every navigation check is required and removing any one fa
 test('F8 checks disclosure, tab preparation, memory document order and only additive comparison exclusions', () => {
   const { map: reference } = loadFlowMap();
   const preparation = { row: { expanded: true }, tab: { selected: true } };
-  const order = ['route:categories/deep-low', 'route:categories/deep-high', 'route:categories/ultrabrain'];
+  const order = ['route:categories/deep', 'route:categories/ultrabrain'];
   // routeRow's primary triple precedes backupFields' direct triple and registered alias.
   const backupWidth = 3 * 160 + 2 * 4;
   const fields = [
@@ -204,7 +204,7 @@ test('F8 checks disclosure, tab preparation, memory document order and only addi
     ['backup-thinking', '백업 3. 추론강도', 160],
     ['route-backup', '기존 등록 별칭', backupWidth],
   ].map(([name, caption, width]) => ({
-    name, caption, width, route: 'categories/deep-high', height: 28, topmost: true,
+    name, caption, width, route: 'categories/deep', height: 28, topmost: true,
   }));
   const grid = {
     tabs: Object.fromEntries(['primary', 'agents', 'categories', 'memory'].map(tab => [tab, {
@@ -217,7 +217,7 @@ test('F8 checks disclosure, tab preparation, memory document order and only addi
       ownerEscapes: [],
       groups: [{ id: tab, span: '1 / -1', scroll: 'visible', rows: tab === 'categories' ? order : [] }],
     }])),
-    expanded: [{ row: 'route:categories/deep-high', group: 'categories:deep', span: '1 / -1',
+    expanded: [{ row: 'route:categories/deep', group: 'categories:deep', span: '1 / -1',
       openGroups: ['categories:deep'],
       editor: { order: fields.map(field => field.name), primary: fields.slice(0, 3),
         directBackup: fields.slice(3, 6), alias: fields.slice(6), backupWidth },

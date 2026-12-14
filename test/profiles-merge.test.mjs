@@ -294,9 +294,9 @@ test('setProfileLayerModel validates profile, alias and section in order', () =>
 test('setProfileLayerModel creates placeholder rows and canonicalises metis', () => {
   const config = configFixture();
   const result = setProfileLayerModel({
-    config, profileKey: 'native-gpt-kimi-deepseek', section: 'categories', role: 'deep-high', alias: 'flash-high',
+    config, profileKey: 'native-gpt-kimi-deepseek', section: 'categories', role: 'deep', alias: 'flash-high',
   });
-  assert.equal(result.layer.categories['deep-high'].model, 'flash-high');
+  assert.equal(result.layer.categories.deep.model, 'flash-high');
 
   setProfileLayerModel({
     config, profileKey: 'native-experimental-custom', section: 'agents', role: 'metis', alias: 'sol',

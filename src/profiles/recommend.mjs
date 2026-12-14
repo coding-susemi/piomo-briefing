@@ -1,6 +1,7 @@
 // Pure port of OMO_Native_Recommendation.psm1 Compare-OmoRecommendation / Test-OmoRecommendationRevision.
 // Statuses: recommended, fallback (from expectation tier), variant-different, different,
 // unresolved, unassigned, untracked. No file I/O and no network.
+import { canonicalCategoryRole } from './model.mjs';
 
 export function normalizeModelName(modelId) {
   if (typeof modelId !== 'string' || !modelId.trim()) return '';
@@ -8,8 +9,14 @@ export function normalizeModelName(modelId) {
 }
 
 function coverageFor(manifest, route) {
-  return (manifest?.coverage ?? []).find((entry) => entry?.route &&
+  const list = manifest?.coverage ?? [];
+  const exact = list.find((entry) => entry?.route &&
     entry.section === route.Section && entry.role === route.Role) ?? null;
+  if (exact || route.Section !== 'categories') return exact;
+  const canonical = canonicalCategoryRole(route.Role);
+  if (canonical === route.Role) return null;
+  return list.find((entry) => entry?.route &&
+    entry.section === route.Section && entry.role === canonical) ?? null;
 }
 
 export function compareRecommendation(routes, manifest) {

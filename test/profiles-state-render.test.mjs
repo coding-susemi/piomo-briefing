@@ -177,7 +177,7 @@ test('real state(): closed and expanded linked reviewer agree with guide without
   assert.doesNotMatch(routeHtml(state), />LINKED</);
 
   delete layer.agents['omo-native-gate-reviewer'];
-  layer.categories['deep-high'] = { model: 'missing-model' };
+  layer.categories.deep = { model: 'missing-model' };
   layer.categories['unspecified-high'] = { model: 'missing-model' };
   fs.writeFileSync(file, JSON.stringify(config));
   state = fx.store.state();
