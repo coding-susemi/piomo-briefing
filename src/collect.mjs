@@ -253,7 +253,7 @@ function metaStatuses(metaWorkers) {
 export function collectAuto(opts = {}) {
   const {
     cwd, sessionId, branchEntries = [], workerIds = [], metaWorkers,
-    readTaskRecords = false, readFile, now = Date.now(), cache = {},
+    readTaskRecords = false, readFile, taskStamp, now = Date.now(), cache = {},
   } = opts;
 
   const key = JSON.stringify({ cwd, sessionId, readTaskRecords });
@@ -278,12 +278,22 @@ export function collectAuto(opts = {}) {
   }
 
   const ids = workerIdList(workerIds);
+  // Keep only statuses of this collection's files, never worker output. A failed read is retried next time.
+  const previous = cache?.key === key && cache.taskStamp === taskStamp ? cache.records : undefined;
+  const records = new Map();
   if (readTaskRecords === true && ids.length > 0) {
     const statuses = [];
     for (const id of ids) {
       // Only this session's worker files, never a directory scan.
-      const rec = tryReadJson(readFile, `${base}/.omo/senpi-task/tasks/${id}.json`);
-      if (rec && rec.status !== undefined) statuses.push(rec.status);
+      const file = `${base}/.omo/senpi-task/tasks/${id}.json`;
+      let stamp;
+      try { stamp = taskStamp?.(file); }
+      catch { /* metadata unavailable: use the normal reader */ }
+      const saved = previous?.get(id);
+      const status = stamp !== undefined && stamp === saved?.stamp
+        ? saved.status : tryReadJson(readFile, file)?.status;
+      if (status !== undefined) statuses.push(status);
+      if (stamp !== undefined && typeof status === 'string') records.set(id, { stamp, status });
     }
     if (statuses.length > 0) out.workers = countWorkers(statuses);
   } else {
@@ -292,6 +302,8 @@ export function collectAuto(opts = {}) {
   }
 
   if (cache && typeof cache === 'object') {
+    cache.records = records;
+    cache.taskStamp = taskStamp;
     cache.key = key;
     cache.sessionId = sessionId;
     cache.at = now;

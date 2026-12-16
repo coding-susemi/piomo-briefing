@@ -121,6 +121,24 @@ test('readTaskRecords:true면 workerIds 파일만 읽음', () => {
   assert.deepEqual(taskReads.sort(), ['C:/w/.omo/senpi-task/tasks/st_a.json', 'C:/w/.omo/senpi-task/tasks/st_b.json']);
 });
 
+test('after expiry only changed task records are reread, and deleted files leave the counts', () => {
+  const a = '/work/.omo/senpi-task/tasks/st_a.json';
+  const b = '/work/.omo/senpi-task/tasks/st_b.json';
+  const files = { [a]: '{"status":"running"}', [b]: '{"status":"completed"}' };
+  const { calls, readFile } = memFs(files);
+  const options = { cwd: '/work', sessionId: 's', workerIds: ['st_a', 'st_b'], readTaskRecords: true,
+    cache: {}, taskStamp: file => files[file], readFile };
+  collectAuto({ ...options, now: NOW });
+  calls.length = 0;
+  files[a] = '{"status":"error"}';
+  const next = collectAuto({ ...options, now: NOW + 61000 });
+  assert.deepEqual(next.workers, { running: 0, completed: 1, error: 1, other: 0 });
+  assert.deepEqual(calls.filter(file => file.includes('senpi-task')), [a]);
+  delete files[b];
+  assert.deepEqual(collectAuto({ ...options, now: NOW + 122000 }).workers,
+    { running: 0, completed: 0, error: 1, other: 0 });
+});
+
 test('60초 안 두 번째 호출은 readFile 0회 (캐시)', () => {
   const { readFile, calls } = memFs({ 'C:/w/.omo/boulder.json': JSON.stringify(BOULDER) });
   const cache = {};

@@ -274,6 +274,10 @@ export function createBriefingExtension(opts = {}) {
     const nowFn = opts.now ?? Date.now;
     const fsImpl = opts.fs ?? nodeFs;
     const readFile = opts.readFile ?? ((p) => fsImpl.readFileSync(p, 'utf8'));
+    const taskStamp = opts.readFile || !fsImpl.statSync ? undefined : (file) => {
+      const stat = fsImpl.statSync(file, { bigint: true });
+      return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+    };
     const exec = opts.execFile ?? nodeExecFile;
     const execSync = opts.execFileSync ?? nodeExecFileSync;
     const exists = opts.exists ?? ((p) => fsImpl.existsSync(p));
@@ -619,6 +623,7 @@ export function createBriefingExtension(opts = {}) {
         workerIds: meta.workerIds,
         metaWorkers: meta.workers,
         readTaskRecords,
+        taskStamp,
         readFile,
         now: nowFn(),
         cache,
