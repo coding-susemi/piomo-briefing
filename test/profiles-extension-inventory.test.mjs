@@ -139,3 +139,48 @@ test('inventory: through extension resolution, single-byte mismatch reports stal
   assert.equal(state.readOnlyReason, 'INVENTORY_STALE');
   assert.equal(state.banner, '인벤토리 갱신 필요');
 });
+
+test('inventory: without OMO_STABLE_PLUGIN, falls back to OMO_SDK_ROOT when omo.js exists', (t) => {
+  const { dir } = tempDir(t, 'omo-ext-inv-sdk-');
+  const fakePluginRoot = join(dir, 'plugin');
+  const extDir = join(fakePluginRoot, 'extensions');
+  const sdkRoot = join(fakePluginRoot, 'runtime', 'omo-sdk');
+  mkdirSync(extDir, { recursive: true });
+  mkdirSync(sdkRoot, { recursive: true });
+  copyFileSync(pinnedOmoPath(), join(extDir, 'omo.js'));
+
+  let captured = null;
+  const fakeStore = { handle: () => ({ status: 200, json: {} }), state: () => ({}) };
+  const host = makeFakePi({ sessionKind: 'interactive' });
+  createBriefingExtension({
+    stateDir: join(dir, 'state'),
+    now: () => 1_700_000_000_000,
+    env: { OMO_SDK_ROOT: sdkRoot },
+    createProfilesStore: (options) => { captured = options; return fakeStore; },
+  })(host.pi);
+
+  assert.ok(captured, 'createProfilesStore was invoked');
+  assert.equal(captured.pluginPath, join(extDir, 'omo.js'));
+});
+
+test('inventory: without OMO_STABLE_PLUGIN or OMO_SDK_ROOT, falls back to --extension argv', (t) => {
+  const { dir } = tempDir(t, 'omo-ext-inv-argv-');
+  const fakePluginRoot = join(dir, 'plugin');
+  const extDir = join(fakePluginRoot, 'extensions');
+  mkdirSync(extDir, { recursive: true });
+  copyFileSync(pinnedOmoPath(), join(extDir, 'omo.js'));
+
+  let captured = null;
+  const fakeStore = { handle: () => ({ status: 200, json: {} }), state: () => ({}) };
+  const host = makeFakePi({ sessionKind: 'interactive' });
+  createBriefingExtension({
+    stateDir: join(dir, 'state'),
+    now: () => 1_700_000_000_000,
+    env: {},
+    argv: ['node', 'cli.js', '--extension', fakePluginRoot],
+    createProfilesStore: (options) => { captured = options; return fakeStore; },
+  })(host.pi);
+
+  assert.ok(captured, 'createProfilesStore was invoked');
+  assert.equal(captured.pluginPath, join(extDir, 'omo.js'));
+});

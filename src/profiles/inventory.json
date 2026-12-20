@@ -1,16 +1,16 @@
 {
   "schema": 1,
-  "version": "5.1.111",
+  "version": "5.1.164",
   "sources": {
     "omoTask": {
-      "path": "C:\\Users\\USER\\.omo-stable-500\\staging\\memory-rollback-5.1.111-r1\\package\\plugin\\extensions\\omo-task.js",
-      "sha256": "bca038eec7fbab06c05771cc19e9bea5e101bf69b63f04baf3a32c29cbc05af1",
-      "bytes": 1427844
+      "path": "C:\\Users\\USER\\.omo-stable-500\\staging\\memory-rollback-5.1.164-r1\\package\\plugin\\extensions\\omo-task.js",
+      "sha256": "29c18c527de1e6f0d0a950ca096844b5fed04346282f7100873eba2e1ac7e480",
+      "bytes": 1449309
     },
     "omo": {
-      "path": "C:\\Users\\USER\\.omo-stable-500\\staging\\memory-rollback-5.1.111-r1\\package\\plugin\\extensions\\omo.js",
-      "sha256": "24af8dff288acca36f88424177af36330e96820d15c4061e1e12db206b9e8703",
-      "bytes": 1538669
+      "path": "C:\\Users\\USER\\.omo-stable-500\\staging\\memory-rollback-5.1.164-r1\\package\\plugin\\extensions\\omo.js",
+      "sha256": "fa48909121d06a8591ee012f85f6aaae8d15df97db52b5e56bdde1ce229f1dc7",
+      "bytes": 1573467
     }
   },
   "agents": [
@@ -64,6 +64,7 @@
       "enabled_skills",
       "keyword_detector",
       "github_cli_reminder",
+      "evidence",
       "exclude_models",
       "[opencode]",
       "[native]",
@@ -96,6 +97,7 @@
       "enabled_skills",
       "keyword_detector",
       "github_cli_reminder",
+      "evidence",
       "exclude_models",
       "[opencode]",
       "[native]",

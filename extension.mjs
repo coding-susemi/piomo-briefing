@@ -271,6 +271,7 @@ export function createBriefingExtension(opts = {}) {
     if (pi.sessionKind !== 'interactive') return;
 
     const env = opts.env ?? process.env;
+    const argv = opts.argv ?? (opts.env ? [] : process.argv);
     const nowFn = opts.now ?? Date.now;
     const fsImpl = opts.fs ?? nodeFs;
     const readFile = opts.readFile ?? ((p) => fsImpl.readFileSync(p, 'utf8'));
@@ -1145,9 +1146,29 @@ export function createBriefingExtension(opts = {}) {
       profilesStoreOptions.registry = () => profilesCtx?.modelRegistry ?? null;
     }
     if (!Object.hasOwn(profilesStoreOptions, 'pluginPath')) {
-      const stablePlugin = env.OMO_STABLE_PLUGIN;
-      if (stablePlugin) {
-        profilesStoreOptions.pluginPath = join(stablePlugin, 'extensions', 'omo.js');
+      let resolvedPlugin = null;
+      if (env.OMO_STABLE_PLUGIN) {
+        resolvedPlugin = join(env.OMO_STABLE_PLUGIN, 'extensions', 'omo.js');
+      } else {
+        const sdkRoot = env.OMO_SDK_ROOT || env.OMO_AGENT_TOOLKIT_SDK_ROOT || env.OMO_DAG_SDK_ROOT || env.OMO_BUNSHIN_TS_SDK_ROOT;
+        if (sdkRoot) {
+          const candidate = resolve(sdkRoot, '..', '..', 'extensions', 'omo.js');
+          if (exists(candidate)) resolvedPlugin = candidate;
+        }
+        if (!resolvedPlugin && Array.isArray(argv)) {
+          for (let i = 0; i < argv.length; i += 1) {
+            const arg = argv[i];
+            let dir = null;
+            if (arg === '--extension' && i + 1 < argv.length) dir = argv[i + 1];
+            else if (typeof arg === 'string' && arg.startsWith('--extension=')) dir = arg.slice('--extension='.length);
+            if (!dir) continue;
+            const candidate = join(dir, 'extensions', 'omo.js');
+            if (exists(candidate)) { resolvedPlugin = candidate; break; }
+          }
+        }
+      }
+      if (resolvedPlugin) {
+        profilesStoreOptions.pluginPath = resolvedPlugin;
       }
     }
     const profilesStore = (opts.createProfilesStore ?? openProfilesStore)(profilesStoreOptions);

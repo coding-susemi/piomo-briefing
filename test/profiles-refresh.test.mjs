@@ -188,8 +188,8 @@ test('the ported RoleInventory stays the parity baseline (19 display rows)', () 
   assert.equal(rows.length, 19);
 });
 
-test('5.1.111 deep category merge, legacy deep-low/deep-high compat and model defaults', () => {
-  assert.equal(inventory.version, '5.1.111');
+test('5.1.164 deep category merge, visual-engineering/geeky defaults and model chains', () => {
+  assert.equal(inventory.version, '5.1.164');
   assert.ok(inventory.categories.includes('deep'));
   assert.equal(inventory.categories.includes('deep-low'), false);
   assert.equal(inventory.categories.includes('deep-high'), false);
@@ -200,8 +200,16 @@ test('5.1.111 deep category merge, legacy deep-low/deep-high compat and model de
   assert.equal(LATEST_MODEL_BY_FAMILY.gptAstra, 'gpt-6.3-astra');
   assert.equal(BUILTIN_CATEGORY_DEFAULTS.deep.model, 'chatgpt-subscription/gpt-6.3-astra');
   assert.equal(BUILTIN_CATEGORY_DEFAULTS.deep.variant, 'medium');
+  assert.equal(BUILTIN_CATEGORY_DEFAULTS['visual-engineering'].model, 'anthropic-subscription/claude-fable-5-2');
+  assert.equal(BUILTIN_CATEGORY_DEFAULTS['visual-engineering'].variant, 'max');
   assert.equal(BUILTIN_MODEL_PROFILES['geeky-normal'][0].model, 'gpt-6.3-astra');
+  assert.equal(BUILTIN_MODEL_PROFILES['geeky-normal'].length, 7);
+  assert.deepEqual(
+    BUILTIN_MODEL_PROFILES['geeky-normal'].find((e) => e.model === 'gpt-6.1-sol').providers,
+    ['chatgpt-subscription', 'openai', 'github-copilot', 'opencode'],
+  );
   assert.equal(BUILTIN_MODEL_PROFILES['geeky-heavy'][0].model, 'gpt-6.3-astra');
+  assert.equal(BUILTIN_MODEL_PROFILES['geeky-heavy'].length, 2);
 
   // Legacy layers that still declare deep-low or deep-high keep them editable alongside deep.
   const rows = refreshRoutingRows({

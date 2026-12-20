@@ -799,7 +799,7 @@ export const ENGINE_SURFACED_MODELS = { opencode: ['gemini-4-argon'] };
 
 export const OMO_BETA_LABEL = '5.1.33';
 
-// Official 5.1.111 family-latest models and builtin category defaults (bv / Hy in omo.js).
+// Official 5.1.164 family-latest models and builtin category defaults (Ov / tw+Xy in omo.js).
 export const LATEST_MODEL_BY_FAMILY = {
   claudeOpus: 'claude-opus-5-5',
   claudeSonnet: 'claude-sonnet-5-5',
@@ -817,7 +817,7 @@ export const LATEST_MODEL_BY_FAMILY = {
 };
 
 export const BUILTIN_CATEGORY_DEFAULTS = {
-  'visual-engineering': { model: `google/${LATEST_MODEL_BY_FAMILY.geminiPro}`, variant: 'low' },
+  'visual-engineering': { model: `anthropic-subscription/${LATEST_MODEL_BY_FAMILY.claudeFable}`, variant: 'max' },
   artistry: { model: `anthropic/${LATEST_MODEL_BY_FAMILY.claudeFable}`, variant: 'max' },
   ultrabrain: { model: `chatgpt-subscription/${LATEST_MODEL_BY_FAMILY.gptAstra}`, variant: 'max' },
   deep: { model: `chatgpt-subscription/${LATEST_MODEL_BY_FAMILY.gptAstra}`, variant: 'medium' },
@@ -842,17 +842,15 @@ export const BUILTIN_MODEL_PROFILES = {
   'geeky-normal': [
     { providers: ['chatgpt-subscription', 'openai', 'opencode'], model: 'gpt-6.3-astra', variant: 'medium' },
     { providers: ['chatgpt-subscription', 'openai', 'opencode'], model: 'gpt-6.2-astra', variant: 'medium' },
-    { providers: ['chatgpt-subscription', 'openai', 'github-copilot', 'opencode'], model: 'gpt-6-astra', variant: 'medium' },
     { providers: ['chatgpt-subscription', 'openai'], model: 'gpt-6.2-sol-fast', variant: 'medium' },
     { providers: ['chatgpt-subscription', 'openai'], model: 'gpt-6.2-sol', variant: 'medium' },
     { providers: ['chatgpt-subscription', 'openai'], model: 'gpt-6.1-sol-fast', variant: 'medium' },
-    { providers: ['chatgpt-subscription', 'openai'], model: 'gpt-6.1-sol', variant: 'medium' },
+    { providers: ['chatgpt-subscription', 'openai', 'github-copilot', 'opencode'], model: 'gpt-6.1-sol', variant: 'medium' },
     { providers: ['chatgpt-subscription', 'openai', 'github-copilot', 'opencode'], model: 'gpt-5.6-sol', variant: 'medium' },
   ],
   'geeky-heavy': [
     { providers: ['chatgpt-subscription', 'openai', 'opencode'], model: 'gpt-6.3-astra', variant: 'high' },
     { providers: ['chatgpt-subscription', 'openai', 'opencode'], model: 'gpt-6.2-astra', variant: 'high' },
-    { providers: ['chatgpt-subscription', 'openai', 'github-copilot', 'opencode'], model: 'gpt-6-astra', variant: 'high' },
   ],
 };
 
