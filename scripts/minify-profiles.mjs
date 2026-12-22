@@ -25,8 +25,9 @@ const OUTPUT = join(ROOT, 'src', 'page', 'generated', 'profiles-view.min.js');
 // 2026-11-13 (task16): new-profile form, controller newProfile state and standalone addProfile send inside the IIFE; no new top-level bindings, classic this/strictness unchanged.
 // 2026-11-20: friendly Neon and xhigh labels, deduplicated model options; classic scope and strictness unchanged.
 // Google direct: only local labels change; no new globals or strictness changes.
-const REVIEWED_SOURCE = 'cc02ec96a515067b7981b72c2dd096ae08c08f5b8e9ca29385d6bfd5de83577c';
-const REVIEWED_PAYLOAD = 'd3cc86154a849705248eafa950dcabfafef7dc23730c387278565b552190a4ab';
+// 2026-12-23: unify dori-google providerLabel helper across backup, advisor, memory, and summarizer selects; IIFE-local helper only, classic scope and strictness unchanged.
+const REVIEWED_SOURCE = 'ebee4b0dead9dce6085edb66970eeeae2b19708330ebb819357a7fd06b14cf27';
+const REVIEWED_PAYLOAD = 'c138e0b632fd5f34147abe0a23bd07637286d3fd91ab390676447fe55dca0e38';
 
 try {
   if (typeof Bun === 'undefined' || Bun.version !== '1.4.0') throw new Error('regeneration requires Bun 1.4.0');

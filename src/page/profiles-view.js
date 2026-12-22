@@ -369,9 +369,12 @@
     if (current && out.indexOf(current) < 0) out.push(current);
     return out.sort();
   }
+  function providerLabel(p) {
+    return p === 'dori-google' ? 'Google 직결 (dori-google)' : p;
+  }
   function providerSelect(name, attrs, providers, current, disabled) {
     var opts = providers.map(function (p) {
-      var name = p === 'dori-google' ? 'Google 직결 (dori-google)' : p;
+      var name = providerLabel(p);
       return '<option value="' + esc(p) + '"' + (p === current ? ' selected' : '') + '>' + esc(name) + '</option>';
     }).join('');
     if (!opts) opts = '<option value="" selected>(서비스 없음)</option>';
@@ -556,7 +559,7 @@
     var opts = '<option value=""' + (currentProvider ? '' : ' selected') + '>원본 기본 컴팩션</option>';
     var providers = providersOf(entries, currentProvider);
     providers.forEach(function (p) {
-      opts += '<option value="' + esc(p) + '"' + (p === currentProvider ? ' selected' : '') + '>' + esc(p) + '</option>';
+      opts += '<option value="' + esc(p) + '"' + (p === currentProvider ? ' selected' : '') + '>' + esc(providerLabel(p)) + '</option>';
     });
     return opts;
   }
@@ -573,7 +576,7 @@
     });
     if (provider && providers.indexOf(provider) < 0) providers.push(provider);
     providers.sort().forEach(function (p) {
-      opts += '<option value="' + esc(p) + '"' + (p === provider ? ' selected' : '') + '>' + esc(p) + '</option>';
+      opts += '<option value="' + esc(p) + '"' + (p === provider ? ' selected' : '') + '>' + esc(providerLabel(p)) + '</option>';
     });
     return opts;
   }

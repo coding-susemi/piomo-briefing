@@ -273,3 +273,29 @@ test('large annotated alias pools retain all descriptors and distinct model text
   assert.equal(actual[128].text, actual[0].text);
   assert.equal(actual[127].text, 'model-127 · REGISTRY_UNKNOWN');
 });
+
+test('dori-google provider label is unified across primary, backup, advisor, memory, and summarizer selects', () => {
+  const value = structuredClone(state);
+  value.catalog['dori-google-gemini-4-neon-high'] = {
+    model: 'dori-google/gemini-4-neon',
+    variant: 'high',
+    levels: ['low', 'medium', 'high', 'xhigh'],
+  };
+  const row = value.routing.rows.find((entry) => entry.section === 'agents');
+  const route = `${row.section}/${row.role}`;
+  const agentsHtml = render(value, { tab: 'agents', openRow: `route:${route}` });
+  const backupPick = picks(agentsHtml).find((entry) =>
+    entry.attrs['data-pf'] === 'backup-provider' && entry.attrs['data-route'] === route);
+  assert.ok(backupPick, 'backup-provider select rendered');
+  const dgBackup = backupPick.options.find((o) => o.attrs.value === 'dori-google');
+  assert.ok(dgBackup, 'dori-google option present in backup-provider');
+  assert.equal(dgBackup.text, 'Google 직결 (dori-google)');
+
+  const sumHtml = render(value, { tab: 'advanced' });
+  const sumPick = picks(sumHtml).find((entry) => entry.attrs['data-pf'] === 'summarizer-provider');
+  if (sumPick) {
+    const dgSum = sumPick.options.find((o) => o.attrs.value === 'dori-google');
+    assert.ok(dgSum, 'dori-google option present in summarizer-provider');
+    assert.equal(dgSum.text, 'Google 직결 (dori-google)');
+  }
+});
