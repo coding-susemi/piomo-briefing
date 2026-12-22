@@ -151,7 +151,20 @@ export function getOrCreateCatalogAlias({ catalog, provider, model, reasoning, p
         : `${provider.replace(/[^a-z0-9]/g, '-')}-`;
     stem = prefix + slugifyModel(model);
   }
-  return { alias: `${stem}-${reasoning}`, existed: false };
+  let candidate = `${stem}-${reasoning}`;
+  const sameModel = (existingModel) => existingModel === model || existingModel === `${provider}/${model}`;
+  const collides = (name) => isPlainObject(catalog?.[name]) &&
+    (!sameModel(catalog[name].model) || getMemoryReasoning(catalog[name]) !== reasoning);
+  if (collides(candidate)) {
+    const prefixed = `${provider.replace(/[^a-z0-9]/g, '-')}-${slugifyModel(model)}-${reasoning}`;
+    candidate = prefixed;
+    let suffix = 2;
+    while (collides(candidate)) {
+      candidate = `${prefixed}-${suffix}`;
+      suffix += 1;
+    }
+  }
+  return { alias: candidate, existed: false };
 }
 
 // ── Set-ProfileLayerModel (:2217-2232) ──────────────────────────────────────────
@@ -201,6 +214,21 @@ export function setProfileLayerModel({
   if (!Object.hasOwn(rows, role)) throw new Error(`역할 ${role}이(가) ${section}에 없습니다.`);
   if (!isPlainObject(rows[role])) rows[role] = {};
   rows[role].model = alias;
+  if (Array.isArray(rows[role].models) && rows[role].models.length > 0) {
+    const backups = [];
+    const seen = new Set([alias]);
+    for (const item of rows[role].models.slice(1)) {
+      if (typeof item === 'string') {
+        const trimmed = item.trim();
+        if (!trimmed || seen.has(trimmed)) continue;
+        seen.add(trimmed);
+        backups.push(trimmed);
+      } else if (isPlainObject(item) && typeof item.model === 'string' && item.model.trim() && item.model.trim() !== alias) {
+        backups.push(item);
+      }
+    }
+    rows[role].models = [alias, ...backups];
+  }
   return { config, catalog, layer, createdAlias };
 }
 
@@ -217,22 +245,38 @@ export function setProfileLayerRoleBackup({
   if (!isPlainObject(profile)) throw new Error(`프로필 ${profileKey} 레이어를 찾을 수 없습니다.`);
   const layer = profile['[senpi]'] ?? profile['[native]'];
   if (!isPlainObject(layer)) throw new Error(`프로필 ${profileKey} 레이어를 찾을 수 없습니다.`);
-  const catalog = (config['[senpi]'] ?? config['[native]'])?.models;
+  const activeEngine = config['[senpi]'] ?? config['[native]'];
+  const catalog = activeEngine?.models;
   if (!isPlainObject(catalog)) throw new Error('모델 카탈로그를 찾을 수 없습니다.');
 
   const rows = layer[section];
   if (!isPlainObject(rows)) return { config, catalog, layer, createdAlias: false, skipped: true };
   if (section === 'agents') role = canonicalAgentRole(role);
-  const entry = rows[role];
+  let entry = rows[role];
+  if (!isPlainObject(entry) && (ROLE_INVENTORY[section] ?? []).includes(role)) {
+    const inherited = activeEngine?.[section]?.[role];
+    if (isPlainObject(inherited)) {
+      const inheritedPrimary = typeof inherited.model === 'string' && inherited.model.trim()
+        ? inherited.model.trim()
+        : (Array.isArray(inherited.models) && typeof inherited.models[0] === 'string' && inherited.models[0].trim()
+          ? inherited.models[0].trim() : '');
+      if (inheritedPrimary) {
+        rows[role] = { model: inheritedPrimary };
+        entry = rows[role];
+      }
+    }
+  }
   if (!isPlainObject(entry)) return { config, catalog, layer, createdAlias: false, skipped: true };
 
-  const primary = Array.isArray(entry.models) && typeof entry.models[0] === 'string' && entry.models[0].trim()
-    ? entry.models[0].trim()
-    : (typeof entry.model === 'string' ? entry.model.trim() : '');
+  const primary = typeof entry.model === 'string' && entry.model.trim()
+    ? entry.model.trim()
+    : (Array.isArray(entry.models) && typeof entry.models[0] === 'string' && entry.models[0].trim()
+      ? entry.models[0].trim() : '');
   if (!primary) return { config, catalog, layer, createdAlias: false, skipped: true };
 
   let createdAlias = false;
   if (!alias) {
+    if (!(typeof entry.model === 'string' && entry.model.trim())) entry.model = primary;
     if (Object.hasOwn(entry, 'models')) delete entry.models;
     return { config, catalog, layer, createdAlias: false, skipped: false };
   }
@@ -260,6 +304,7 @@ export function setProfileLayerRoleBackup({
     assertCatalogAlias(catalog, alias);
   }
 
+  if (!(typeof entry.model === 'string' && entry.model.trim())) entry.model = primary;
   entry.models = primary === alias ? [primary] : [primary, alias];
   return { config, catalog, layer, createdAlias, skipped: false };
 }

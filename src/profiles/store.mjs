@@ -966,7 +966,7 @@ export function openProfilesStore(options = {}) {
         ...row,
         model,
         reasoning,
-        backup: roleBackup(roleBackups, profile?.omoProfile, row.section, row.role, catalog),
+        backup: roleBackup(roleBackups, profile?.omoProfile, row.section, row.role, catalog, entry),
       }, canonical);
     });
     const manifestRead = readRecommendationManifest();
@@ -1173,7 +1173,7 @@ export function openProfilesStore(options = {}) {
         const reasoning = isPlainObject(entry) ? entry.reasoning ?? entry.variant ?? null : null;
         const canonical = model && catalog?.[model]?.model ? catalog[model].model : model;
         return withSupport({ ...row, model, reasoning,
-          backup: roleBackup(roleBackups, pProfile?.omoProfile, row.section, row.role, catalog) }, canonical);
+          backup: roleBackup(roleBackups, pProfile?.omoProfile, row.section, row.role, catalog, entry) }, canonical);
       });
       const pRec = attachRecommendations(pRows, catalog, pLayer, manifestRead.manifest, layerPath(config, pProfile));
       const pMainOverride = pProfile ? readMainOverride(sidecar, pProfile.omoProfile) : null;

@@ -1,5 +1,69 @@
-// User choices only. This sidecar is deliberately not an engine routing input.
+// User choices for role backups. Agents/categories sync with omo.jsonc `models`; primary stays selection-only.
 export const ROLE_BACKUP_FILE = 'runtime/native-profile-switcher-role-backups.json';
+const EFFORT_SUFFIXES = new Set(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+
+function splitModelEffort(spec) {
+  const raw = String(spec ?? '').trim();
+  if (!raw) return { model: '', thinking: '' };
+  const colon = raw.lastIndexOf(':');
+  if (colon > 0) {
+    const suffix = raw.slice(colon + 1).trim();
+    if (EFFORT_SUFFIXES.has(suffix)) return { model: raw.slice(0, colon).trim(), thinking: suffix };
+  }
+  return { model: raw, thinking: '' };
+}
+
+function configEntryBackup(configEntry, catalog) {
+  if (!configEntry || typeof configEntry !== 'object' || !Array.isArray(configEntry.models) || configEntry.models.length < 2) {
+    return null;
+  }
+  const primary = typeof configEntry.model === 'string' && configEntry.model.trim()
+    ? configEntry.model.trim()
+    : (typeof configEntry.models[0] === 'string' ? configEntry.models[0].trim() : '');
+  for (const item of configEntry.models.slice(1)) {
+    if (typeof item === 'string') {
+      const raw = item.trim();
+      if (!raw || raw === primary) continue;
+      const definition = catalog?.[raw];
+      if (definition && typeof definition === 'object' && typeof definition.model === 'string' && definition.model.trim()) {
+        return {
+          alias: raw,
+          model: definition.model,
+          thinking: definition.reasoning ?? definition.variant ?? '',
+          runtimeEffect: 'config-models',
+        };
+      }
+      if (raw.includes('/')) {
+        const parsed = splitModelEffort(raw);
+        const slash = parsed.model.indexOf('/');
+        return {
+          alias: '',
+          provider: slash > 0 ? parsed.model.slice(0, slash) : '',
+          model: parsed.model,
+          thinking: parsed.thinking,
+          runtimeEffect: 'config-models',
+        };
+      }
+      return { alias: raw, model: raw, thinking: '', runtimeEffect: 'config-models' };
+    }
+    if (item && typeof item === 'object' && typeof item.model === 'string' && item.model.trim()) {
+      const raw = item.model.trim();
+      if (raw === primary) continue;
+      const definition = catalog?.[raw];
+      const model = definition?.model ?? raw;
+      const thinking = item.reasoning ?? item.reasoningEffort ?? item.variant ?? definition?.reasoning ?? definition?.variant ?? '';
+      const slash = model.indexOf('/');
+      return {
+        alias: definition ? raw : '',
+        ...(definition ? {} : { provider: slash > 0 ? model.slice(0, slash) : '' }),
+        model,
+        thinking,
+        runtimeEffect: 'config-models',
+      };
+    }
+  }
+  return null;
+}
 
 export function readRoleBackups(value) {
   if (value === null || value === undefined) return { version: 1, profiles: {} };
@@ -21,22 +85,33 @@ export function readRoleBackups(value) {
   return structuredClone(value);
 }
 
-export function roleBackup(selections, profileKey, section, role, catalog) {
+export function roleBackup(selections, profileKey, section, role, catalog, configEntry = null) {
   const choice = selections?.profiles?.[profileKey]?.[section]?.[role] ?? '';
   const runtimeEffect = section === 'primary' ? 'selection-only' : 'config-models';
-  if (typeof choice === 'object') {
-    return {
+  let sidecar = null;
+  if (choice && typeof choice === 'object') {
+    sidecar = {
       alias: '', provider: choice.provider, model: choice.provider + '/' + choice.model,
       thinking: choice.thinking, runtimeEffect,
     };
+  } else if (typeof choice === 'string' && choice) {
+    const definition = catalog?.[choice];
+    sidecar = {
+      alias: choice, model: definition?.model ?? choice,
+      thinking: definition?.reasoning ?? definition?.variant ?? '',
+      runtimeEffect,
+    };
   }
-  const alias = choice;
-  const definition = catalog?.[alias];
-  return {
-    alias: alias || '', model: definition?.model ?? alias ?? '',
-    thinking: definition?.reasoning ?? definition?.variant ?? '',
-    runtimeEffect,
-  };
+  if (section !== 'primary') {
+    const fromConfig = configEntryBackup(configEntry, catalog);
+    if (fromConfig) {
+      if (sidecar && sidecar.model === fromConfig.model && sidecar.thinking === fromConfig.thinking) {
+        return sidecar;
+      }
+      return fromConfig;
+    }
+  }
+  return sidecar ?? { alias: '', model: '', thinking: '', runtimeEffect };
 }
 
 export function setRoleBackup({ selections, profileKey, section, role, alias, selection }) {
