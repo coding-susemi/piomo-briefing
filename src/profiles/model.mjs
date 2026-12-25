@@ -799,9 +799,9 @@ export const ENGINE_SURFACED_MODELS = { opencode: ['gemini-4-argon'] };
 
 export const OMO_BETA_LABEL = '5.1.33';
 
-// Official 5.1.164 family-latest models and builtin category defaults (Ov / tw+Xy in omo.js).
+// Official 5.1.193 family-latest models and builtin category defaults (FP / fC+dC in omo.js).
 export const LATEST_MODEL_BY_FAMILY = {
-  claudeOpus: 'claude-opus-5-5',
+  claudeOpus: 'claude-opus-5-6',
   claudeSonnet: 'claude-sonnet-5-5',
   claudeHaiku: 'claude-haiku-5-5',
   claudeFable: 'claude-fable-5-2',
@@ -831,11 +831,12 @@ export const BUILTIN_CATEGORY_DEFAULTS = {
 // Display builtin chains without writing them over user model_profiles.
 export const BUILTIN_MODEL_PROFILES = {
   'daily-normal': [
-    { providers: ['anthropic-subscription', 'anthropic', 'anthropic-api', 'github-copilot', 'opencode'], model: 'claude-opus-5-5', variant: 'medium' },
+    { providers: ['anthropic-subscription', 'anthropic', 'anthropic-api', 'github-copilot', 'opencode'], model: 'claude-opus-5-6', variant: 'medium' },
     { providers: ['anthropic-subscription', 'anthropic', 'anthropic-api', 'github-copilot', 'opencode'], model: 'claude-fable-5-2', variant: 'medium' },
     { providers: ['kimi-coding', 'kimi-for-coding', 'moonshotai', 'opencode-go'], model: 'kimi-k3.1-pro', variant: 'max' },
   ],
   'daily-heavy': [
+    { providers: ['anthropic-subscription', 'anthropic', 'anthropic-api', 'github-copilot', 'opencode'], model: 'claude-opus-5-6', variant: 'xhigh' },
     { providers: ['anthropic-subscription', 'anthropic', 'anthropic-api', 'github-copilot', 'opencode'], model: 'claude-fable-5-2', variant: 'high' },
     { providers: ['anthropic-subscription', 'anthropic', 'anthropic-api', 'github-copilot', 'opencode'], model: 'claude-fable-5-1', variant: 'xhigh' },
   ],

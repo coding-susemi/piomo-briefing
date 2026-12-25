@@ -188,8 +188,14 @@ test('the ported RoleInventory stays the parity baseline (19 display rows)', () 
   assert.equal(rows.length, 19);
 });
 
-test('5.1.164 deep category merge, visual-engineering/geeky defaults and model chains', () => {
-  assert.equal(inventory.version, '5.1.164');
+test('5.1.193 inventory sync, claudeOpus 5-6, deep category merge and model chains', () => {
+  assert.equal(inventory.version, '5.1.193');
+  assert.equal(LATEST_MODEL_BY_FAMILY.claudeOpus, 'claude-opus-5-6');
+  assert.equal(BUILTIN_CATEGORY_DEFAULTS['unspecified-high'].model, 'anthropic/claude-opus-5-6');
+  assert.equal(BUILTIN_MODEL_PROFILES['daily-normal'][0].model, 'claude-opus-5-6');
+  assert.equal(BUILTIN_MODEL_PROFILES['daily-heavy'][0].model, 'claude-opus-5-6');
+  assert.equal(BUILTIN_MODEL_PROFILES['daily-heavy'][0].variant, 'xhigh');
+  assert.equal(BUILTIN_MODEL_PROFILES['daily-heavy'].length, 3);
   assert.ok(inventory.categories.includes('deep'));
   assert.equal(inventory.categories.includes('deep-low'), false);
   assert.equal(inventory.categories.includes('deep-high'), false);

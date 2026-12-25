@@ -1,21 +1,20 @@
 {
   "schema": 1,
-  "version": "5.1.164",
+  "version": "5.1.193",
   "sources": {
     "omoTask": {
-      "path": "C:\\Users\\USER\\.omo-stable-500\\staging\\memory-rollback-5.1.164-r1\\package\\plugin\\extensions\\omo-task.js",
-      "sha256": "29c18c527de1e6f0d0a950ca096844b5fed04346282f7100873eba2e1ac7e480",
-      "bytes": 1449309
+      "path": "C:\\Users\\USER\\.omo-stable-500\\staging\\memory-rollback-5.1.193-r1\\package\\plugin\\extensions\\omo-task.js",
+      "sha256": "c9279f62c047dda0c7b4ccf1d6c3738cc60fda590cf33691d09ff212ccb59001",
+      "bytes": 1761141
     },
     "omo": {
-      "path": "C:\\Users\\USER\\.omo-stable-500\\staging\\memory-rollback-5.1.164-r1\\package\\plugin\\extensions\\omo.js",
-      "sha256": "fa48909121d06a8591ee012f85f6aaae8d15df97db52b5e56bdde1ce229f1dc7",
-      "bytes": 1573467
+      "path": "C:\\Users\\USER\\.omo-stable-500\\staging\\memory-rollback-5.1.193-r1\\package\\plugin\\extensions\\omo.js",
+      "sha256": "39595c061712d8739916d0fbc7384084e69820f0b40f5883ade0acef2c01b32c",
+      "bytes": 1895592
     }
   },
   "agents": [
     "explore",
-    "librarian",
     "plan-consultant",
     "plan-reviewer",
     "omo-native-code-reviewer",
@@ -24,14 +23,11 @@
   ],
   "categories": [
     "visual-engineering",
-    "artistry",
-    "ultrabrain",
     "deep",
     "quick",
     "unspecified-low",
     "unspecified-high",
-    "architect",
-    "writing"
+    "architect"
   ],
   "lanes": [
     "daily-normal",
@@ -98,11 +94,7 @@
       "keyword_detector",
       "github_cli_reminder",
       "evidence",
-      "exclude_models",
-      "[opencode]",
-      "[native]",
-      "[senpi]",
-      "[codex]"
+      "exclude_models"
     ],
     "agentEntry": [
       "description",
