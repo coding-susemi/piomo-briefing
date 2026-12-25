@@ -342,29 +342,206 @@ test('equal final settings with only another role changed leave Sisyphus untouch
   assert.deepEqual(result.writes, ['agent/primary-agents/roster.json']);
 });
 
-test('setMain and selectProfile clear the legacy pin and invalidate memory in one roster CAS', (t) => {
-  for (const change of [
+test('setMain clears the legacy pin and invalidates memory in one roster CAS', (t) => {
+  const fx = makeFixture(t);
+  const { file, roster } = seedLegacyRoster(fx);
+  const request = body('apply', [
     { kind: 'setMain', provider: 'openai', model: 'gpt-6-sol', thinking: 'high' },
+  ], fx.store);
+  const before = fx.store.state().targets;
+  const preview = fx.store.preview({ ...request, action: 'preview' });
+  assert.equal(preview.ok, true, JSON.stringify(preview));
+  assert.match(preview.warnings.join('\n'), /clears the Sisyphus pin.*resets its memory revision/);
+  assert.match(preview.warnings.join('\n'), /next start uses the applied main/);
+  assert.deepEqual(fx.store.state().targets, before, 'preview performs zero writes');
+  assert.equal(fx.store.journal(), null);
+  const result = fx.store.apply(request);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.writes.filter((id) => id === 'agent/primary-agents/roster.json').length, 1);
+  const after = readJsonFile(file);
+  assert.equal(after.revision, roster.revision + 1, 'one CAS advances the roster once');
+  assert.equal(after.agents.sisyphus.pin, null);
+  assert.equal(after.agents.sisyphus.rev, 1);
+  assert.deepEqual(after.agents.atlas, roster.agents.atlas);
+});
+
+test('selectProfile without a Sisyphus pin updates settings main and invalidates memory once', (t) => {
+  const fx = makeFixture(t);
+  const roster = defaultRoster(new Date('2026-10-20T12:00:00Z'));
+  roster.revision = 7;
+  roster.agents.sisyphus = { ...roster.agents.sisyphus, pin: null, rev: 3 };
+  const file = path.join(fx.stable, 'agent', 'primary-agents', 'roster.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(roster));
+  const result = fx.store.apply(body('apply', [
     { kind: 'selectProfile', profileKey: 'gpt-deepseek' },
-  ]) {
-    const fx = makeFixture(t);
-    const { file, roster } = seedLegacyRoster(fx);
-    const request = body('apply', [change], fx.store);
-    const before = fx.store.state().targets;
+  ], fx.store));
+  assert.equal(result.ok, true, JSON.stringify(result));
+  const after = readJsonFile(file);
+  assert.equal(after.revision, roster.revision + 1);
+  assert.equal(after.agents.sisyphus.pin, null);
+  assert.equal(after.agents.sisyphus.rev, 4);
+});
+
+test('setRoute + selectProfile preserves sisyphus.pin, all agent pins, and settings.json consistency', (t) => {
+  for (const initialDefaultModel of ['gemini-4-neon', 'gemini-4-hydrogen']) {
+    const fx = makeFixture(t, {
+      mirrors: ['lane-a'],
+      mutateSettings(settings) {
+        settings.defaultProvider = 'dori-google';
+        settings.defaultModel = initialDefaultModel;
+      },
+      mainOverride: {
+        'native-cmd-glm-deepseek': { provider: 'dori-google', model: 'gemini-4-hydrogen', thinking: 'high' },
+      },
+    });
+    const roster = defaultRoster(new Date('2026-12-25T21:50:57.438Z'));
+    roster.revision = 111;
+    roster.agents.sisyphus = {
+      lane: 'daily-normal',
+      pin: { provider: 'dori-google', modelId: 'gemini-4-neon', thinking: 'high' },
+      rev: 108,
+    };
+    roster.agents.hephaestus = {
+      lane: 'geeky-normal',
+      pin: { provider: 'chatgpt-subscription', modelId: 'gpt-6.3-astra', thinking: 'high' },
+      rev: 6,
+    };
+    roster.agents.prometheus = {
+      lane: 'daily-heavy',
+      pin: { provider: 'dori-google', modelId: 'gemini-4-neon', thinking: 'xhigh' },
+      rev: 90,
+    };
+    roster.agents.atlas = {
+      lane: 'daily-normal',
+      pin: { provider: 'opencode-go', modelId: 'deepseek-v4.1-flash', thinking: 'max' },
+      rev: 4,
+    };
+    const rosterFile = path.join(fx.stable, 'agent', 'primary-agents', 'roster.json');
+    fs.mkdirSync(path.dirname(rosterFile), { recursive: true });
+    fs.writeFileSync(rosterFile, JSON.stringify(roster));
+    const rosterBytesBefore = fs.readFileSync(rosterFile);
+
+    const request = body('apply', [
+      {
+        kind: 'setRoute',
+        profileKey: 'native-cmd-glm-deepseek',
+        section: 'categories',
+        role: 'deep',
+        provider: 'openai',
+        model: 'gpt-6-sol',
+        thinking: 'high',
+      },
+      { kind: 'selectProfile', profileKey: 'cmd-glm-deepseek' },
+    ], fx.store);
+
     const preview = fx.store.preview({ ...request, action: 'preview' });
     assert.equal(preview.ok, true, JSON.stringify(preview));
-    assert.match(preview.warnings.join('\n'), /clears the Sisyphus pin.*resets its memory revision/);
-    assert.match(preview.warnings.join('\n'), /next start uses the applied main/);
-    assert.deepEqual(fx.store.state().targets, before, 'preview performs zero writes');
-    assert.equal(fx.store.journal(), null);
+    assert.doesNotMatch(preview.warnings.join('\n'), /clears the Sisyphus pin/);
+    assert.equal(preview.writes.includes('agent/primary-agents/roster.json'), false);
+
     const result = fx.store.apply(request);
     assert.equal(result.ok, true, JSON.stringify(result));
-    assert.equal(result.writes.filter((id) => id === 'agent/primary-agents/roster.json').length, 1);
-    const after = readJsonFile(file);
-    assert.equal(after.revision, roster.revision + 1, 'one CAS advances the roster once');
-    assert.equal(after.agents.sisyphus.pin, null);
-    assert.equal(after.agents.sisyphus.rev, 1);
-    assert.deepEqual(after.agents.atlas, roster.agents.atlas);
+    assert.equal(result.writes.includes('agent/primary-agents/roster.json'), false);
+
+    assert.deepEqual(fs.readFileSync(rosterFile), rosterBytesBefore, 'roster bytes must stay identical');
+    const afterRoster = readJsonFile(rosterFile);
+    assert.deepEqual(afterRoster, roster, 'roster pins and revisions stay intact without explicit sisyphus pin change');
+
+    const primarySettings = readJsonFile(path.join(fx.primary, 'agent', 'settings.json'));
+    assert.equal(primarySettings.defaultProvider, 'dori-google');
+    assert.equal(primarySettings.defaultModel, 'gemini-4-neon', 'must not revert defaultModel to stale gemini-4-hydrogen');
+
+    const mirrorSettings = readJsonFile(path.join(fx.mirrors['lane-a'], 'agent', 'settings.json'));
+    assert.equal(mirrorSettings.defaultProvider, 'dori-google');
+    assert.equal(mirrorSettings.defaultModel, 'gemini-4-neon', 'mirror settings stay aligned with sisyphus.pin');
+  }
+});
+
+test('standalone setRoute and standalone selectProfile align stale primary+mirror settings to sisyphus.pin without touching roster bytes', (t) => {
+  const cases = [
+    {
+      name: 'standalone setRoute',
+      changes: [{
+        kind: 'setRoute',
+        profileKey: 'native-cmd-glm-deepseek',
+        section: 'categories',
+        role: 'deep',
+        provider: 'openai',
+        model: 'gpt-6-sol',
+        thinking: 'high',
+      }],
+    },
+    {
+      name: 'standalone selectProfile',
+      changes: [{ kind: 'selectProfile', profileKey: 'cmd-glm-deepseek' }],
+    },
+  ];
+  for (const scenario of cases) {
+    const fx = makeFixture(t, {
+      mirrors: ['lane-a'],
+      mutateSettings(settings) {
+        settings.defaultProvider = 'openai';
+        settings.defaultModel = 'gemini-4-hydrogen';
+      },
+      mainOverride: {
+        'native-cmd-glm-deepseek': { provider: 'dori-google', model: 'gemini-4-hydrogen', thinking: 'high' },
+      },
+    });
+    const mirrorSettingsFile = path.join(fx.mirrors['lane-a'], 'agent', 'settings.json');
+    const mirrorBefore = readJsonFile(mirrorSettingsFile);
+    mirrorBefore.defaultProvider = 'openai';
+    mirrorBefore.defaultModel = 'gemini-4-hydrogen';
+    fs.writeFileSync(mirrorSettingsFile, JSON.stringify(mirrorBefore, null, 2));
+
+    const roster = defaultRoster(new Date('2026-12-25T21:50:57.438Z'));
+    roster.revision = 111;
+    roster.agents.sisyphus = {
+      lane: 'daily-normal',
+      pin: { provider: 'dori-google', modelId: 'gemini-4-neon', thinking: 'high' },
+      rev: 108,
+    };
+    roster.agents.hephaestus = {
+      lane: 'geeky-normal',
+      pin: { provider: 'chatgpt-subscription', modelId: 'gpt-6.3-astra', thinking: 'high' },
+      rev: 6,
+    };
+    roster.agents.prometheus = {
+      lane: 'daily-heavy',
+      pin: { provider: 'dori-google', modelId: 'gemini-4-neon', thinking: 'xhigh' },
+      rev: 90,
+    };
+    roster.agents.atlas = {
+      lane: 'daily-normal',
+      pin: { provider: 'opencode-go', modelId: 'deepseek-v4.1-flash', thinking: 'max' },
+      rev: 4,
+    };
+    const rosterFile = path.join(fx.stable, 'agent', 'primary-agents', 'roster.json');
+    fs.mkdirSync(path.dirname(rosterFile), { recursive: true });
+    fs.writeFileSync(rosterFile, JSON.stringify(roster));
+    const rosterBytesBefore = fs.readFileSync(rosterFile);
+
+    const request = body('apply', scenario.changes, fx.store);
+    const preview = fx.store.preview({ ...request, action: 'preview' });
+    assert.equal(preview.ok, true, `${scenario.name} preview: ${JSON.stringify(preview)}`);
+    assert.doesNotMatch(preview.warnings.join('\n'), /clears the Sisyphus pin/);
+    assert.equal(preview.writes.includes('agent/primary-agents/roster.json'), false, `${scenario.name}: roster must not be in preview writes`);
+    assert.equal(preview.writes.includes('agent/settings.json'), true, `${scenario.name}: stale primary settings must be repaired`);
+    assert.equal(preview.writes.includes('mirror/lane-a/agent/settings.json'), true, `${scenario.name}: stale mirror settings must be repaired`);
+
+    const result = fx.store.apply(request);
+    assert.equal(result.ok, true, `${scenario.name} apply: ${JSON.stringify(result)}`);
+    assert.equal(result.writes.includes('agent/primary-agents/roster.json'), false, `${scenario.name}: roster must not be written`);
+    assert.deepEqual(fs.readFileSync(rosterFile), rosterBytesBefore, `${scenario.name}: roster bytes must remain identical`);
+    assert.deepEqual(readJsonFile(rosterFile), roster, `${scenario.name}: all agent pins and revisions must remain unchanged`);
+
+    const primarySettings = readJsonFile(path.join(fx.primary, 'agent', 'settings.json'));
+    assert.equal(primarySettings.defaultProvider, 'dori-google', `${scenario.name}: primary defaultProvider aligned to pin`);
+    assert.equal(primarySettings.defaultModel, 'gemini-4-neon', `${scenario.name}: primary defaultModel aligned to pin`);
+
+    const mirrorSettings = readJsonFile(mirrorSettingsFile);
+    assert.equal(mirrorSettings.defaultProvider, 'dori-google', `${scenario.name}: mirror defaultProvider aligned to pin`);
+    assert.equal(mirrorSettings.defaultModel, 'gemini-4-neon', `${scenario.name}: mirror defaultModel aligned to pin`);
   }
 });
 

@@ -1362,6 +1362,22 @@ export function openProfilesStore(options = {}) {
     return { ok: true };
   }
 
+  function alignSettingsToSisyphusPin(targetSettings, pin) {
+    if (!isPlainObject(targetSettings) || !pin) return false;
+    const pinProvider = typeof pin.provider === 'string' && pin.provider.length > 0
+      ? pin.provider : targetSettings.defaultProvider;
+    const pinModelId = typeof pin.modelId === 'string' && pin.modelId.length > 0
+      ? pin.modelId : null;
+    if (pinModelId === null) return false;
+    const currentMatchesPin = targetSettings.defaultProvider === pinProvider
+      && (targetSettings.defaultModel === pinModelId
+        || (pinProvider && targetSettings.defaultModel === `${pinProvider}/${pinModelId}`));
+    if (currentMatchesPin) return false;
+    if (pinProvider) targetSettings.defaultProvider = pinProvider;
+    targetSettings.defaultModel = pinModelId;
+    return true;
+  }
+
   function applyChange(context, change) {
     const { config, settings, sidecar, selections, roster, warnings } = context;
     switch (change.kind) {
@@ -1404,8 +1420,20 @@ export function openProfilesStore(options = {}) {
         }
         mergeProfileLayerIntoActiveScopes({ config, profile });
         const main = resolveMainDefaults(profile, sidecar.value);
-        settings.value.defaultProvider = main.provider;
-        settings.value.defaultModel = main.model;
+        const sisyphusPin = context.roster.value.agents.sisyphus?.pin ?? null;
+        if (sisyphusPin && !context.hasExplicitSetMain) {
+          alignSettingsToSisyphusPin(settings.value, sisyphusPin);
+          context.settingsAlignedToPin = true;
+          context.main = {
+            provider: settings.value.defaultProvider,
+            model: settings.value.defaultModel,
+            thinking: sisyphusPin.thinking ?? main.thinking,
+          };
+        } else if (!context.hasExplicitSetMain) {
+          settings.value.defaultProvider = main.provider;
+          settings.value.defaultModel = main.model;
+          context.main = main;
+        }
         const selection = selectionState(profile, new Date(nowFn()).toISOString());
         for (const id of ['native-profile-selection.json', 'agent/native-profile-selection.json']) {
           selections.set(id, selection);
@@ -1414,7 +1442,6 @@ export function openProfilesStore(options = {}) {
           if (id.startsWith('mirror/') && id.endsWith('/native-profile-selection.json')) selections.set(id, selection);
         }
         context.selectedProfile = profile;
-        context.main = main;
         break;
       }
       case 'setRoute': {
@@ -1899,6 +1926,8 @@ export function openProfilesStore(options = {}) {
       roster: { value: clone(rosterRead.roster), touched: false, warning: rosterRead.warning },
       configTouched: false, configReplaced: false, nextConfig: null,
       selectedProfile: null, main: null, mainOverrides: [],
+      hasExplicitSetMain: body.changes.some((c) => c.kind === 'setMain'),
+      settingsAlignedToPin: false,
       cards: cardState.cards, cardsTouched: false, extraUpdates: new Map(),
     };
 
@@ -1930,9 +1959,25 @@ export function openProfilesStore(options = {}) {
     if (activeProfileEdited) {
       mergeProfileLayerIntoActiveScopes({ config: context.config, profile: activeAfter });
     }
-    const mainApplied = body.changes.some((change) => change.kind === 'setMain' || change.kind === 'selectProfile')
-      || settings.value.defaultProvider !== settingsFile.value.defaultProvider
-      || settings.value.defaultModel !== settingsFile.value.defaultModel;
+    const hasExplicitSetMain = context.hasExplicitSetMain;
+    const hasExplicitSisyphusPinChange = body.changes.some(
+      (change) => change.kind === 'setAgentPin' && change.agentId === 'sisyphus',
+    );
+    const sisyphusPin = context.roster.value.agents.sisyphus?.pin ?? null;
+    const sisyphusPinned = sisyphusPin != null;
+    const hasRouteOrProfileChange = body.changes.some(
+      (change) => change.kind === 'setRoute' || change.kind === 'selectProfile',
+    );
+    if (sisyphusPinned && !hasExplicitSetMain && hasRouteOrProfileChange) {
+      alignSettingsToSisyphusPin(settings.value, sisyphusPin);
+      context.settingsAlignedToPin = true;
+    }
+    const settingsMainChanged = !context.settingsAlignedToPin
+      && (settings.value.defaultProvider !== settingsFile.value.defaultProvider
+        || settings.value.defaultModel !== settingsFile.value.defaultModel);
+    const mainApplied = hasExplicitSetMain
+      || (!sisyphusPinned && body.changes.some((change) => change.kind === 'selectProfile'))
+      || (!hasExplicitSisyphusPinChange && settingsMainChanged);
     if (mainApplied) {
       const agent = context.roster.value.agents.sisyphus;
       context.roster.value = {
@@ -2144,6 +2189,10 @@ export function openProfilesStore(options = {}) {
         } catch (error) {
           warn(`activeProfileSync: ${error.message}`);
         }
+      }
+      if (context.settingsAlignedToPin && sisyphusPin && mirrorSettings
+        && alignSettingsToSisyphusPin(mirrorSettings, sisyphusPin)) {
+        settingsTouched = true;
       }
       if (configTouched) {
         const saved = saveConfig(mirrorConfig);
