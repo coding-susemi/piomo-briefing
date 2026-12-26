@@ -27,8 +27,9 @@ const OUTPUT = join(ROOT, 'src', 'page', 'generated', 'profiles-view.min.js');
 // Google direct: only local labels change; no new globals or strictness changes.
 // 2026-12-23: unify dori-google providerLabel helper across backup, advisor, memory, and summarizer selects; IIFE-local helper only, classic scope and strictness unchanged.
 // 2026-12-26: add file:// read-only and port-moved live-board link guidance inside BriefProfiles IIFE; IIFE-local helpers only, classic scope and strictness unchanged.
-const REVIEWED_SOURCE = '752db67a38ed2714c50e6de73089b977fdc16533176f620514ed2288ebb15855';
-const REVIEWED_PAYLOAD = '658c40ef2253e97cee6f45f326ee7f17f767052a524b0408c3aa354b6e738846';
+// 2026-12-26 (retired-roles): fold absentIn retired roles into a collapsed bottom <details> section and omit empty groups inside BriefProfiles IIFE; IIFE-local helpers only, classic scope and strictness unchanged.
+const REVIEWED_SOURCE = 'e193e73a0d3f99c7da6e9c2bef8c0eddd5d1fe2931570c11fde1897e88ab76a2';
+const REVIEWED_PAYLOAD = 'e83aa3b574a11a6d5b68c4cd7022b3d9fcbefd1224ba3e1abf43ab07289228e7';
 
 try {
   if (typeof Bun === 'undefined' || Bun.version !== '1.4.0') throw new Error('regeneration requires Bun 1.4.0');

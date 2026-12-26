@@ -6,7 +6,7 @@
 // provider; the guide pins the two 5.1.44 bundle files by path + sha256; the four primary
 // agents become roster rows (lane select + optional pin) in the todo-4 roster shape.
 import {
-  BUILTIN_MODEL_PROFILES, CHATGPT_SUBSCRIPTION_PROVIDER_CHOICE, ROLE_DISPLAY_NAMES,
+  BUILTIN_MODEL_PROFILES, CHATGPT_SUBSCRIPTION_PROVIDER_CHOICE, RETIRED_ROLE_REPLACEMENTS, ROLE_DISPLAY_NAMES,
   ROLE_INVENTORY, ROUTING_GROUPS, buildRoutingRows,
 } from './model.mjs';
 import inventory from './inventory.json' with { type: 'json' };
@@ -35,28 +35,41 @@ function purposeGroup(section, role) {
   return 'extras';
 }
 
+// Roles removed/consolidated in 5.1.193: omo-task.js drops agents.librarian (#17345) and
+// delegation no longer offers artistry, ultrabrain, or writing (#17343). Keep them retired
+// whenever the active inventory omits them, even if stale entries still sit in omo.jsonc.
+const RETIRED_CONSOLIDATED_ROLES = new Set([
+  'agents/librarian',
+  'categories/ultrabrain',
+  'categories/artistry',
+  'categories/writing',
+]);
+
 // An agent missing from the bundle's builtin list is still served when the profile layer declares it
 // (the engine's `agents` record is open: oracle is declared there with its tools) or an agent file defines
 // it (agents/ouroboros.md). The task resolver reads its model from the same layer entry as a builtin's.
 // A category missing from the bundle list is served the same way when the layer declares it
 // (e.g. fast-explore in omo.jsonc categories), so it stays editable.
 function servedRole(layer, agentFiles, section, role) {
+  if (RETIRED_CONSOLIDATED_ROLES.has(`${section}/${role}`)) return false;
   const entry = layer?.[section]?.[role];
   return (section === 'agents' && agentFiles.includes(role))
     || (Boolean(entry) && typeof entry === 'object' && !Array.isArray(entry) && entry.disable !== true);
 }
 
-// Every 5.1.44 inventory id appears as a row; absent ported roles stay visible and read-only.
+// Every 5.1.44 inventory id appears as a row; absent ported roles stay read-only and carry their replacement hint.
 export function refreshRoutingRows({ inventory, layer = null, agentFiles = [] }) {
   const live = Object.fromEntries(['agents', 'categories'].map((section) => [section, new Set(inventoryIds(inventory, section))]));
   const rows = buildRoutingRows({ inventory: ROLE_INVENTORY, layer }).map((row) => {
     const absent = !live[row.section].has(row.role)
       && !servedRole(layer, agentFiles, row.section, row.role);
+    const key = `${row.section}/${row.role}`;
     return {
       ...row,
       readOnly: absent,
       stateLabel: absent ? ABSENT_LABEL : null,
       absentIn: absent ? INVENTORY_VERSION : null,
+      replacedBy: absent ? (RETIRED_ROLE_REPLACEMENTS[key] ?? null) : null,
       config: layer?.[row.section]?.[row.role] ?? null,
     };
   });
@@ -70,7 +83,7 @@ export function refreshRoutingRows({ inventory, layer = null, agentFiles = [] })
         groupLabel: ROUTING_GROUPS[section]?.groups?.[group]?.label ?? '추가 역할 · Extras',
         labelKo: ROLE_DISPLAY_NAMES[role]?.Ko ?? role,
         labelEn: ROLE_DISPLAY_NAMES[role]?.En ?? role,
-        readOnly: false, stateLabel: null, absentIn: null,
+        readOnly: false, stateLabel: null, absentIn: null, replacedBy: null,
         config: layer?.[section]?.[role] ?? null,
       });
       seen.add(`${section}/${role}`);

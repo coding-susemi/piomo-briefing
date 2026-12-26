@@ -83,6 +83,16 @@
     ['categories', 'Categories', ['general', 'reasoning', 'specialism']]
   ];
   var FLOW_GROUP = { discovery: 'explore-research', planning: 'plan-advice', review: 'review-qa', general: 'quick-general', reasoning: 'deep', specialism: 'specialist' };
+  // Consolidation guidance fallback for absentIn rows when rendered directly without store metadata.
+  var RETIRED_REPLACEMENTS = {
+    'agents/librarian': 'explore (5.1.193 #17345 통합 · 기존 agents.librarian 설정은 런타임 무시)',
+    'agents/ouroboros': 'plan-consultant / prometheus',
+    'agents/oracle': 'plan-consultant / 오라클 자문가',
+    'categories/fast-explore': 'explore / quick',
+    'categories/ultrabrain': 'deep / architect (구 설정은 deep으로 로드)',
+    'categories/artistry': 'visual-engineering',
+    'categories/writing': 'unspecified-low / unspecified-high'
+  };
   // Identity marks are shapes as well as colours, so the fixed roster palette is never the only cue.
   var SHAPES = { sisyphus: 'circle', hephaestus: 'square', prometheus: 'triangle', atlas: 'diamond' };
   var SHAPE_KO = { circle: '원형', square: '사각형', triangle: '삼각형', diamond: '마름모' };
@@ -1218,31 +1228,75 @@
       (stateLabel ? chip('pf-c-amber', stateLabel) : '') + offChip(off) + chip('pf-st-' + knownStatus(rec.status), rec.label) +
       (rec.official ? '<span class="pf-rec-off">' + esc(rec.official) + '</span>' : '') + '</div>' + fields + '</div>';
   }
+  function retiredHintOf(r) {
+    var hint = str(r && r.replacedBy);
+    if (hint) return hint;
+    var key = str(r && r.section) + '/' + str(r && r.role);
+    return has(RETIRED_REPLACEMENTS, key) ? RETIRED_REPLACEMENTS[key] : '';
+  }
+  function retiredRow(r, entries, edit) {
+    var key = str(r.section) + '/' + str(r.role);
+    var alias = str(r.model);
+    var entry = entryOf(entries, alias);
+    var full = entry ? entry.model : alias;
+    var provider = providerOf(full);
+    var thinking = str(r.reasoning) || (entry && entry.variant) || '';
+    var hint = retiredHintOf(r);
+    var stateLabel = str(r.stateLabel) || (STATUS_TEXT.absent + ': ' + str(r.absentIn));
+    if (!searchMatch(edit, [r.role, r.labelEn, r.labelKo, provider, full, alias, hint, stateLabel, r.absentIn])) return '';
+    var savedText = full ? (modelText(entries, full) + (thinking ? ' / ' + thinking : '')) : '';
+    return '<div class="pf-retired-row"' + attr('data-pf-retired', key) + '>' +
+      '<div class="pf-retired-head">' +
+      tag(r.section === 'agents' ? 'agent' : 'category') +
+      '<span class="pf-retired-name">' + esc(r.role) + (r.labelEn && r.labelEn !== r.role ? ' · ' + esc(r.labelEn) : '') + '</span>' +
+      chip('pf-c-amber', stateLabel) + '</div>' +
+      (hint ? '<p class="pf-retired-hint">통합 대상: ' + esc(hint) + '</p>' : '') +
+      (savedText ? '<p class="pf-retired-meta">기존 설정(미적용): ' + esc(savedText) + '</p>' : '') +
+      '</div>';
+  }
   // The role sections of the WinForms routing box (PS:6213-6260) in their fixed order, whatever order the rows arrive in.
-  function routingRows(view, edit, ro, sectionId) {
+  // Retired roles (absentIn != null) are excluded from the main purpose groups and folded into a collapsed bottom <details>.
+  function routingRows(view, edit, ro, sectionId, afterActiveHtml) {
     var rows = arr(obj(view && view.routing) && view.routing.rows).filter(obj);
     var profile = profileOf(view, shownKeyOf(view, edit));
     var entries = catalogEntries(view);
     var candidates = memoryCandidates(view);
+    var searching = !!str(edit && edit.query).trim();
+    var extra = str(afterActiveHtml);
     var html = '';
     ROLE_SECTIONS.forEach(function (sec) {
       if (sectionId && sec[0] !== sectionId) return;
       var mine = rows.filter(function (r) { return r.section === sec[0]; });
-      if (!mine.length) return;
+      var active = mine.filter(function (r) { return !r.absentIn; });
+      var retired = mine.filter(function (r) { return !!r.absentIn; });
       var order = sec[2].slice();
-      mine.forEach(function (r) { if (str(r.group) !== 'extras' && order.indexOf(str(r.group)) < 0) order.push(str(r.group)); });
+      active.forEach(function (r) { if (str(r.group) !== 'extras' && order.indexOf(str(r.group)) < 0) order.push(str(r.group)); });
       order.push('extras');
-      html += '<h3 class="pf-rh">' + esc(sec[1]) + '</h3>';
+      var sectionBody = '';
       order.forEach(function (group) {
-        var list = mine.filter(function (r) { return str(r.group) === group; });
+        var list = active.filter(function (r) { return str(r.group) === group; });
         if (!list.length) return;
         var rendered = list.map(function (r) { return routeRow(r, profile, entries, candidates, edit, ro); }).join('');
         var count = (rendered.match(/data-pf-route=/g) || []).length;
         if (!count) return;
-        html += '<section class="pf-group"' + attr('data-flow-sec', sec[0] + ':' + (has(FLOW_GROUP, group) ? FLOW_GROUP[group] : group)) + '>' +
+        sectionBody += '<section class="pf-group"' + attr('data-flow-sec', sec[0] + ':' + (has(FLOW_GROUP, group) ? FLOW_GROUP[group] : group)) + '>' +
           '<h4 class="pf-group-h">' + esc(group) +
           ' <span class="pf-count">' + count + '</span></h4>' + rendered + '</section>';
       });
+      var retiredHtml = '';
+      if (retired.length) {
+        var retiredItems = retired.map(function (r) { return retiredRow(r, entries, edit); }).join('');
+        var retiredCount = (retiredItems.match(/data-pf-retired=/g) || []).length;
+        if (retiredCount) {
+          retiredHtml = '<details class="pf-retired-fold"' + attr('data-pf-retired-fold', sec[0]) + boolAttr('open', searching) + '>' +
+            '<summary class="pf-retired-sum"><span>퇴역 역할 (' + retiredCount + ')</span>' +
+            '<span class="pf-chev" aria-hidden="true">▾</span></summary>' +
+            '<div class="pf-retired-list">' + retiredItems + '</div></details>';
+        }
+      }
+      var secExtra = sectionId ? extra : '';
+      if (!sectionBody && !secExtra && !retiredHtml) return;
+      html += (sectionBody || retiredHtml ? '<h3 class="pf-rh">' + esc(sec[1]) + '</h3>' : '') + sectionBody + secExtra + retiredHtml;
     });
     return html || emptyState('배치할 역할이 없습니다. 프로필 설정을 확인한 뒤 상태를 다시 불러와 주십시오.', edit);
   }
@@ -1874,14 +1928,16 @@
     var searching = !!str(edit && edit.query).trim();
     var bodies = {
       primary: agentRows(dv, edit, ro),
-      agents: routingRows(dv, edit, ro, 'agents') + advisorRows(v, edit, ro),
+      agents: routingRows(dv, edit, ro, 'agents', advisorRows(v, edit, ro)),
       categories: routingRows(dv, edit, ro, 'categories'),
       memory: memoryRows(v, edit, ro) + '<p class="pf-note" data-pf-memory-placement>Kibitzer와 Reflection은 Memory 탭에서 설정하며, 모든 프로필에 적용됩니다. ' +
         'Summary는 탭 밖의 요약 담당 모델(compaction.model)에서 설정합니다. model_profile과 메인 모델 설정 아래에 있는 요약 담당 모델을 고른 뒤 적용하십시오.</p>'
     };
     var counts = {};
+    var hasHits = {};
     ROUTING_TABS.forEach(function (tab) {
       counts[tab[0]] = (bodies[tab[0]].match(/data-pf-(?:agent|route|memory-row)=/g) || []).length;
+      hasHits[tab[0]] = counts[tab[0]] > 0 || /data-pf-retired=/.test(bodies[tab[0]]);
     });
     var tabs = ROUTING_TABS.map(function (tab) {
       var on = tab[0] === selected;
@@ -1895,7 +1951,7 @@
       var id = tab[0];
       return '<div class="pf-tab-panel pf-groups" role="tabpanel"' + attr('id', 'pf-panel-' + id) +
         attr('data-pf-panel', id) + attr('aria-labelledby', 'pf-tab-' + id) +
-        boolAttr('hidden', searching ? !counts[id] : id !== selected) + '>' +
+        boolAttr('hidden', searching ? !hasHits[id] : id !== selected) + '>' +
         '<h3 class="pf-search-group"' + boolAttr('hidden', !searching) + '>' + idOf(ROUTING_TABS, id) + '</h3>' +
         bodies[id] + '</div>';
     }).join('');
@@ -1904,7 +1960,7 @@
       ' placeholder="role / provider / model / alias">' +
       '<div class="pf-routing-tabs" role="tablist" aria-label="Routing">' + tabs + '</div></div>' +
       '<div class="pf-tab-panels">' + panels + '</div>' +
-      (searching && !Object.keys(counts).some(function (id) { return counts[id]; }) ? '<p role="status">검색 결과 없음</p>' : '');
+      (searching && !Object.keys(hasHits).some(function (id) { return hasHits[id]; }) ? '<p role="status">검색 결과 없음</p>' : '');
   }
   function detailView(v, edit) {
     var detail = obj(v.details && v.details[shownKeyOf(v, edit)]);
@@ -1919,9 +1975,10 @@
   function detailPane(v, dv, edit, ro) {
     var key = shownKeyOf(v, edit), p = profileOf(v, key);
     var title = p ? cardTitle(p) : key;
+    var activeRoutes = arr(obj(dv.routing) && dv.routing.rows).filter(function (r) { return r && !r.absentIn; }).length;
     return '<section class="pf-sec pf-detail" data-flow="detail"><h2 class="pf-dt">' + esc(title) + '</h2>' +
       (p && p.summary ? '<p class="pf-du">' + summaryText(p.summary) + '</p>' : '') +
-      '<p class="pf-cap">모델 라우팅 · 전담 에이전트 / 작업 카테고리 <span class="pf-count">' + arr(obj(dv.routing) && dv.routing.rows).length + '</span></p>' +
+      '<p class="pf-cap">모델 라우팅 · 전담 에이전트 / 작업 카테고리 <span class="pf-count">' + activeRoutes + '</span></p>' +
       '<div class="pf-roles" id="pf-sec-routing" data-pf-sec="routing" data-flow="roles">' + routingEditor(v, dv, edit, ro) + '</div>' +
       modelLane(dv, edit, ro) + mainModel(dv, edit, ro) + summarizer(v, edit, ro) + applyBar(v, edit, ro) + '</section>';
   }

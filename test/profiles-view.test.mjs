@@ -3414,3 +3414,56 @@ test('layout: with one pending change the message strip covers neither 이 프�
   assert.deepEqual(seen.filter((s) => !s.onTop), [], 'each control is the topmost element at its centre');
   assert.deepEqual(listProfilePids(profileDir), []);
 });
+
+test('retired roles: absentIn rows leave main groups, collapse into bottom <details>, hide empty groups, and support search', () => {
+  const api = load();
+  const base = clone(STATE);
+  base.routing.rows = [
+    { section: 'agents', role: 'explore', group: 'discovery', labelKo: '탐색', labelEn: 'Explore', model: 'kimi', readOnly: false, absentIn: null, stateLabel: null },
+    { section: 'agents', role: 'librarian', group: 'discovery', labelKo: '자료 조사', labelEn: 'Librarian', model: 'kimi', readOnly: true, absentIn: '5.1.193', stateLabel: '5.1.193에 없음', replacedBy: 'explore (5.1.193 #17345 통합)' },
+    { section: 'agents', role: 'ouroboros', group: 'planning', labelKo: '우로보로스 기획', labelEn: 'Ouroboros', model: null, readOnly: true, absentIn: '5.1.193', stateLabel: '5.1.193에 없음' },
+    { section: 'categories', role: 'deep', group: 'reasoning', labelKo: '심층 추론', labelEn: 'Deep', model: 'sol', readOnly: false, absentIn: null, stateLabel: null },
+    { section: 'categories', role: 'ultrabrain', group: 'reasoning', labelKo: '초고난도', labelEn: 'Ultrabrain', model: null, readOnly: true, absentIn: '5.1.193', stateLabel: '5.1.193에 없음' },
+    { section: 'categories', role: 'artistry', group: 'specialism', labelKo: '예술·디자인', labelEn: 'Artistry', model: null, readOnly: true, absentIn: '5.1.193', stateLabel: '5.1.193에 없음' },
+    { section: 'categories', role: 'writing', group: 'specialism', labelKo: '글쓰기', labelEn: 'Writing', model: null, readOnly: true, absentIn: '5.1.193', stateLabel: '5.1.193에 없음' },
+    { section: 'categories', role: 'future-retired', group: 'extras', labelKo: '미래 퇴역', labelEn: 'Future Retired', model: null, readOnly: true, absentIn: '5.2.0', stateLabel: '5.2.0에 없음' },
+  ];
+  base.details = { [base.activeProfile]: { routing: base.routing, main: base.main, modelProfile: base.modelProfile, guide: base.guide } };
+
+  const html = api.render(base, live({ tab: 'categories' }));
+  // Main routing tables contain ONLY active roles.
+  assert.deepEqual(all(html, /data-pf-route="([^"]+)"/g), ['agents/explore', 'categories/deep']);
+  // Groups whose roles are all retired render no empty group header.
+  assert.doesNotMatch(html, /data-flow-sec="agents:plan-advice"/);
+  assert.doesNotMatch(html, /data-flow-sec="categories:specialist"/);
+  assert.doesNotMatch(html, /data-flow-sec="categories:extras"/);
+  // Bottom <details> sections exist, start collapsed (no open attr), and show accurate counts & hints.
+  assert.match(html, /<details class="pf-retired-fold" data-pf-retired-fold="agents"><summary class="pf-retired-sum"><span>퇴역 역할 \(2\)<\/span>/);
+  assert.match(html, /<details class="pf-retired-fold" data-pf-retired-fold="categories"><summary class="pf-retired-sum"><span>퇴역 역할 \(4\)<\/span>/);
+  assert.deepEqual(
+    all(html, /data-pf-retired="([^"]+)"/g),
+    ['agents/librarian', 'agents/ouroboros', 'categories/ultrabrain', 'categories/artistry', 'categories/writing', 'categories/future-retired'],
+  );
+  assert.match(html, /통합 대상: explore/);
+  assert.match(html, /통합 대상: deep \/ architect/);
+  assert.match(html, /통합 대상: visual-engineering/);
+  assert.match(html, /통합 대상: unspecified-low \/ unspecified-high/);
+  assert.match(html, /기존 설정\(미적용\):/);
+  // Active tab counts exclude retired rows.
+  assert.match(html, /id="pf-tab-agents"[^>]*>Agents <span class="pf-count">1<\/span>/);
+  assert.match(html, /id="pf-tab-categories"[^>]*>Categories <span class="pf-count">1<\/span>/);
+
+  // Searching a retired role reveals its panel and auto-opens its retired <details>.
+  const searched = api.render(base, live({ query: 'ultrabrain' }));
+  assert.match(searched, /<details class="pf-retired-fold" data-pf-retired-fold="categories" open>/);
+  assert.match(searched, /data-pf-retired="categories\/ultrabrain"/);
+  assert.doesNotMatch(searched, /검색 결과 없음/);
+
+  // When 0 retired roles exist, no retired <details> is rendered at all.
+  const activeOnly = clone(base);
+  activeOnly.routing.rows = activeOnly.routing.rows.filter((r) => !r.absentIn);
+  activeOnly.details = { [activeOnly.activeProfile]: { routing: activeOnly.routing, main: activeOnly.main, modelProfile: activeOnly.modelProfile, guide: activeOnly.guide } };
+  const cleanHtml = api.render(activeOnly, live({ tab: 'categories' }));
+  assert.doesNotMatch(cleanHtml, /pf-retired-fold/);
+  assert.doesNotMatch(cleanHtml, /퇴역 역할/);
+});

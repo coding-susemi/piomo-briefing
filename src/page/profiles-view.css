@@ -489,6 +489,7 @@
 .pf-groups > .pf-rh,
 .pf-groups > .pf-search-group,
 .pf-groups > .pf-mems,
+.pf-groups > .pf-retired-fold,
 .pf-group[data-flow-sec="primary"],
 .pf-group:has(.pf-row-sum[aria-expanded="true"]) { grid-column: 1 / -1; }
 .pf-groups > .pf-mems { display: contents; }
@@ -1072,3 +1073,22 @@ button.pf-card-b:disabled { cursor: not-allowed; color: var(--c-fg-3); }
 .pf-web-fold > summary { min-height: var(--ctl-h); padding: 2px 0; }
 .pf-web-fold .fold-body { display: grid; gap: var(--sp-1); padding: var(--sp-1) 0 var(--sp-1) var(--sp-5); }
 .pf-web-fold .pf-note { margin: 0; }
+/* Collapsed retired roles section beneath active routing groups. */
+.pf-retired-fold { margin-top: var(--sp-2); border-top: var(--hair) solid var(--c-line); padding-top: var(--sp-2); }
+.pf-retired-sum {
+  cursor: pointer; list-style: none; min-height: var(--ctl-h);
+  display: inline-flex; align-items: center; gap: var(--sp-1);
+  color: var(--c-fg-2); font-size: var(--fs-xs); font-weight: var(--fw-medium);
+}
+.pf-retired-sum::-webkit-details-marker { display: none; }
+.pf-retired-fold:not([open]) > .pf-retired-sum .pf-chev { transform: rotate(-90deg); }
+.pf-retired-list { display: grid; gap: var(--sp-1); margin-top: var(--sp-2); }
+.pf-retired-row {
+  display: grid; gap: 2px; padding: var(--sp-2);
+  border: var(--hair) solid var(--c-line-soft); border-radius: var(--r-md);
+  background: var(--fill-soft); color: var(--c-fg-2);
+}
+.pf-retired-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
+.pf-retired-name { font-weight: var(--fw-medium); color: var(--c-fg); font-size: var(--fs-sm); }
+.pf-retired-hint, .pf-retired-meta { margin: 0; font-size: var(--fs-xs); color: var(--c-fg-2); }
+.pf-retired-meta { font-family: var(--font-mono); color: var(--c-fg-3); }

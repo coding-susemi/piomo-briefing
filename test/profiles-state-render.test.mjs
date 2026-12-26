@@ -241,6 +241,7 @@ test('allocation guide: all real rows, raw DOM and AX identity, read-only lifecy
     const tabRowIds = await page.eval(`[
       ...[...document.querySelectorAll('[data-pf-agent]')].map(row => 'primary/' + row.dataset.pfAgent),
       ...[...document.querySelectorAll('[data-pf-route]')].map(row => row.dataset.pfRoute),
+      ...[...document.querySelectorAll('[data-pf-retired]')].map(row => row.dataset.pfRetired),
       ...[...document.querySelectorAll('[data-pf-memory-row]')].map(row => 'memory/' + row.dataset.pfMemoryRow),
       'summary'
     ]`);
@@ -946,4 +947,33 @@ test('real state(): a malformed memory JSON file is ignored with one warning and
   const html = loadView().render(state, liveEdit());
   assert.match(textOf(html), /anthropic-subscription · claude-opus-5-5 \/ high/);
   assert.ok(html.includes('atlas.json'));
+});
+
+test('real state(): 5.1.193 retired roles and stale omo.jsonc librarian collapse into bottom details without touching omo.jsonc', (t) => {
+  const fx = makeFixture(t);
+  const configPath = path.join(fx.primary, 'omo.jsonc');
+  const beforeConfig = fs.readFileSync(configPath, 'utf8');
+  const state = fx.store.state();
+
+  for (const [section, role] of [
+    ['agents', 'librarian'],
+    ['agents', 'ouroboros'],
+    ['categories', 'ultrabrain'],
+    ['categories', 'artistry'],
+    ['categories', 'writing'],
+  ]) {
+    const row = rowOf(state, section, role);
+    assert.equal(row.absentIn, REAL_INVENTORY.version, `${section}/${role} marked absentIn`);
+    assert.equal(row.readOnly, true, `${section}/${role} readOnly`);
+  }
+
+  const html = loadView().render(state, liveEdit());
+  for (const key of ['agents/librarian', 'agents/ouroboros', 'categories/ultrabrain', 'categories/artistry', 'categories/writing']) {
+    assert.doesNotMatch(html, new RegExp(`data-pf-route="${key.replace('/', '\\/')}"`), `${key} excluded from main table`);
+    assert.match(html, new RegExp(`data-pf-retired="${key.replace('/', '\\/')}"`), `${key} rendered in retired fold`);
+  }
+  assert.match(html, /<details class="pf-retired-fold" data-pf-retired-fold="agents">/);
+  assert.match(html, /<details class="pf-retired-fold" data-pf-retired-fold="categories">/);
+  assert.match(html, /통합 대상: explore/);
+  assert.equal(fs.readFileSync(configPath, 'utf8'), beforeConfig, 'omo.jsonc is untouched');
 });

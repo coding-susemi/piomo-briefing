@@ -98,6 +98,17 @@ export const ROLE_INVENTORY = {
     'ultrabrain', 'architect', 'visual-engineering', 'artistry', 'writing'],
 };
 
+// Consolidation / replacement guidance for roles absent from the active OMO runtime.
+export const RETIRED_ROLE_REPLACEMENTS = {
+  'agents/librarian': 'explore (5.1.193 #17345 통합 · 기존 agents.librarian 설정은 런타임 무시)',
+  'agents/ouroboros': 'plan-consultant / prometheus',
+  'agents/oracle': 'plan-consultant / 오라클 자문가',
+  'categories/fast-explore': 'explore / quick',
+  'categories/ultrabrain': 'deep / architect (구 설정은 deep으로 로드)',
+  'categories/artistry': 'visual-engineering',
+  'categories/writing': 'unspecified-low / unspecified-high',
+};
+
 // Display-only purpose groups; never used to resolve or persist a route.
 export const ROUTING_GROUPS = {
   agents: {
@@ -2411,6 +2422,7 @@ export const MODEL_TABLES = {
   builtinCategoryDefaults: BUILTIN_CATEGORY_DEFAULTS,
   builtinRoleCategories: BUILTIN_ROLE_CATEGORIES,
   legacyCategoryAliases: LEGACY_CATEGORY_ALIASES,
+  retiredRoleReplacements: RETIRED_ROLE_REPLACEMENTS,
   builtinModelProfiles: BUILTIN_MODEL_PROFILES,
   thinkingMaps: BUILTIN_THINKING_MAPS,
 };

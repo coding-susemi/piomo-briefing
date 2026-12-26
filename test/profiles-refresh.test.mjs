@@ -229,3 +229,44 @@ test('5.1.193 inventory sync, claudeOpus 5-6, deep category merge and model chai
   assert.equal(legacyRow.readOnly, false);
   assert.equal(legacyRow.group, 'extras');
 });
+
+test('5.1.193 librarian and retired categories stay retired with consolidation hints even when layer declares them', () => {
+  const layer = {
+    agents: { librarian: { model: 'kimi' }, oracle: { model: 'sol' } },
+    categories: { ultrabrain: { model: 'astra' }, artistry: { model: 'fable' }, writing: { model: 'pro' }, 'fast-explore': { model: 'kimi' } },
+  };
+  const rows = refreshRoutingRows({ inventory, layer });
+  const librarian = rows.find((row) => row.section === 'agents' && row.role === 'librarian');
+  const oracle = rows.find((row) => row.section === 'agents' && row.role === 'oracle');
+  const fastExplore = rows.find((row) => row.section === 'categories' && row.role === 'fast-explore');
+  assert.equal(librarian.readOnly, true);
+  assert.equal(librarian.absentIn, inventory.version);
+  assert.equal(librarian.stateLabel, ABSENT_LABEL);
+  assert.match(librarian.replacedBy, /explore/);
+  assert.deepEqual(librarian.config, { model: 'kimi' });
+  assert.equal(oracle.readOnly, false);
+  assert.equal(oracle.absentIn, null);
+  assert.equal(oracle.replacedBy, null);
+  assert.equal(fastExplore.readOnly, false);
+  assert.equal(fastExplore.absentIn, null);
+
+  for (const [section, role] of [
+    ['agents', 'ouroboros'],
+    ['categories', 'ultrabrain'],
+    ['categories', 'artistry'],
+    ['categories', 'writing'],
+  ]) {
+    const retired = rows.find((row) => row.section === section && row.role === role);
+    assert.equal(retired.absentIn, inventory.version, `${section}/${role} absentIn`);
+    assert.ok(retired.replacedBy && retired.replacedBy.length > 0, `${section}/${role} replacedBy`);
+  }
+
+  // If a runtime inventory does include librarian, it stays active and editable.
+  const withLibrarian = refreshRoutingRows({
+    inventory: { ...inventory, agents: [...inventory.agents, 'librarian'] },
+    layer,
+  }).find((row) => row.section === 'agents' && row.role === 'librarian');
+  assert.equal(withLibrarian.readOnly, false);
+  assert.equal(withLibrarian.absentIn, null);
+  assert.equal(withLibrarian.replacedBy, null);
+});

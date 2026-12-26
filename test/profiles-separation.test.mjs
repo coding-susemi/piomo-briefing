@@ -191,13 +191,13 @@ test('S6-SCALE: DPR 1.5 density emulation renders >= 1 physical-pixel thickness 
         frameId: 'agents-rows',
         prepare: `(() => {
           document.querySelector('[role="tab"][data-tab="agents"]').click();
-          const row = document.querySelector('[data-pf="row-toggle"][data-row="route:agents/explore"]');
+          const row = document.querySelector('[data-pf="row-toggle"][data-row="route:agents/plan-consultant"]');
           if (row.getAttribute('aria-expanded') !== 'true') row.click();
-          row.closest('[data-pf-route]').scrollIntoView({ block: 'start' });
+          document.querySelector('[data-pf-route="agents/plan-consultant"]').scrollIntoView({ block: 'start' });
         })()`,
         targets: [
-          { kind: 'route-divider', selector: '[data-pf-route="agents/librarian"]', edge: 'top' },
-          { kind: 'route-editor-top', selector: '#pf-route-agents-explore-editor', edge: 'top' },
+          { kind: 'route-divider', selector: '[data-pf-route="agents/oracle"]', edge: 'top' },
+          { kind: 'route-editor-top', selector: '#pf-route-agents-plan-consultant-editor', edge: 'top' },
         ],
       },
       {
