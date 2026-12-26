@@ -17,6 +17,14 @@
   var REAPPLY_LABEL = '다시 적용';
   var READONLY_LIVE = '실시간 상황판에서만 바꿀 수 있습니다.';
   var READONLY_FILE = '이 페이지는 보기 전용입니다. 실시간 상황판에서 열어 주십시오.';
+  var READONLY_PORT_MOVED = '실시간 상황판 서버 포트가 이동되어 이 주소에서는 바꿀 수 없습니다. 현재 실시간 상황판에서 열어 주십시오.';
+  function liveUrlOf(edit) {
+    var url = str(edit && edit.serverUrl);
+    return /^http:\/\/(127\.0\.0\.1|localhost):\d+\//.test(url) ? url : '';
+  }
+  function liveLinkHtml(url) {
+    return url ? ' <a class="pf-live-link" href="' + esc(url) + '">' + esc(url) + '</a>' : '';
+  }
   // Why the store refuses writes on the live board (state().readOnlyReason), in the owner's words.
   var READONLY_REASON = {
     COMMENTS_PRESENT: 'omo.jsonc에 주석이 있어 수정할 수 없습니다.',
@@ -692,7 +700,13 @@
         ic('refresh-cw', 'ic-sm') + ' 상태 다시 불러오기', busy) : '') + '</div>';
   }
   function readOnlyNote(edit, view) {
-    if (edit && edit.live !== true) return emptyNote(READONLY_FILE, 'pf-ro-note');
+    var liveUrl = liveUrlOf(edit);
+    if (edit && edit.portMoved === true && liveUrl) {
+      return '<p class="pf-empty pf-ro-note">' + ic('info', 'ic-sm') + ' ' + esc(READONLY_PORT_MOVED) + liveLinkHtml(liveUrl) + '</p>';
+    }
+    if (edit && edit.live !== true) {
+      return '<p class="pf-empty pf-ro-note">' + ic('info', 'ic-sm') + ' ' + esc(READONLY_FILE) + liveLinkHtml(liveUrl) + '</p>';
+    }
     if (view && view.banner === STALE_BANNER) return emptyNote('인벤토리를 갱신할 때까지 수정할 수 없습니다.', 'pf-ro-note');
     var reason = str(view && view.readOnlyReason);
     return emptyNote(has(READONLY_REASON, reason) ? READONLY_REASON[reason] : READONLY_LIVE, 'pf-ro-note');
@@ -729,7 +743,17 @@
   // read-only badge and note may only appear once a state exists and says writes are refused.
   function viewState(view, edit) {
     if (obj(view)) return 'view';
-    return edit && str(edit.error) ? 'error' : 'loading';
+    if (edit && str(edit.error)) return 'error';
+    if (edit && edit.live === false) return 'file';
+    return 'loading';
+  }
+  function fileBlock(edit) {
+    var liveUrl = liveUrlOf(edit);
+    var hint = liveUrl
+      ? '현재 실시간 상황판 주소로 이동하면 바로 변경할 수 있습니다:'
+      : '새 대화에서 /brief를 실행하면 실시간 상황판 주소가 열립니다.';
+    return '<div class="pf-banner pf-banner-warn pf-ro-file" role="status">' + ic('info', 'ic-sm') +
+      ' <div><b>' + esc(READONLY_FILE) + '</b><p class="pf-note">' + esc(hint) + liveLinkHtml(liveUrl) + '</p></div></div>';
   }
   // The loading frame reuses the loaded view's own top-level primitives: the homes strip, the
   // compact tray, the real section header (tag, title, subtitle), four full-width agent rows with
@@ -788,7 +812,9 @@
       '</div></div>';
   }
   function errorBlock(edit) {
-    return '<div class="pf-error" role="alert"><p class="pf-err" id="pf-focus-status" tabindex="-1" role="group" aria-labelledby="pf-focus-status">' + esc(edit && edit.error) + '</p>' +
+    var liveUrl = edit && edit.portMoved === true ? liveUrlOf(edit) : '';
+    return '<div class="pf-error" role="alert"><p class="pf-err" id="pf-focus-status" tabindex="-1" role="group" aria-labelledby="pf-focus-status">' + esc(edit && edit.error) +
+      (liveUrl ? ' ' + esc(READONLY_PORT_MOVED) + liveLinkHtml(liveUrl) : '') + '</p>' +
       button('reload', ' aria-label="다시 시도"', ic('refresh-cw', 'ic-sm') + ' 다시 시도', false, 'pf-btn') + '</div>';
   }
 
@@ -798,7 +824,7 @@
     var ro = state === 'view' && readonly(view, edit);
     var badge = state === 'loading' ? chip('pf-c-gray', state)
       : state === 'error' ? chip('pf-c-red', state)
-      : !live ? chip('pf-c-gray', STATUS_TEXT.file) : ro ? chip('pf-c-amber', STATUS_TEXT.readOnly) : chip('pf-c-green', STATUS_TEXT.editable);
+      : state === 'file' || !live ? chip('pf-c-gray', STATUS_TEXT.file) : ro ? chip('pf-c-amber', STATUS_TEXT.readOnly) : chip('pf-c-green', STATUS_TEXT.editable);
     // WinForms Update-PendingIndicator (PS:4529-4535): the heading carries the pending count over every profile;
     // document.title stays the board's own.
     var n = state === 'view' ? pendingOf(edit).length : 0;
@@ -848,6 +874,7 @@
   function readonly(view, edit) {
     if (!obj(view)) return true;
     if (!edit || edit.live !== true) return true;
+    if (edit.portMoved === true && liveUrlOf(edit)) return true;
     if (view.readOnly === true) return true;
     if (view.banner === STALE_BANNER) return true;
     if (obj(view.inventory) && view.inventory.stale === true) return true;
@@ -1906,6 +1933,7 @@
     var stale = !!(v && (v.banner === STALE_BANNER || (obj(v.inventory) && v.inventory.stale === true) || v.readOnlyReason === 'INVENTORY_STALE'));
     return '<div class="pf" data-pf-root data-pf-state="' + state + '" data-pf-busy="' + (e.busy === true) + '" data-pf-conflict="' + (e.conflict === true) + '" data-readonly="' + ro + '">' + header(v, e) +
       (state === 'loading' ? loadingBlock() : '') +
+      (state === 'file' ? fileBlock(e) : '') +
       (state === 'error' ? errorBlock(e) : '') +
       (state === 'view' ? loaded(v, e, ro, stale) : '') +
       '</div>';

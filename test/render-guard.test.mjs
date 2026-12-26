@@ -85,6 +85,7 @@ const REVIEWED_ROWS = [
   ["page.js", "src", "sc.src ='folded.js?v=' + encodeURIComponent(key) + (reload ? '&r=' + reload : '')", "own folded script url; key is the renderer's 20-hex folded key and reload is our numeric retry counter"],
   ["page.js", "src", "sc.src =DATA_URL + '?v=' + (++state.n)", "own data script url (BRIEF_DATA_URL or data.js)"],
   ["plan-view.js", "html-attr-string", "<a class=\"plan-link\" href=\"#", "href/data-goto go through e() = escaped plan target"],
+  ["profiles-view.js", "html-attr-string", "<a class=\"pf-live-link\" href=\"", "loopback-validated url (http://127.0.0.1|localhost:<port>/) passed through esc()"],
   ["profiles-view.js", "setAttribute", "notice.setAttribute('role', 'status')", "constant attribute value; the notice text goes through textContent"],
   ["profiles-view.js", "setAttribute", "option.setAttribute('title', title)", "attribute value, never parsed as markup: the catalog model id plus our own off-reason words"],
   ["profiles-view.js", "setAttribute", "pfRoot.setAttribute('data-pf-busy', 'true')", "constant attribute value, internal UI state"],

@@ -98,13 +98,16 @@ test('inventory: through extension resolution, installed plugin fixture reports 
   assert.equal(state.readOnlyReason, null);
 });
 
-test('inventory: through extension resolution, single-byte mismatch reports stale: true and INVENTORY_STALE', (t) => {
+test('inventory: through extension resolution, valid changed bundle auto-syncs and broken bundle fails closed with INVENTORY_STALE', (t) => {
   const { dir } = tempDir(t, 'omo-ext-inv-stale-');
   const fakePluginRoot = join(dir, 'plugin');
   const extDir = join(fakePluginRoot, 'extensions');
   mkdirSync(extDir, { recursive: true });
+  mkdirSync(join(dir, 'agent'), { recursive: true });
+  writeFileSync(join(dir, 'omo.jsonc'), '{}');
+  writeFileSync(join(dir, 'agent', 'settings.json'), '{}');
 
-  // Copy the pinned plugin bundle and mutate 1 byte
+  // 1) Valid bundle with different sha256 (mutated header comment) auto-syncs cleanly.
   const bytes = readFileSync(pinnedOmoPath());
   bytes[0] = bytes[0] ^ 1;
   writeFileSync(join(extDir, 'omo.js'), bytes);
@@ -127,11 +130,20 @@ test('inventory: through extension resolution, single-byte mismatch reports stal
   })(host.pi);
 
   assert.ok(store, 'store was constructed');
+  const synced = store.inventory();
+  assert.equal(synced.stale, false, 'valid changed bundle auto-syncs');
+  assert.equal(synced.readOnly, false);
+  assert.equal(synced.autoSynced, true);
+
+  // 2) Broken bundle with unextractable contents fails closed with INVENTORY_STALE.
+  writeFileSync(join(extDir, 'omo.js'), '/* broken bundle without schemas or roles */');
   const inv = store.inventory();
-  assert.equal(inv.stale, true, 'inventory is stale');
+  assert.equal(inv.stale, true, 'broken bundle is stale');
   assert.equal(inv.version, pinnedPackageVersion());
   assert.equal(inv.readOnly, true);
+  assert.equal(inv.autoSynced, false);
   assert.equal(inv.label, '인벤토리 갱신 필요');
+  assert.match(inv.reason, /^extract_failed:/);
 
   const state = store.state();
   assert.equal(state.inventory.stale, true);

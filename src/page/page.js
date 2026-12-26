@@ -714,7 +714,11 @@
       if (state.ui.view === 'profiles') {
         if (profilesSaveAckPending) return;
         var ps = state.ui.profilesState || null;
-        var pe = ps ? Object.assign({}, ps, { live: state.ui.live === true }) : { live: state.ui.live === true };
+        var pfUrl = liveServerUrl(model);
+        var pfMoved = portMovedFor(pfUrl);
+        var pe = ps
+          ? Object.assign({}, ps, { live: state.ui.live === true, serverUrl: pfUrl, portMoved: pfMoved })
+          : { live: state.ui.live === true, serverUrl: pfUrl, portMoved: pfMoved };
         html = g.BriefProfiles && typeof g.BriefProfiles.render === 'function'
           ? g.BriefProfiles.render(ps && ps.view, pe)
           : '<p class="empty">프로필 화면 모듈이 없어요</p>';
@@ -883,9 +887,24 @@
     glowTimers[id] = g.setTimeout(function () { delete glowTimers[id]; setFlash(id, false); }, GLOW_MS);
   }
 
-  function showLink(model) {
+  function liveServerUrl(model) {
     var url = model && model.server && model.server.url;
-    var ok = state.transport === 'file' && typeof url === 'string' && /^http:\/\/(127\.0\.0\.1|localhost):\d+\//.test(url);
+    return typeof url === 'string' && /^http:\/\/(127\.0\.0\.1|localhost):\d+\//.test(url) ? url : '';
+  }
+
+  function portMovedFor(url) {
+    if (state.transport !== 'http' || !url || !g.location) return false;
+    var m = /^(http:\/\/(?:127\.0\.0\.1|localhost):\d+)\//.exec(url);
+    var origin = m ? m[1] : '';
+    var locOrigin = typeof g.location.origin === 'string' && g.location.origin !== '' && g.location.origin !== 'null'
+      ? g.location.origin
+      : (g.location.protocol && g.location.host ? g.location.protocol + '//' + g.location.host : '');
+    return !!origin && !!locOrigin && locOrigin !== origin;
+  }
+
+  function showLink(model) {
+    var url = liveServerUrl(model);
+    var ok = !!url && (state.transport === 'file' || portMovedFor(url));
     linkEl.hidden = !ok;
     linkEl.setAttribute('style', 'display:' + (ok ? 'block' : 'none') + ';text-align:center;font:13px sans-serif;padding:4px');
     if (ok) {

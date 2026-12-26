@@ -118,8 +118,11 @@
   user-select: text;
 }
 .pf-hint { font-size: var(--fs-2xs); }
-.pf-empty { margin: 0; display: flex; align-items: baseline; gap: var(--sp-1); }
+.pf-empty { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1); }
 .pf-ro-note { padding: var(--sp-2) 0 0; }
+.pf-ro-file { align-items: flex-start; gap: var(--sp-2); }
+.pf-ro-file .pf-note { margin: var(--sp-1) 0 0; }
+.pf-live-link { color: inherit; font-weight: var(--fw-medium); text-decoration: underline; overflow-wrap: anywhere; }
 /* The loading frame uses the loaded view's own top-level primitives. The homes strip, compact tray
  * and section headers carry the same padding, type and wrapping; the first agent row is measured
  * against the loaded row by the browser QA after document.fonts.ready. */

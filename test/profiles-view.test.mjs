@@ -974,6 +974,34 @@ test('read-only without a token: no selects and no preview/apply controls', () =
   assert.doesNotMatch(html, /data-pf="apply"/);
   assert.match(html, /이 페이지는 보기 전용입니다/);
   assert.match(P.side(STATE, { live: false }), /read-only/);
+
+  // file:// with live serverUrl includes direct loopback link and ignores non-loopback URLs.
+  const fileWithUrl = P.render(STATE, { live: false, serverUrl: 'http://127.0.0.1:47318/' });
+  assert.match(fileWithUrl, /<a class="pf-live-link" href="http:\/\/127\.0\.0\.1:47318\/">http:\/\/127\.0\.0\.1:47318\/<\/a>/);
+  const fileWithBadUrl = P.render(STATE, { live: false, serverUrl: 'https://evil.example/' });
+  assert.doesNotMatch(fileWithBadUrl, /evil\.example/);
+
+  // file:// without loaded view shows a read-only explanation + live URL instead of infinite loading.
+  const fileNoView = P.render(null, { live: false, serverUrl: 'http://127.0.0.1:47318/' });
+  assert.match(fileNoView, /data-pf-state="file"/);
+  assert.doesNotMatch(fileNoView, /data-pf-loading/);
+  assert.match(fileNoView, /이 페이지는 보기 전용입니다/);
+  assert.match(fileNoView, /href="http:\/\/127\.0\.0\.1:47318\/"/);
+});
+
+test('port-moved live tab: becomes read-only, explains the port move, and links to the live loopback URL', () => {
+  const P = load();
+  const moved = P.render(STATE, live({ serverUrl: 'http://127.0.0.1:47318/', portMoved: true }));
+  assert.match(moved, /data-readonly="true"/);
+  assert.doesNotMatch(moved, /<select/);
+  assert.doesNotMatch(moved, /data-pf="apply"/);
+  assert.match(moved, /포트가 이동되어/);
+  assert.match(moved, /<a class="pf-live-link" href="http:\/\/127\.0\.0\.1:47318\/">http:\/\/127\.0\.0\.1:47318\/<\/a>/);
+
+  const movedError = P.render(null, live({ error: 'HTTP 503', serverUrl: 'http://127.0.0.1:47318/', portMoved: true }));
+  assert.match(movedError, /data-pf-state="error"/);
+  assert.match(movedError, /포트가 이동되어/);
+  assert.match(movedError, /href="http:\/\/127\.0\.0\.1:47318\/"/);
 });
 
 test('inventory stale: the banner is shown and the view is read-only even with a token', () => {

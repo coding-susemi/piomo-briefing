@@ -52,6 +52,9 @@ import {
   PROFILE_CARDS_FILE, SUBSCRIPTION_COPY_LIMITATION, readProfileCards, effectiveProfiles,
   getEffectiveProfile, setProfileCard, addProfile,
 } from './profile-cards.mjs';
+import {
+  extractRuntimeInventoryFromPlugin, validateExtractedInventory,
+} from './extract-runtime-inventory.mjs';
 
 export const PRIMARY_HOME_DEFAULT = 'C:/Users/USER/.omo-stable-500/home/.omo';
 // Both mirror homes are absent on disk (2026-10-30), so the board has no mirror default.
@@ -522,9 +525,11 @@ export function openProfilesStore(options = {}) {
   const recommendationManifestPath = options.recommendationManifestPath ?? RECOMMENDATION_MANIFEST_DEFAULT;
   const agentDir = join(roots.stableHome, 'agent');
   const journalPath = join(agentDir, 'primary-agents', 'apply-journal.json');
+  const runtimeCachePath = join(agentDir, 'briefing', 'runtime-inventory-cache.json');
   const backupDir = join(roots.primaryHome, ...BACKUP_DIR);
+  let runtimeInventoryCache = null;
 
-  function loadInventory() {
+  function loadPinnedInventory() {
     if (options.inventory) return options.inventory;
     try { return JSON.parse(fs.readFileSync(inventoryPath, UTF8)); } catch { return null; }
   }
@@ -773,28 +778,135 @@ export function openProfilesStore(options = {}) {
     return map;
   }
 
-  function inventoryStatus() {
-    const inventory = loadInventory();
-    const pinned = inventory?.sources?.omo?.sha256 ?? null;
+  function readRuntimeInventoryCache(expectedSha256) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(runtimeCachePath, UTF8));
+      if (!isPlainObject(parsed) || parsed.schema !== 1 || parsed.sha256 !== expectedSha256) return null;
+      const check = validateExtractedInventory(parsed.inventory, expectedSha256);
+      return check.ok ? parsed.inventory : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeRuntimeInventoryCache(loadedSha256, extractedInventory) {
+    try {
+      atomicWriteJson(runtimeCachePath, {
+        schema: 1,
+        sha256: loadedSha256,
+        pluginPath,
+        syncedAt: new Date(nowFn()).toISOString(),
+        inventory: extractedInventory,
+      }, { fs });
+    } catch {
+      // Cache persistence is best-effort; in-memory cache still serves this process.
+    }
+  }
+
+  function resolveInventory() {
+    const pinnedInventory = loadPinnedInventory();
+    const pinned = pinnedInventory?.sources?.omo?.sha256 ?? null;
     if (!pluginPath) {
       return {
-        version: inventory?.version ?? null, path: null, manifestPath: inventoryPath, pinnedSha256: pinned,
-        loadedSha256: null, stale: true, reason: 'plugin_unknown', label: INVENTORY_STALE_LABEL, readOnly: true,
+        status: {
+          version: pinnedInventory?.version ?? null, path: null, manifestPath: inventoryPath, pinnedSha256: pinned,
+          loadedSha256: null, stale: true, reason: 'plugin_unknown', label: INVENTORY_STALE_LABEL,
+          readOnly: true, autoSynced: false,
+        },
+        inventory: pinnedInventory,
       };
     }
+    let omoBytes = null;
     let loaded = null;
-    try { loaded = sha256(fs.readFileSync(pluginPath)); } catch { loaded = null; }
-    const stale = !pinned || !loaded || pinned !== loaded;
+    try {
+      omoBytes = fs.readFileSync(pluginPath);
+      loaded = sha256(omoBytes);
+    } catch {
+      loaded = null;
+    }
+    if (!loaded) {
+      return {
+        status: {
+          version: pinnedInventory?.version ?? null, path: pluginPath, manifestPath: inventoryPath,
+          pinnedSha256: pinned, loadedSha256: null, stale: true, reason: 'plugin_unreadable',
+          label: INVENTORY_STALE_LABEL, readOnly: true, autoSynced: false,
+        },
+        inventory: pinnedInventory,
+      };
+    }
+    if (pinned && pinned === loaded) {
+      const pinnedCheck = validateExtractedInventory(pinnedInventory, loaded);
+      if (pinnedCheck.ok) {
+        return {
+          status: {
+            version: pinnedInventory.version, path: pluginPath, manifestPath: inventoryPath,
+            pinnedSha256: pinned, loadedSha256: loaded, stale: false, label: null,
+            readOnly: false, autoSynced: false,
+          },
+          inventory: pinnedInventory,
+        };
+      }
+    }
+    if (runtimeInventoryCache) {
+      if (runtimeInventoryCache.sha256 === loaded
+        && validateExtractedInventory(runtimeInventoryCache.inventory, loaded).ok) {
+        return {
+          status: {
+            version: runtimeInventoryCache.inventory.version,
+            path: pluginPath, manifestPath: inventoryPath, pinnedSha256: pinned, loadedSha256: loaded,
+            stale: false, label: null, readOnly: false, autoSynced: true, cacheSource: 'memory',
+          },
+          inventory: runtimeInventoryCache.inventory,
+        };
+      }
+      runtimeInventoryCache = null;
+    }
+    const diskCached = readRuntimeInventoryCache(loaded);
+    if (diskCached) {
+      runtimeInventoryCache = { sha256: loaded, inventory: diskCached };
+      return {
+        status: {
+          version: diskCached.version,
+          path: pluginPath, manifestPath: inventoryPath, pinnedSha256: pinned, loadedSha256: loaded,
+          stale: false, label: null, readOnly: false, autoSynced: true, cacheSource: 'disk',
+        },
+        inventory: diskCached,
+      };
+    }
+    if (typeof hooks.onInventoryExtract === 'function') {
+      hooks.onInventoryExtract({ pluginPath, sha256: loaded });
+    }
+    const extracted = extractRuntimeInventoryFromPlugin({
+      pluginPath, omoBytes, fs, fallbackInventory: pinnedInventory,
+    });
+    const validation = extracted.ok
+      ? validateExtractedInventory(extracted.inventory, loaded)
+      : { ok: false, errors: [extracted.error || 'extract_failed'] };
+    if (extracted.ok && validation.ok) {
+      runtimeInventoryCache = { sha256: loaded, inventory: extracted.inventory };
+      writeRuntimeInventoryCache(loaded, extracted.inventory);
+      return {
+        status: {
+          version: extracted.inventory.version ?? pinnedInventory?.version ?? null,
+          path: pluginPath, manifestPath: inventoryPath, pinnedSha256: pinned, loadedSha256: loaded,
+          stale: false, label: null, readOnly: false, autoSynced: true, cacheSource: 'extracted',
+        },
+        inventory: extracted.inventory,
+      };
+    }
+    const failReason = !extracted.ok ? (extracted.error || 'extract_failed') : validation.errors.join('; ');
     return {
-      version: inventory?.version ?? null,
-      path: pluginPath,
-      manifestPath: inventoryPath,
-      pinnedSha256: pinned,
-      loadedSha256: loaded,
-      stale,
-      label: stale ? INVENTORY_STALE_LABEL : null,
-      readOnly: stale,
+      status: {
+        version: pinnedInventory?.version ?? null, path: pluginPath, manifestPath: inventoryPath,
+        pinnedSha256: pinned, loadedSha256: loaded, stale: true, reason: `extract_failed: ${failReason}`,
+        error: failReason, label: INVENTORY_STALE_LABEL, readOnly: true, autoSynced: false,
+      },
+      inventory: pinnedInventory,
     };
+  }
+
+  function inventoryStatus() {
+    return resolveInventory().status;
   }
 
   function readAll({ tolerateUnreadableRoster = false } = {}) {
@@ -881,8 +993,9 @@ export function openProfilesStore(options = {}) {
 
   function state() {
     const files = readAll({ tolerateUnreadableRoster: true });
-    const inventoryView = inventoryStatus();
-    const inventoryRaw = loadInventory();
+    const resolvedInventory = resolveInventory();
+    const inventoryView = resolvedInventory.status;
+    const inventoryRaw = resolvedInventory.inventory;
     const configFile = files.get('omo.jsonc');
     const settingsFile = files.get('agent/settings.json');
     const sidecarFile = files.get('runtime/native-profile-switcher-main.json');
@@ -1879,10 +1992,12 @@ export function openProfilesStore(options = {}) {
     const validated = validateBody(body, new Set(targets().keys()));
     if (!validated.ok) return validated;
     const files = readAll();
-    const inventory = inventoryStatus();
+    const resolvedInventory = resolveInventory();
+    const inventory = resolvedInventory.status;
     if (inventory.stale) {
       return refusal('INVENTORY_STALE', INVENTORY_STALE_LABEL, { inventory });
     }
+    const activeInventory = resolvedInventory.inventory;
     const configFile = files.get('omo.jsonc');
     if (!configFile.exists) return refusal('MISSING_CONFIG', 'omo.jsonc is missing');
     if (configFile.error) return refusal('INVALID_CONFIG', `omo.jsonc: ${configFile.error.message}`);
@@ -1994,7 +2109,7 @@ export function openProfilesStore(options = {}) {
     }
     const finalConfig = context.config;
     const savedConfig = saveConfig(finalConfig);
-    const allow = assertAllowedConfig(savedConfig, loadInventory());
+    const allow = assertAllowedConfig(savedConfig, activeInventory);
     if (!allow.ok) return refusal('ALLOWLIST', 'omo.jsonc keys are not allowed', { errors: allow.errors });
     const settingsCheck = assertSettingsDelta(settingsFile.value, settings.value);
     if (!settingsCheck.ok) {
@@ -2084,7 +2199,7 @@ export function openProfilesStore(options = {}) {
 
       if (stableConfig && stableTouched) {
         const savedStable = saveConfig(stableConfig);
-        const stableAllow = assertAllowedConfig(savedStable, loadInventory());
+        const stableAllow = assertAllowedConfig(savedStable, activeInventory);
         if (!stableAllow.ok) {
           return refusal('ALLOWLIST', `stable/omo.jsonc: ${stableAllow.errors[0]}`);
         }
@@ -2196,7 +2311,7 @@ export function openProfilesStore(options = {}) {
       }
       if (configTouched) {
         const saved = saveConfig(mirrorConfig);
-        const mirrorAllow = assertAllowedConfig(saved, loadInventory());
+        const mirrorAllow = assertAllowedConfig(saved, activeInventory);
         if (!mirrorAllow.ok) {
           warn(`allowlist: ${mirrorAllow.errors[0]}`);
         } else if (!deepEqual(saved, configPart.file.value)) {
@@ -2272,7 +2387,7 @@ export function openProfilesStore(options = {}) {
     }
 
     return {
-      ok: true, body, files, writes, diffs, warnings: context.warnings,
+      ok: true, body, files, writes, diffs, warnings: context.warnings, activeInventory,
       hashes: Object.fromEntries([...files].filter(([, file]) => file.exists).map(([id, file]) => [id, sha256(file.bytes)])),
     };
   }
@@ -2453,7 +2568,7 @@ export function openProfilesStore(options = {}) {
         }
         if (write.kind === 'jsonc') {
           if (disk.comments) throw Object.assign(new Error(`comments appeared in ${write.id}`), { code: 'REPARSE_FAILED' });
-          const allowed = assertAllowedConfig(disk.value, loadInventory());
+          const allowed = assertAllowedConfig(disk.value, result.activeInventory);
           if (!allowed.ok) throw Object.assign(new Error(`${write.id} failed the allowlist after write`), { code: 'REPARSE_FAILED' });
         }
         if (write.id === 'agent/settings.json') {

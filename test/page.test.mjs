@@ -312,3 +312,32 @@ test('file live-server link is above tabs in the persistent wrap and hides when 
   assert.equal(e.link.hidden, true);
   assert.match(e.link.attrs.style, /display:none/);
 });
+
+test('http tab with moved server port surfaces live-server link and passes portMoved to profiles view', () => {
+  let capturedEdit = null;
+  const e = makeController({
+    protocol: 'http:',
+    token: 'tok',
+    configure(ctx) {
+      ctx.location.origin = 'http://127.0.0.1:47317';
+      ctx.BriefProfiles = {
+        createController: () => ({ load: () => {}, snapshot: () => ({ view: null, error: '' }) }),
+        render: (_view, edit) => { capturedEdit = edit; return '<p>profiles</p>'; },
+        bind: () => {},
+      };
+    },
+  });
+  e.page.receive(data(1, { server: { url: 'http://127.0.0.1:47318/' } }));
+  assert.equal(e.link.hidden, false, 'moved port shows live-server link on http tab');
+  assert.equal(e.link.href, 'http://127.0.0.1:47318/');
+  e.page.state.ui.view = 'profiles';
+  e.page.render();
+  assert.equal(capturedEdit.serverUrl, 'http://127.0.0.1:47318/');
+  assert.equal(capturedEdit.portMoved, true);
+
+  e.advance(600);
+  e.page.receive(data(2, { server: { url: 'http://127.0.0.1:47317/' } }));
+  assert.equal(e.link.hidden, true, 'matching origin hides live-server link');
+  e.page.render();
+  assert.equal(capturedEdit.portMoved, false);
+});

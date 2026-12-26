@@ -930,20 +930,31 @@ test('inventory: no pluginPath reports plugin_unknown, stale and read-only', (t)
   assert.equal(inv.path, null);
 });
 
-test('inventory: a plugin copy with one byte changed is stale, the pinned copy is not', (t) => {
+test('inventory: a valid changed plugin auto-syncs while an unextractable bundle fails closed', (t) => {
   const fx = makeFixture(t);
   const copy = path.join(fx.root, 'omo-copy.js');
   fs.copyFileSync(pinnedOmoPath(), copy);
   const open = () => openProfilesStore({
     primaryHome: fx.primary, stableHome: fx.stable, mirrorHomes: [], pluginPath: copy, inventory: REAL_INVENTORY,
   });
-  assert.equal(open().inventory().stale, false);
+  const exact = open().inventory();
+  assert.equal(exact.stale, false);
+  assert.equal(exact.autoSynced, false);
+
   const bytes = fs.readFileSync(copy);
   bytes[0] ^= 1;
   fs.writeFileSync(copy, bytes);
-  const changed = open().inventory();
-  assert.equal(changed.stale, true);
-  assert.equal(changed.readOnly, true);
+  const synced = open().inventory();
+  assert.equal(synced.stale, false);
+  assert.equal(synced.readOnly, false);
+  assert.equal(synced.autoSynced, true);
+
+  fs.writeFileSync(copy, '/* unextractable broken bundle */');
+  const broken = open().inventory();
+  assert.equal(broken.stale, true);
+  assert.equal(broken.readOnly, true);
+  assert.equal(broken.autoSynced, false);
+  assert.match(broken.reason, /^extract_failed:/);
 });
 
 test('inventory: inventoryStatus returns the inventory version', (t) => {
@@ -1523,4 +1534,215 @@ test('setRoute on the declared oracle keeps its tools; an agent file makes ourob
   for (const role of ['oracle', 'ouroboros']) {
     assert.equal(config['[native]'].models[agents[role].model].model, 'gpt-6-sol', role);
   }
+});
+
+test('runtime inventory auto-sync: renamed obfuscated future omo.js unlocks writes and applies cleanly', (t) => {
+  const fx = makeFixture(t);
+  const pluginPkgDir = path.join(fx.root, 'future-pkg');
+  const extDir = path.join(pluginPkgDir, 'plugin', 'extensions');
+  fs.mkdirSync(extDir, { recursive: true });
+  fs.writeFileSync(path.join(pluginPkgDir, 'package.json'), JSON.stringify({ name: 'omo-ai', version: '5.9.0-future' }));
+  const realOmo = fs.readFileSync(pinnedOmoPath(), 'utf8');
+  const renamedOmo = realOmo
+    .replace('var nq=[', 'var ZZ9=[')
+    .replace('...nq,...Object.keys(', '...ZZ9,...Object.keys(')
+    .replace(',fC=[...[', ',QQ8=[...[')
+    .replace('...dC,', '...WW5,')
+    .replace(',dC=[', ',WW5=[')
+    .replace('var rTe=[', 'var MM7=[')
+    .replace('Yk=yg({', 'PP6=UU2({')
+    .replace('Kk=yg({', 'NN4=UU2({')
+    .replace('Jw=yg({description:bh().optional(),prompt:bh().optional()', 'TT3=UU2({description:VV1().optional(),prompt:VV1().optional()');
+  assert.notEqual(renamedOmo, realOmo);
+  const futureOmoPath = path.join(extDir, 'omo.js');
+  fs.writeFileSync(futureOmoPath, renamedOmo, 'utf8');
+  fs.copyFileSync(path.join(path.dirname(pinnedOmoPath()), 'omo-task.js'), path.join(extDir, 'omo-task.js'));
+
+  const store = openProfilesStore({
+    primaryHome: fx.primary,
+    stableHome: fx.stable,
+    mirrorHomes: [],
+    pluginPath: futureOmoPath,
+    inventory: REAL_INVENTORY,
+    recommendationManifest: null,
+  });
+
+  const st = store.state();
+  assert.equal(st.inventory.stale, false);
+  assert.equal(st.inventory.readOnly, false);
+  assert.equal(st.inventory.autoSynced, true);
+  assert.equal(st.inventory.version, '5.9.0-future');
+  assert.notEqual(st.inventory.loadedSha256, st.inventory.pinnedSha256);
+  assert.equal(st.readOnly, false);
+  assert.equal(st.readOnlyReason, null);
+
+  const res = store.apply(body('apply', [
+    { kind: 'setMain', provider: 'openai', model: 'gpt-6-sol', thinking: 'high' },
+    { kind: 'setRoute', section: 'agents', role: 'explore', provider: 'openai', model: 'gpt-6-sol', thinking: 'medium' },
+  ], store));
+  assert.equal(res.ok, true, JSON.stringify(res));
+  const settings = readJsonFile(path.join(fx.primary, 'agent', 'settings.json'));
+  assert.equal(settings.defaultProvider, 'openai');
+  assert.equal(settings.defaultModel, 'gpt-6-sol');
+  const omoAfter = readJsonFile(path.join(fx.primary, 'omo.jsonc'));
+  const exploreAlias = omoAfter.profiles['native-gpt-kimi-deepseek']['[native]'].agents.explore.model;
+  assert.equal(omoAfter['[native]'].models[exploreAlias].model, 'gpt-6-sol');
+});
+
+test('runtime inventory cache: reuses memory & atomic disk cache and recovers from corrupt cache file', (t) => {
+  const fx = makeFixture(t);
+  const pluginPkgDir = path.join(fx.root, 'cache-pkg');
+  const extDir = path.join(pluginPkgDir, 'plugin', 'extensions');
+  fs.mkdirSync(extDir, { recursive: true });
+  fs.writeFileSync(path.join(pluginPkgDir, 'package.json'), JSON.stringify({ name: 'omo-ai', version: '5.9.1-cache' }));
+  const mutatedOmo = `// cache-test\n${fs.readFileSync(pinnedOmoPath(), 'utf8')}`;
+  const futureOmoPath = path.join(extDir, 'omo.js');
+  fs.writeFileSync(futureOmoPath, mutatedOmo, 'utf8');
+  const cachePath = path.join(fx.stable, 'agent', 'briefing', 'runtime-inventory-cache.json');
+
+  let extractCount = 0;
+  const openStore = () => openProfilesStore({
+    primaryHome: fx.primary,
+    stableHome: fx.stable,
+    mirrorHomes: [],
+    pluginPath: futureOmoPath,
+    inventory: REAL_INVENTORY,
+    recommendationManifest: null,
+    hooks: { onInventoryExtract: () => { extractCount += 1; } },
+  });
+
+  const s1 = openStore();
+  const inv1 = s1.inventory();
+  assert.equal(inv1.stale, false);
+  assert.equal(inv1.autoSynced, true);
+  assert.equal(inv1.cacheSource, 'extracted');
+  assert.equal(extractCount, 1);
+  assert.equal(fs.existsSync(cachePath), true, 'atomic runtime cache file written');
+
+  // 2nd call on same store hits memory cache without re-parsing.
+  const inv2 = s1.inventory();
+  assert.equal(inv2.stale, false);
+  assert.equal(inv2.autoSynced, true);
+  assert.equal(inv2.cacheSource, 'memory');
+  assert.equal(extractCount, 1);
+
+  // Fresh store instance hits disk cache without re-parsing.
+  const s2 = openStore();
+  const inv3 = s2.inventory();
+  assert.equal(inv3.stale, false);
+  assert.equal(inv3.autoSynced, true);
+  assert.equal(inv3.cacheSource, 'disk');
+  assert.equal(extractCount, 1);
+
+  // Corrupt the cache file (invalid JSON) -> fresh store recovers cleanly and rewrites valid cache JSON.
+  fs.writeFileSync(cachePath, '{corrupted-json', 'utf8');
+  const s3 = openStore();
+  const inv4 = s3.inventory();
+  assert.equal(inv4.stale, false);
+  assert.equal(inv4.autoSynced, true);
+  assert.equal(inv4.cacheSource, 'extracted');
+  assert.equal(extractCount, 2);
+  const repaired = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+  assert.equal(repaired.sha256, inv4.loadedSha256);
+  assert.equal(repaired.inventory.version, '5.9.1-cache');
+
+  // Semantically corrupt cache (valid JSON, matching SHA-256, non-empty arrays, but invalid element types / missing required schema keys) -> rejected & re-extracted.
+  const semanticCorrupt = structuredClone(repaired);
+  semanticCorrupt.inventory.agents = [123, 'bogus'];
+  semanticCorrupt.inventory.schemaKeys.root = ['only-one'];
+  fs.writeFileSync(cachePath, JSON.stringify(semanticCorrupt), 'utf8');
+  const s4 = openStore();
+  const inv5 = s4.inventory();
+  assert.equal(inv5.stale, false);
+  assert.equal(inv5.autoSynced, true);
+  assert.equal(inv5.cacheSource, 'extracted');
+  assert.equal(extractCount, 3);
+  const reRepaired = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+  assert.ok(reRepaired.inventory.agents.includes('explore'));
+  assert.ok(reRepaired.inventory.schemaKeys.root.includes('$schema'));
+});
+
+test('runtime inventory contract fail-closed: semantically corrupt cache or pinned inventory with matching SHA refuses apply', (t) => {
+  const fx = makeFixture(t);
+  const brokenPlugin = path.join(fx.root, 'broken-omo.js');
+  const brokenBody = '/* unextractable broken bundle */';
+  fs.writeFileSync(brokenPlugin, brokenBody, 'utf8');
+  const brokenSha = sha(Buffer.from(brokenBody));
+  const cachePath = path.join(fx.stable, 'agent', 'briefing', 'runtime-inventory-cache.json');
+  fs.mkdirSync(path.dirname(cachePath), { recursive: true });
+
+  // 1. Semantically corrupt disk cache with matching SHA on broken bundle -> INVENTORY_STALE + apply refused.
+  const badCachedInventory = structuredClone(REAL_INVENTORY);
+  badCachedInventory.sources.omo.sha256 = brokenSha;
+  badCachedInventory.schemaKeys.root = ['bogus-only'];
+  badCachedInventory.agents = ['explore', 'explore'];
+  fs.writeFileSync(cachePath, JSON.stringify({
+    schema: 1,
+    sha256: brokenSha,
+    pluginPath: brokenPlugin,
+    syncedAt: '2026-12-26T00:00:00.000Z',
+    inventory: badCachedInventory,
+  }), 'utf8');
+
+  const storeFromBadCache = openProfilesStore({
+    primaryHome: fx.primary,
+    stableHome: fx.stable,
+    mirrorHomes: [],
+    pluginPath: brokenPlugin,
+    inventory: REAL_INVENTORY,
+    recommendationManifest: null,
+  });
+  const stBadCache = storeFromBadCache.state();
+  assert.equal(stBadCache.inventory.stale, true);
+  assert.equal(stBadCache.readOnly, true);
+  assert.equal(stBadCache.readOnlyReason, 'INVENTORY_STALE');
+  const omoBefore = hashFile(path.join(fx.primary, 'omo.jsonc'));
+  const applyBadCache = storeFromBadCache.apply(body('apply', [
+    { kind: 'setMain', provider: 'openai', model: 'gpt-6-sol', thinking: 'high' },
+  ], storeFromBadCache));
+  assert.equal(applyBadCache.ok, false);
+  assert.equal(applyBadCache.code, 'INVENTORY_STALE');
+  assert.equal(hashFile(path.join(fx.primary, 'omo.jsonc')), omoBefore);
+
+  // 2. Semantically corrupt pinned inventory with matching SHA on broken bundle -> INVENTORY_STALE + apply refused.
+  const badPinned = structuredClone(REAL_INVENTORY);
+  badPinned.sources.omo.sha256 = brokenSha;
+  badPinned.schemaKeys.native = [...badPinned.schemaKeys.native, '$schema'];
+  const storeFromBadPinned = openProfilesStore({
+    primaryHome: fx.primary,
+    stableHome: fx.stable,
+    mirrorHomes: [],
+    pluginPath: brokenPlugin,
+    inventory: badPinned,
+    recommendationManifest: null,
+  });
+  const stBadPinned = storeFromBadPinned.state();
+  assert.equal(stBadPinned.inventory.stale, true);
+  assert.equal(stBadPinned.readOnly, true);
+  assert.equal(stBadPinned.readOnlyReason, 'INVENTORY_STALE');
+  const applyBadPinned = storeFromBadPinned.apply(body('apply', [
+    { kind: 'setMain', provider: 'openai', model: 'gpt-6-sol', thinking: 'high' },
+  ], storeFromBadPinned));
+  assert.equal(applyBadPinned.ok, false);
+  assert.equal(applyBadPinned.code, 'INVENTORY_STALE');
+  assert.equal(hashFile(path.join(fx.primary, 'omo.jsonc')), omoBefore);
+
+  // 3. Semantically corrupt pinned inventory with matching SHA on VALID bundle -> auto-heals via re-extraction.
+  const validBundle = fs.readFileSync(pinnedOmoPath());
+  const validPinnedSha = sha(validBundle);
+  const corruptValidPinned = structuredClone(REAL_INVENTORY);
+  corruptValidPinned.sources.omo.sha256 = validPinnedSha;
+  corruptValidPinned.version = '';
+  const storeHealPinned = openProfilesStore({
+    primaryHome: fx.primary,
+    stableHome: fx.stable,
+    mirrorHomes: [],
+    pluginPath: pinnedOmoPath(),
+    inventory: corruptValidPinned,
+    recommendationManifest: null,
+  });
+  const stHealed = storeHealPinned.state();
+  assert.equal(stHealed.inventory.stale, false);
+  assert.equal(stHealed.inventory.autoSynced, true);
+  assert.equal(stHealed.readOnly, false);
 });
