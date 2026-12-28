@@ -1015,17 +1015,17 @@ test('no pi.session: a board reply goes out through sendUserMessage once while i
   assert.equal(r.receipts()[0].proven, false);
 });
 
-test('session_start advertises answerKinds [option, text, annotation] in meta, replacing an older generation record that lacks it', async (t) => {
+test('session_start advertises answerKinds [option, text, annotation, feedback] in meta, replacing an older generation record that lacks it', async (t) => {
   const fresh = twoProcessRig(t);
   await fresh.host.emit('session_start', { reason: 'startup' }, fresh.ctx);
   const metaPath = (s) => join(s.stateDir, 'sessions', 'sess-A', 'meta.json');
-  assert.deepEqual(JSON.parse(readFileSync(metaPath(fresh), 'utf8')).answerKinds, ['option', 'text', 'annotation']);
+  assert.deepEqual(JSON.parse(readFileSync(metaPath(fresh), 'utf8')).answerKinds, ['option', 'text', 'annotation', 'feedback']);
   await fresh.host.emit('session_shutdown', {}, fresh.ctx);
 
   const old = twoProcessRig(t);
   openStore(old.stateDir).replace('sessions/sess-A/meta.json', { sessionId: 'sess-A', title: '옛 세대', answerKinds: ['option'] });
   await old.host.emit('session_start', { reason: 'startup' }, old.ctx);
-  assert.deepEqual(JSON.parse(readFileSync(metaPath(old), 'utf8')).answerKinds, ['option', 'text', 'annotation']);
+  assert.deepEqual(JSON.parse(readFileSync(metaPath(old), 'utf8')).answerKinds, ['option', 'text', 'annotation', 'feedback']);
   await old.host.emit('session_shutdown', {}, old.ctx);
 });
 

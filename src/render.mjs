@@ -1077,7 +1077,7 @@ export function buildViewModel(snapshot, now = Date.now(), opts = {}) {
       tabLabel: str(meta.tabLabel),
       tabNumber: Number.isInteger(meta.tabNumber) ? meta.tabNumber : null,
       // what this conversation's deliverer takes: the board offers the reply box only when 'text' is here
-      answerKinds: [...new Set(arr(meta.answerKinds).filter((k) => k === 'option' || k === 'text' || k === 'annotation'))],
+      answerKinds: [...new Set(arr(meta.answerKinds).filter((k) => k === 'option' || k === 'text' || k === 'annotation' || k === 'feedback'))],
       workName: str(isObj(meta.auto) && isObj(meta.auto.work) ? meta.auto.work.name : '') || str(meta.workName),
       status,
       statusKey: cardStatus(truthView, now),

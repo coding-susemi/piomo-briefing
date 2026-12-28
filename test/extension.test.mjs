@@ -210,7 +210,7 @@ test('session_start writes meta and the first page; shutdown clears running', as
   assert.equal('pid' in s.meta(), false);
 });
 
-test('annotation capability: session_start upgrades only the current conversation and publishes support to the view model', async (t) => {
+test('annotation and feedback capability: session_start upgrades only the current conversation and publishes support to the view model', async (t) => {
   const { buildViewModel } = await import('../src/render.mjs');
   const s = lead(t);
   const path = join(s.stateDir, 'sessions', 'sess-A');
@@ -220,11 +220,46 @@ test('annotation capability: session_start upgrades only the current conversatio
   mkdirSync(other, { recursive: true });
   writeFileSync(join(other, 'meta.json'), JSON.stringify({ sessionId: 'old', answerKinds: ['option'], lastActivityAt: 1_700_000_000_000 }));
   await s.start();
-  assert.deepEqual(s.meta().answerKinds, ['option', 'text', 'annotation']);
+  assert.deepEqual(s.meta().answerKinds, ['option', 'text', 'annotation', 'feedback']);
   const { openStore } = await import('../src/store.mjs');
   const model = buildViewModel(openStore(s.stateDir).readSnapshot(), s.now());
-  assert.deepEqual(model.sessions.find((v) => v.id === 'sess-A').answerKinds, ['option', 'text', 'annotation']);
+  assert.deepEqual(model.sessions.find((v) => v.id === 'sess-A').answerKinds, ['option', 'text', 'annotation', 'feedback']);
   assert.deepEqual(model.sessions.find((v) => v.id === 'old').answerKinds, ['option']);
+});
+
+test('fresh session_start advertises feedback without prior answerKinds, exposes it in the VM, and binds default feedback routing', async (t) => {
+  const { randomUUID } = await import('node:crypto');
+  const { buildViewModel } = await import('../src/render.mjs');
+  const { openStore } = await import('../src/store.mjs');
+  const { readProjectRegistry } = await import('../src/project-registry.mjs');
+  const { bindAssignee, resolveAssignee } = await import('../src/assignee-registry.mjs');
+  const s = lead(t);
+  await s.start();
+  const m = s.meta();
+  assert.deepEqual(m.answerKinds, ['option', 'text', 'annotation', 'feedback']);
+  const store = openStore(s.stateDir);
+  const model = buildViewModel(store.readSnapshot(), s.now());
+  assert.deepEqual(model.sessions.find((v) => v.id === 'sess-A').answerKinds, ['option', 'text', 'annotation', 'feedback']);
+
+  const reg = readProjectRegistry(store);
+  const bound = bindAssignee(store, {
+    requestId: randomUUID(), expectedRevision: reg.revision, projectId: m.projectId,
+    assigneeSessionId: m.sessionId, incarnationId: m.incarnationId,
+  });
+  assert.equal(bound.routeState, 'assigned');
+  assert.deepEqual(resolveAssignee(store, { projectId: m.projectId }), {
+    routeState: 'assigned', projectId: m.projectId, assigneeSessionId: m.sessionId, incarnationId: m.incarnationId,
+  });
+
+  const legacyInc = randomUUID();
+  store.replace('sessions/legacy/meta.json', {
+    sessionId: 'legacy', projectId: m.projectId, incarnationId: legacyInc,
+    hostPid: process.pid, answerKinds: ['option'],
+  });
+  assert.throws(() => bindAssignee(store, {
+    requestId: randomUUID(), expectedRevision: readProjectRegistry(store).revision,
+    projectId: m.projectId, assigneeSessionId: 'legacy', incarnationId: legacyInc,
+  }), { code: 'UNSUPPORTED' });
 });
 
 test('stale_state: a crashed previous run (running:true, dead pid) is cleared on session_start', async (t) => {

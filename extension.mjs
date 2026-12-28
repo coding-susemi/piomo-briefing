@@ -1466,9 +1466,7 @@ export function createBriefingExtension(opts = {}) {
           tabId: env.HERDR_TAB_ID ?? prior.tabId ?? '',
           workerIds: Array.isArray(prior.workerIds) ? prior.workerIds : [],
           workers: Array.isArray(prior.workers) ? prior.workers : [],
-          answerKinds: Array.isArray(prior.answerKinds) && prior.answerKinds.includes('feedback')
-            ? ['option', 'text', 'annotation', 'feedback']
-            : ['option', 'text', 'annotation'], // only this generation advertises annotation delivery
+          answerKinds: ['option', 'text', 'annotation', 'feedback'], // only this generation advertises annotation and feedback delivery
           lastActivityAt: typeof prior.lastActivityAt === 'number' ? prior.lastActivityAt : t,
           running: false,
           hostPid: process.pid, // unlike pid (current run), survives idle turns until session_shutdown
