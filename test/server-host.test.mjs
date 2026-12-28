@@ -264,6 +264,26 @@ async function freePortFrom(base) {
 
 // ---- real child processes (test/helpers/server-child.mjs) ----
 const children = [];
+const childCleanupReceipts = new Map();
+
+function recordChildDead(child) {
+  if (childCleanupReceipts.has(child)) return;
+  assert.ok(child.exitCode !== null || child.signalCode !== null, `child ${child.pid} still running`);
+  assert.equal(isPidAlive(child.pid), false, `pid ${child.pid} alive`);
+  childCleanupReceipts.set(child, { pid: child.pid, exitCode: child.exitCode, signalCode: child.signalCode, verifiedDead: true });
+}
+
+function assertAllChildrenCleaned(list, receipts, log = () => {}) {
+  assert.ok(list.length >= 6);
+  for (const c of list) {
+    assert.ok(c.exitCode !== null || c.signalCode !== null, `child ${c.pid} still running`);
+    const receipt = receipts.get(c);
+    assert.ok(receipt && receipt.verifiedDead === true, `child ${c.pid} missing verified-dead receipt`);
+    assert.equal(receipt.pid, c.pid, `child ${c.pid} receipt pid mismatch`);
+    assert.ok(receipt.exitCode !== null || receipt.signalCode !== null, `child ${c.pid} receipt missing exit status`);
+    log(`CHILD-CLEANUP pid=${receipt.pid} exit=${receipt.exitCode} signal=${receipt.signalCode}`);
+  }
+}
 
 function within(promise, ms, what) {
   let timer;
@@ -322,10 +342,12 @@ async function stopChild(c) {
     } catch (err) {
       c.child.kill();
       await within(c.closed, 5000, 'child kill');
+      recordChildDead(c.child);
       throw err;
     }
   }
   await c.closed;
+  recordChildDead(c.child);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -526,6 +548,7 @@ test('pid alive but /health refused 3 times in a row: no hand-over and a server:
   } finally {
     if (idle.exitCode === null && idle.signalCode === null) idle.kill();
     await idleClosed;
+    recordChildDead(idle);
     removeState(dir);
   }
 });
@@ -1012,7 +1035,7 @@ function protocol(t, installed = 8) {
       }
       await stopChild(c);
       t.diagnostic(`PROTOCOL ${c.child.pid} ${JSON.stringify(c.seen)}`);
-      assert.equal(isPidAlive(c.child.pid), false);
+      assert.equal(childCleanupReceipts.get(c.child)?.verifiedDead, true, `child ${c.child.pid} missing verified-dead receipt`);
       t.diagnostic(`CHILD-CLEANUP pid=${c.child.pid} exit=${c.child.exitCode} signal=${c.child.signalCode}`);
     }
     removeState(dir);
@@ -1929,10 +1952,5 @@ test('RL9: stale/R2 guards apply to RELEASED records before and after exclusive 
 });
 
 test('no child process started by this file is left alive', (t) => {
-  assert.ok(children.length >= 6);
-  for (const c of children) {
-    assert.ok(c.exitCode !== null || c.signalCode !== null, `child ${c.pid} still running`);
-    assert.equal(isPidAlive(c.pid), false, `pid ${c.pid} alive`);
-    t.diagnostic(`CHILD-CLEANUP pid=${c.pid} exit=${c.exitCode} signal=${c.signalCode}`);
-  }
+  assertAllChildrenCleaned(children, childCleanupReceipts, (line) => t.diagnostic(line));
 });
