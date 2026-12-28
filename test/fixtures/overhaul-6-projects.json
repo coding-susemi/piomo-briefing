@@ -1,0 +1,648 @@
+{
+  "schema": 1,
+  "gen": 10,
+  "now": 1798500000000,
+  "registry": {
+    "schema": "briefing.registry/1",
+    "revision": 6,
+    "projects": [
+      {
+        "projectId": "prj_11111111-1111-4111-8111-111111111111",
+        "name": "상황판 노션 개편",
+        "ownerSessionId": "sess-board-lead",
+        "deleted": false,
+        "cwd": "C:/work/shared-suite",
+        "projectionCheckedAt": 1798499985000,
+        "nextAction": "배포 방식 결정 응답 후 CDN 권한 확인",
+        "blockers": [
+          {
+            "blockerId": "blk-board-cdn",
+            "text": "CDN 배포 권한 대기",
+            "resolved": false
+          }
+        ],
+        "stages": [
+          { "stageId": "st-design", "label": "설계", "blocked": false },
+          { "stageId": "st-impl", "label": "구현", "blocked": false },
+          { "stageId": "st-cleanup", "label": "정리", "blocked": false },
+          { "stageId": "st-release", "label": "배포", "blocked": false }
+        ]
+      },
+      {
+        "projectId": "prj_22222222-2222-4222-8222-222222222222",
+        "name": "결제 게이트웨이 분리",
+        "ownerSessionId": "sess-pay-lead",
+        "deleted": false,
+        "cwd": "C:/work/shared-suite",
+        "projectionCheckedAt": 1798499980000,
+        "nextAction": "동명 계획 인스턴스 간 작업 충돌 정리",
+        "stages": [
+          { "stageId": "st-migrate", "label": "이전", "blocked": false }
+        ]
+      },
+      {
+        "projectId": "prj_33333333-3333-4333-8333-333333333333",
+        "name": "VL-chat 화면 피드백",
+        "ownerSessionId": "sess-vl-ui",
+        "deleted": false,
+        "cwd": "C:/work/vl-chat",
+        "projectionCheckedAt": 1798499975000,
+        "nextAction": "화면 비교 핀 1번 검토 확인",
+        "stages": [
+          { "stageId": "st-vl-ui", "label": "화면 피드백", "blocked": false }
+        ]
+      },
+      {
+        "projectId": "prj_44444444-4444-4444-8444-444444444444",
+        "name": "야간 배치 색인기",
+        "ownerSessionId": "sess-batch-lead",
+        "deleted": false,
+        "cwd": "C:/work/night-indexer",
+        "projectionCheckedAt": 1798499990000,
+        "nextAction": "6시간 이상 멈춘 색인 세션 상태 확인",
+        "stages": [
+          { "stageId": "st-index", "label": "색인", "blocked": false }
+        ]
+      },
+      {
+        "projectId": "prj_55555555-5555-4555-8555-555555555555",
+        "name": "동기화 시계 감시",
+        "ownerSessionId": "sess-clock-lead",
+        "deleted": false,
+        "cwd": "C:/work/clock-watch",
+        "projectionCheckedAt": 1798500061000,
+        "nextAction": "미래 시각(+61초) 투영 원인 확인",
+        "stages": [
+          { "stageId": "st-sync", "label": "동기화", "blocked": false }
+        ]
+      },
+      {
+        "projectId": "prj_66666666-6666-4666-8666-666666666666",
+        "name": "문서 검색엔진",
+        "ownerSessionId": "sess-search-lead",
+        "deleted": false,
+        "cwd": "C:/work/doc-search",
+        "projectionCheckedAt": 1798499988000,
+        "nextAction": "형태소 색인 벤치마크 완료",
+        "stages": [
+          { "stageId": "st-search", "label": "검색", "blocked": false }
+        ]
+      }
+    ],
+    "bindings": [
+      {
+        "projectId": "prj_11111111-1111-4111-8111-111111111111",
+        "stageId": null,
+        "assigneeSessionId": "sess-board-lead",
+        "incarnationId": "11111111-1111-4111-8111-1111111111a1"
+      },
+      {
+        "projectId": "prj_22222222-2222-4222-8222-222222222222",
+        "stageId": null,
+        "assigneeSessionId": "sess-pay-lead",
+        "incarnationId": "22222222-2222-4222-8222-2222222222a1"
+      },
+      {
+        "projectId": "prj_33333333-3333-4333-8333-333333333333",
+        "stageId": null,
+        "assigneeSessionId": "sess-vl-ui",
+        "incarnationId": "33333333-3333-4333-8333-3333333333a1"
+      },
+      {
+        "projectId": "prj_44444444-4444-4444-8444-444444444444",
+        "stageId": null,
+        "assigneeSessionId": "sess-batch-lead",
+        "incarnationId": "44444444-4444-4444-8444-4444444444a1"
+      },
+      {
+        "projectId": "prj_55555555-5555-4555-8555-555555555555",
+        "stageId": null,
+        "assigneeSessionId": "sess-clock-lead",
+        "incarnationId": "55555555-5555-4555-8555-5555555555a1"
+      },
+      {
+        "projectId": "prj_66666666-6666-4666-8666-666666666666",
+        "stageId": null,
+        "assigneeSessionId": "sess-search-lead",
+        "incarnationId": "66666666-6666-4666-8666-6666666666a1"
+      }
+    ],
+    "triage": [
+      {
+        "triageId": "77777777-7777-4777-8777-777777777701",
+        "itemId": "legacy-unmapped-item",
+        "routeState": "triage",
+        "projectId": null,
+        "stageId": null,
+        "capability": "feedback",
+        "queue": "Dori",
+        "reason": "LEGACY_UNRESOLVED"
+      }
+    ],
+    "requestIds": [
+      "99999999-9999-4999-8999-999999999901",
+      "99999999-9999-4999-8999-999999999902",
+      "99999999-9999-4999-8999-999999999903",
+      "99999999-9999-4999-8999-999999999904",
+      "99999999-9999-4999-8999-999999999905",
+      "99999999-9999-4999-8999-999999999906"
+    ]
+  },
+  "sessions": [
+    {
+      "id": "sess-board-lead",
+      "projectId": "prj_11111111-1111-4111-8111-111111111111",
+      "cwd": "C:/work/shared-suite",
+      "title": "상황판 개편 리드",
+      "tabId": "w1:t101",
+      "tabLabel": "상황판",
+      "tabNumber": 101,
+      "paneId": "w1-p1",
+      "alive": true,
+      "closed": false,
+      "status": "blocked",
+      "blockerReason": "CDN 배포 권한 대기",
+      "headline": "결정 응답과 CDN 권한이 동시에 필요",
+      "next": "배포 방식 결정 응답 후 CDN 권한 확인",
+      "lastActivityAt": 1798499880000
+    },
+    {
+      "id": "sess-pay-lead",
+      "projectId": "prj_22222222-2222-4222-8222-222222222222",
+      "cwd": "C:/work/shared-suite",
+      "title": "결제 분리 리드",
+      "tabId": "w1:t102",
+      "tabLabel": "결제분리",
+      "tabNumber": 102,
+      "paneId": "w1-p2",
+      "alive": true,
+      "closed": false,
+      "status": "blocked",
+      "blockerReason": "동명 계획 인스턴스 작업 충돌",
+      "headline": "migration-plan 두 인스턴스 검증 중 막힘",
+      "next": "충돌 항목 확인",
+      "lastActivityAt": 1798499820000
+    },
+    {
+      "id": "sess-vl-ui",
+      "projectId": "prj_33333333-3333-4333-8333-333333333333",
+      "cwd": "C:/work/vl-chat",
+      "title": "VL-chat UI 레인",
+      "tabId": "w2:t301",
+      "tabLabel": "VL-UI",
+      "tabNumber": 301,
+      "paneId": "w2-p1",
+      "alive": true,
+      "closed": false,
+      "status": "in_progress",
+      "headline": "화면 피드백 캔버스 대조 반영",
+      "next": "핀 1번 대비 수정 검토 요청",
+      "lastActivityAt": 1798499760000
+    },
+    {
+      "id": "sess-vl-api",
+      "projectId": "prj_33333333-3333-4333-8333-333333333333",
+      "cwd": "C:/work/vl-chat",
+      "title": "VL-chat API 레인",
+      "tabId": "w2:t302",
+      "tabLabel": "VL-API",
+      "tabNumber": 302,
+      "paneId": "w2-p2",
+      "alive": true,
+      "closed": false,
+      "status": "in_progress",
+      "headline": "핀 영수증 동기화 처리",
+      "next": "재개 차수 검증",
+      "lastActivityAt": 1798499750000
+    },
+    {
+      "id": "sess-vl-qa",
+      "projectId": "prj_33333333-3333-4333-8333-333333333333",
+      "cwd": "C:/work/vl-chat",
+      "title": "VL-chat QA 레인",
+      "tabId": "w2:t303",
+      "tabLabel": "VL-QA",
+      "tabNumber": 303,
+      "paneId": "w2-p3",
+      "alive": true,
+      "closed": false,
+      "status": "in_progress",
+      "headline": "모바일 390px 비교 화면 확인",
+      "next": "스크린샷 회귀 확인",
+      "lastActivityAt": 1798499740000
+    },
+    {
+      "id": "sess-vl-closed",
+      "projectId": "prj_33333333-3333-4333-8333-333333333333",
+      "cwd": "C:/work/vl-chat",
+      "title": "VL-chat 이전 닫힌 탭",
+      "tabId": "w2:t301",
+      "tabLabel": "VL-UI",
+      "tabNumber": 301,
+      "paneId": "w2-p1",
+      "alive": false,
+      "closed": true,
+      "status": "done",
+      "headline": "v1 초안 작성 후 종료된 탭",
+      "lastActivityAt": 1798496400000
+    },
+    {
+      "id": "sess-batch-lead",
+      "projectId": "prj_44444444-4444-4444-8444-444444444444",
+      "cwd": "C:/work/night-indexer",
+      "title": "야간 배치 리드",
+      "tabId": "w3:t401",
+      "tabLabel": "야간배치",
+      "tabNumber": 401,
+      "paneId": "w3-p1",
+      "alive": false,
+      "closed": false,
+      "status": "in_progress",
+      "headline": "야간 색인 대기",
+      "next": "배치 워커 재확인",
+      "lastActivityAt": 1798478340000
+    },
+    {
+      "id": "sess-clock-lead",
+      "projectId": "prj_55555555-5555-4555-8555-555555555555",
+      "cwd": "C:/work/clock-watch",
+      "title": "시계 감시 리드",
+      "tabId": "w4:t501",
+      "tabLabel": "시계감시",
+      "tabNumber": 501,
+      "paneId": "w4-p1",
+      "alive": true,
+      "closed": false,
+      "status": "in_progress",
+      "headline": "원격 호스트 시계 편차 수집",
+      "next": "NTP 드리프트 확인",
+      "lastActivityAt": 1798499700000
+    },
+    {
+      "id": "sess-search-lead",
+      "projectId": "prj_66666666-6666-4666-8666-666666666666",
+      "cwd": "C:/work/doc-search",
+      "title": "검색엔진 리드",
+      "tabId": "w5:t601",
+      "tabLabel": "검색엔진",
+      "tabNumber": 601,
+      "paneId": "w5-p1",
+      "alive": true,
+      "closed": false,
+      "status": "in_progress",
+      "headline": "역색인 압축 비율 측정 중",
+      "next": "형태소 색인 벤치마크 완료",
+      "lastActivityAt": 1798499910000
+    },
+    {
+      "id": "sess-orphan-closed",
+      "projectId": null,
+      "cwd": "C:/work/shared-suite",
+      "title": "미연결 닫힌 탭",
+      "tabId": "w1:t101",
+      "tabLabel": "상황판",
+      "tabNumber": 101,
+      "paneId": "w1-p1",
+      "alive": false,
+      "closed": true,
+      "status": "done",
+      "headline": "프로젝트 바인딩 전 닫힌 기존 탭",
+      "lastActivityAt": 1798492800000
+    }
+  ],
+  "decisions": [
+    {
+      "id": 101,
+      "decisionRef": "d1111111-1111-4111-8111-111111111101",
+      "projectId": "prj_11111111-1111-4111-8111-111111111111",
+      "sessionId": "sess-board-lead",
+      "question": "오프라인 스냅샷 페이지 크기를 128 KiB로 고정할까요?",
+      "options": {
+        "A": { "text": "128 KiB 유지", "consequence": "2 MiB 예산 안에서 안전하게 분할" },
+        "B": { "text": "64 KiB 축소", "consequence": "페이지 수가 2배로 증가" }
+      },
+      "recommend": "A",
+      "reason": "초기 로드와 상세 예산 균형",
+      "blocks": true,
+      "answered": false,
+      "closed": false,
+      "createdAt": 1798499500000
+    }
+  ],
+  "plans": [
+    {
+      "planInstanceId": "pi_6868de46ec080d0bfa909b76b5f559b47a326e2b43eae4913fc30c4e46281b3f",
+      "projectId": "prj_11111111-1111-4111-8111-111111111111",
+      "stageId": "st-design",
+      "ownerSessionId": "sess-board-lead",
+      "slug": "board-design",
+      "path": "C:/work/shared-suite/.omo/plans/board-design.md",
+      "coverage": true,
+      "at": 1798499600000,
+      "checkedAt": 1798499985000,
+      "work": { "status": "running" },
+      "tasks": [
+        { "id": "1", "mark": "x", "conflict": false },
+        { "id": "1", "mark": "x", "conflict": false },
+        { "id": "2", "mark": "x", "conflict": false },
+        { "id": "3", "mark": " ", "conflict": false },
+        { "id": "4", "mark": "~", "conflict": false }
+      ]
+    },
+    {
+      "planInstanceId": "pi_0c1cd3fa32417b2e59bbd8d2129cd35e3d0ca7aeccc94a09a79fb07b4da4f78f",
+      "projectId": "prj_11111111-1111-4111-8111-111111111111",
+      "stageId": "st-impl",
+      "ownerSessionId": "sess-board-lead",
+      "slug": "board-impl",
+      "path": "C:/work/shared-suite/.omo/plans/board-impl.md",
+      "coverage": false,
+      "at": 1798499650000,
+      "checkedAt": 1798499985000,
+      "work": { "status": "running" },
+      "tasks": [
+        { "id": "1", "mark": "x", "conflict": false }
+      ]
+    },
+    {
+      "planInstanceId": "pi_6bc8fcf68e55631d7b66457b6c2231ef2ccba9a1bb8ede6987fa0721f214360f",
+      "projectId": "prj_11111111-1111-4111-8111-111111111111",
+      "stageId": "st-cleanup",
+      "ownerSessionId": "sess-board-lead",
+      "slug": "board-cleanup",
+      "path": "C:/work/shared-suite/.omo/plans/board-cleanup.md",
+      "coverage": true,
+      "at": 1798499660000,
+      "checkedAt": 1798499985000,
+      "work": { "status": "pending" },
+      "tasks": [
+        { "id": "1", "mark": "~", "conflict": false }
+      ]
+    },
+    {
+      "planInstanceId": "pi_8708d33dbb990e025034cf63c60eb7e6c2290250513f4a3e72b9ea7038973610",
+      "projectId": "prj_22222222-2222-4222-8222-222222222222",
+      "stageId": "st-migrate",
+      "ownerSessionId": "sess-pay-lead",
+      "slug": "migration-plan",
+      "path": "C:/work/shared-suite/.omo/plans/migration-plan.md",
+      "coverage": true,
+      "at": 1798499700000,
+      "checkedAt": 1798499980000,
+      "work": { "status": "running" },
+      "tasks": [
+        { "id": "1", "mark": "x", "conflict": false },
+        { "id": "2", "mark": " ", "conflict": false },
+        { "id": "3", "mark": " ", "conflict": false }
+      ]
+    },
+    {
+      "planInstanceId": "pi_e54b267edf255058b94e34b11a49e249687388f1c60609cc855d6b615b55e389",
+      "projectId": "prj_22222222-2222-4222-8222-222222222222",
+      "stageId": "st-migrate",
+      "ownerSessionId": "sess-pay-worker",
+      "slug": "migration-plan",
+      "path": "C:/work/shared-suite/.omo/plans/migration-plan.md",
+      "coverage": true,
+      "at": 1798499710000,
+      "checkedAt": 1798499980000,
+      "work": { "status": "running" },
+      "tasks": [
+        { "id": "1", "mark": "x", "conflict": false },
+        { "id": "2", "mark": "x", "conflict": true }
+      ]
+    },
+    {
+      "planInstanceId": "pi_9310551344b293a7e03334e0e5da4460329492146d7d61972f05196ef3da0bee",
+      "projectId": "prj_33333333-3333-4333-8333-333333333333",
+      "stageId": "st-vl-ui",
+      "ownerSessionId": "sess-vl-ui",
+      "slug": "vl-chat-ui",
+      "path": "C:/work/vl-chat/.omo/plans/vl-chat-ui.md",
+      "coverage": true,
+      "at": 1798499720000,
+      "checkedAt": 1798499975000,
+      "work": { "status": "running" },
+      "tasks": [
+        { "id": "1", "mark": "x", "conflict": false },
+        { "id": "2", "mark": "x", "conflict": false },
+        { "id": "3", "mark": "x", "conflict": false },
+        { "id": "4", "mark": "x", "conflict": false },
+        { "id": "5", "mark": " ", "conflict": false }
+      ]
+    },
+    {
+      "planInstanceId": "pi_6c5bdad59baf4f05c8127de608c3857364942a97397c54a7eeca698d0dc8418b",
+      "projectId": "prj_44444444-4444-4444-8444-444444444444",
+      "stageId": "st-index",
+      "ownerSessionId": "sess-batch-lead",
+      "slug": "night-index",
+      "path": "C:/work/night-indexer/.omo/plans/night-index.md",
+      "coverage": true,
+      "at": 1798478340000,
+      "checkedAt": 1798499990000,
+      "work": { "status": "pending" },
+      "tasks": [
+        { "id": "1", "mark": "x", "conflict": false },
+        { "id": "2", "mark": " ", "conflict": false }
+      ]
+    },
+    {
+      "planInstanceId": "pi_01301fd215dc0770122a43ca8ba287cac32cc189036f88a3ecc04c46f7dbdf04",
+      "projectId": "prj_55555555-5555-4555-8555-555555555555",
+      "stageId": "st-sync",
+      "ownerSessionId": "sess-clock-lead",
+      "slug": "clock-sync",
+      "path": "C:/work/clock-watch/.omo/plans/clock-sync.md",
+      "coverage": true,
+      "at": 1798499700000,
+      "checkedAt": 1798500061000,
+      "work": { "status": "running" },
+      "tasks": [
+        { "id": "1", "mark": "x", "conflict": false },
+        { "id": "2", "mark": "x", "conflict": false },
+        { "id": "3", "mark": "x", "conflict": false }
+      ]
+    },
+    {
+      "planInstanceId": "pi_a4edd02a02b7e12169380a89f81502d717365b5ca7da82d1d1c97b5964c13a75",
+      "projectId": "prj_66666666-6666-4666-8666-666666666666",
+      "stageId": "st-search",
+      "ownerSessionId": "sess-search-lead",
+      "slug": "doc-search",
+      "path": "C:/work/doc-search/.omo/plans/doc-search.md",
+      "coverage": true,
+      "at": 1798499850000,
+      "checkedAt": 1798499988000,
+      "work": { "status": "running" },
+      "tasks": [
+        { "id": "1", "mark": "x", "conflict": false },
+        { "id": "2", "mark": "x", "conflict": false },
+        { "id": "3", "mark": " ", "conflict": false },
+        { "id": "4", "mark": " ", "conflict": false }
+      ]
+    }
+  ],
+  "reports": [
+    {
+      "reportId": "a1111111-1111-4111-8111-111111111101",
+      "projectId": "prj_11111111-1111-4111-8111-111111111111",
+      "sourceSessionId": "sess-board-lead",
+      "sourceReportId": "board-status",
+      "incarnationId": "11111111-1111-4111-8111-1111111111a1",
+      "rev": 1,
+      "latestRev": 2,
+      "readOnly": true,
+      "at": 1798496400000,
+      "contentHash": "1111111111111111111111111111111111111111111111111111111111111101",
+      "payload": {
+        "id": "board-status",
+        "title": "상황판 개편 초안 v1",
+        "summary": "초기 레이아웃 및 예산 정의",
+        "images": []
+      }
+    },
+    {
+      "reportId": "a1111111-1111-4111-8111-111111111101",
+      "projectId": "prj_11111111-1111-4111-8111-111111111111",
+      "sourceSessionId": "sess-board-lead",
+      "sourceReportId": "board-status",
+      "incarnationId": "11111111-1111-4111-8111-1111111111a1",
+      "rev": 2,
+      "latestRev": 2,
+      "readOnly": false,
+      "at": 1798499880000,
+      "contentHash": "1111111111111111111111111111111111111111111111111111111111111102",
+      "payload": {
+        "id": "board-status",
+        "title": "상황판 개편 v2",
+        "summary": "128 KiB 인덱스 분할과 2 MiB 상세 유지",
+        "images": []
+      }
+    },
+    {
+      "reportId": "a3333333-3333-4333-8333-333333333301",
+      "projectId": "prj_33333333-3333-4333-8333-333333333333",
+      "sourceSessionId": "sess-vl-closed",
+      "sourceReportId": "vl-compare",
+      "incarnationId": "33333333-3333-4333-8333-3333333333a0",
+      "rev": 1,
+      "latestRev": 2,
+      "readOnly": true,
+      "at": 1798496400000,
+      "contentHash": "3333333333333333333333333333333333333333333333333333333333333301",
+      "payload": {
+        "id": "vl-compare",
+        "title": "VL-chat 화면 비교 v1",
+        "summary": "이전 버튼 대비 상태",
+        "images": [
+          {
+            "sha256": "3333333333333333333333333333333333333333333333333333333333333331",
+            "ext": "png"
+          }
+        ]
+      }
+    },
+    {
+      "reportId": "a3333333-3333-4333-8333-333333333301",
+      "projectId": "prj_33333333-3333-4333-8333-333333333333",
+      "sourceSessionId": "sess-vl-ui",
+      "sourceReportId": "vl-compare",
+      "incarnationId": "33333333-3333-4333-8333-3333333333a1",
+      "rev": 2,
+      "latestRev": 2,
+      "readOnly": false,
+      "at": 1798499760000,
+      "contentHash": "3333333333333333333333333333333333333333333333333333333333333302",
+      "payload": {
+        "id": "vl-compare",
+        "title": "VL-chat 화면 비교 v2",
+        "summary": "대비 개선 후 핀 검토 요청",
+        "images": [
+          {
+            "sha256": "3333333333333333333333333333333333333333333333333333333333333332",
+            "ext": "png"
+          }
+        ]
+      }
+    },
+    {
+      "reportId": "a4444444-4444-4444-8444-444444444401",
+      "projectId": "prj_44444444-4444-4444-8444-444444444444",
+      "sourceSessionId": "sess-batch-lead",
+      "sourceReportId": "batch-status",
+      "incarnationId": "44444444-4444-4444-8444-4444444444a1",
+      "rev": 1,
+      "latestRev": 1,
+      "readOnly": false,
+      "at": 1798478340000,
+      "contentHash": "4444444444444444444444444444444444444444444444444444444444444401",
+      "payload": {
+        "id": "batch-status",
+        "title": "야간 색인 보고",
+        "summary": "6시간 1분 전 마지막 진행 보고",
+        "images": []
+      }
+    }
+  ],
+  "feedback": [
+    {
+      "feedbackId": "f3333333-3333-4333-8333-333333333301",
+      "projectId": "prj_33333333-3333-4333-8333-333333333333",
+      "stageId": "st-vl-ui",
+      "sessionId": "sess-vl-ui",
+      "incarnationId": "33333333-3333-4333-8333-3333333333a1",
+      "revision": 2,
+      "eventSeq": 2,
+      "acceptedAt": 1798499700000,
+      "deletedAt": null,
+      "expiresAt": null,
+      "redactionReviewed": true,
+      "redactionBoxes": [],
+      "image": {
+        "sha256": "3333333333333333333333333333333333333333333333333333333333333332",
+        "w": 1440,
+        "h": 900,
+        "crop": null,
+        "rotation": 0,
+        "buildId": "build-v2",
+        "rev": 2
+      },
+      "pins": [
+        {
+          "pinId": "e3333333-3333-4333-8333-333333333301",
+          "x": 0.42,
+          "y": 0.28,
+          "text": "버튼 대비 재확인 요청",
+          "status": "review_requested",
+          "reopenSeq": 0,
+          "humanConfirmedAt": null,
+          "receipt": {
+            "deliveryId": "fb-f3333333-3333-4333-8333-333333333301-e3333333-3333-4333-8333-333333333301-r0",
+            "acceptedAt": 1798499700000,
+            "dispatchedAt": 1798499710000,
+            "acknowledgedAt": 1798499720000,
+            "proven": true
+          }
+        },
+        {
+          "pinId": "e3333333-3333-4333-8333-333333333302",
+          "x": 0.71,
+          "y": 0.64,
+          "text": "모바일 여백 조정",
+          "status": "in_progress",
+          "reopenSeq": 0,
+          "humanConfirmedAt": null,
+          "receipt": {
+            "deliveryId": "fb-f3333333-3333-4333-8333-333333333301-e3333333-3333-4333-8333-333333333302-r0",
+            "acceptedAt": 1798499700000,
+            "dispatchedAt": 1798499710000,
+            "acknowledgedAt": 1798499720000,
+            "proven": true
+          }
+        }
+      ]
+    }
+  ],
+  "refreshErrors": []
+}
