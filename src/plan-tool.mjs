@@ -24,6 +24,8 @@ import {
 } from './plan-schema.mjs';
 import { computePlanStatus, findPlanForSession, readWithPolicy } from './plan-status.mjs';
 import { refreshRoadmapStatuses } from './roadmap-status.mjs';
+import { BoardError } from './board-ledger.mjs';
+import { readProjectPlans, savePlanBrief, writeProjectPlanStatus } from './project-registry.mjs';
 
 export const PLAN_REV_SCHEMA = 'omo-plan/1';
 export const PLAN_CHIP_NO_SUMMARY = '계획 요약 없음';
@@ -95,6 +97,7 @@ export function createPlanTool(opts) {
   let ownMeta = null;
   const getMeta = opts.getMeta ?? (() => (ownMeta ??= store.readRecord(metaRel) ?? { sessionId }));
   const saveMeta = opts.saveMeta ?? ((m) => store.replace(metaRel, m));
+  const currentProject = () => getMeta().projectId ?? opts.projectId;
 
   const lastComputed = new Map(); // planId -> ms of the last status computation (60s cache)
   const lastStatusKey = new Map(); // planId -> status without `at` as last written
@@ -108,82 +111,10 @@ export function createPlanTool(opts) {
   // This session's decision that nobody answered, claimed or closed. Any read failure throws (validator reports it).
   const isOwnOpenDecision = (id) => {
     const rec = store.readRecord(decisionRel(id));
-    if (!rec || rec.sessionId !== sessionId) return false;
+    if (!rec || rec.sessionId !== sessionId || rec.projectId !== currentProject()) return false;
     return !exists(answerRel(id)) && !exists(closureRel(id)) && !exists(claimRel(id));
   };
   const boulderPathFor = (planOrDraft) => path.join(path.dirname(path.dirname(planOrDraft)), 'boulder.json'); // <root>/.omo/boulder.json
-
-  // ---- questions as decisions ----
-  // Rules: reuse the open decision of the same (planId, qid); never close a decision that has an answer or a claim;
-  // a decision whose state cannot be read is neither closed nor duplicated (problem is reported instead).
-  function syncQuestions(planId, questions, at, problems) {
-    const out = { opened: [], created: [], closed: [] };
-    let snap;
-    try {
-      snap = store.readSnapshot();
-    } catch (err) {
-      problems.push(`결정 목록 읽기 실패(${codeOf(err)}) - 질문 연결을 건너뜀`);
-      return out;
-    }
-    const unreadable = snap.readErrors.filter((e) => /^decisions[\\/]/.test(String(e.rel)));
-    if (unreadable.length > 0) {
-      problems.push(`결정 파일 읽기 실패(${unreadable.map((e) => e.rel).join(', ')}) - 질문 연결을 건너뜀`);
-      return out;
-    }
-    const stateOf = (d) => {
-      try {
-        if (exists(answerRel(d.id))) return 'answered';
-        if (exists(closureRel(d.id))) return 'closed';
-        if (exists(claimRel(d.id))) return 'claimed';
-        return 'open';
-      } catch (err) {
-        problems.push(`결정 #${d.id} 상태 읽기 실패(${codeOf(err)}) - 닫지 않음`);
-        return 'unreadable';
-      }
-    };
-    const mine = snap.decisions
-      .filter((d) => d && d.source === 'plan' && d.planId === planId && Number.isInteger(d.id))
-      .map((d) => ({ d, st: stateOf(d) }));
-    const close = (id) => {
-      try {
-        store.writeNew(closureRel(id), { id, reason: 'superseded', at });
-        out.closed.push(id);
-      } catch (err) {
-        if (err.code === 'EEXIST') return; // closed by someone else meanwhile: nothing to add
-        problems.push(`결정 #${id} 닫기 실패(${codeOf(err)})`);
-      }
-    };
-    const closeOpen = (pred) => {
-      for (const { d, st } of mine) if (st === 'open' && pred(d)) close(d.id);
-    };
-
-    const inInput = new Set(questions.map((q) => q.id));
-    for (const q of questions) {
-      const own = mine.filter(({ d }) => d.qid === q.id);
-      if (q.state !== 'open') { closeOpen((d) => d.qid === q.id); continue; }
-      let keepId = null;
-      if (q.decisionId !== undefined) {
-        keepId = q.decisionId; // validated as this session's open decision
-      } else {
-        const reuse = own.find(({ d, st }) => st === 'open' && d.sessionId === sessionId);
-        if (reuse) keepId = reuse.d.id;
-      }
-      // another session's unanswered decision of the same question is replaced (plan taken over)
-      closeOpen((d) => d.qid === q.id && d.id !== keepId && d.sessionId !== sessionId);
-      if (keepId !== null) { out.opened.push(keepId); continue; }
-      // stored answers/claims/unreadable states win over the agent's claim that the question is still open
-      if (own.some(({ st }) => st === 'answered' || st === 'claimed' || st === 'unreadable')) continue;
-      const id = store.allocDecisionId({
-        sessionId, question: q.text, options: q.options, recommend: q.recommend, reason: q.reason,
-        blocks: q.blocks, createdAt: at, source: 'plan', planId, qid: q.id,
-      });
-      out.opened.push(id);
-      out.created.push(id);
-    }
-    // questions dropped from this revision
-    closeOpen((d) => !inInput.has(d.qid));
-    return out;
-  }
 
   // ---- plan_brief ----
   async function execute(params) {
@@ -194,6 +125,8 @@ export function createPlanTool(opts) {
     }
     const plan = v.normalized;
     const { planId } = v;
+    const projectId = currentProject();
+    const incarnationId = getMeta().incarnationId;
     const key = `plan:${planId}`;
     const files = {};
     for (const [field, kind] of [['planPath', 'plan'], ['draftPath', 'draft']]) {
@@ -213,12 +146,16 @@ export function createPlanTool(opts) {
     });
     // the files were read asynchronously: another conversation may have switched the board off meanwhile; nothing is persisted then
     if (!isEnabled()) return disabledResult(); // re-checked after the status await
+    if (currentProject() !== projectId || getMeta().sessionId !== sessionId || getMeta().incarnationId !== incarnationId) {
+      throw new BoardError('STALE', 409);
+    }
     if (status.errors.length > 0) problems.push(`계획 파일 읽기 문제(${[...new Set(status.errors.map((e) => e.code))].join(', ')})`);
 
     const rs = rootAndSlugOf(files.plan ?? files.draft);
     const record = {
       schema: PLAN_REV_SCHEMA,
       planId,
+      projectId,
       at: t,
       ownerSessionId: sessionId,
       source: {
@@ -233,29 +170,35 @@ export function createPlanTool(opts) {
     };
     let saved;
     try {
-      saved = store.writePlanRev(planId, record);
+      saved = savePlanBrief(store, record, problems);
     } catch (err) {
+      if (err instanceof BoardError) throw err;
       onError(key, new Error(`계획 저장 실패(${codeOf(err)}): ${err.message}`)); // records AND publishes the failure
       throw new Error(`계획을 저장하지 못했습니다(${codeOf(err)}). 다시 호출하세요: ${err.message}`);
     }
     if (saved.pruneError) problems.push(`오래된 계획 판 삭제 실패(${codeOf(saved.pruneError)})`);
     lastComputed.set(planId, t);
 
-    const fullStatus = { ...status, planId, bySessionId: sessionId };
+    const fullStatus = { ...status, planId, projectId, bySessionId: sessionId };
     try {
-      store.writePlanStatus(planId, fullStatus);
+      if (saved.planInstanceId) writeProjectPlanStatus(store, saved.planInstanceId, fullStatus);
+      else store.writePlanStatus(planId, fullStatus);
       lastStatusKey.set(planId, statusKey(fullStatus));
     } catch (err) {
       problems.push(`계획 상태 저장 실패(${codeOf(err)})`);
     }
 
-    const q = syncQuestions(planId, plan.questions, t, problems);
+    const q = saved.questions;
 
     const meta = getMeta();
     const ids = Array.isArray(meta.planIds) ? meta.planIds : [];
     if (!ids.includes(planId)) ids.push(planId);
     if (ids.length > PLAN_IDS_MAX) ids.splice(0, ids.length - PLAN_IDS_MAX);
     meta.planIds = ids;
+    if (saved.planInstanceId) {
+      meta.projectId = projectId;
+      meta.planInstances = { ...meta.planInstances, [planId]: saved.planInstanceId };
+    }
     setChips(meta, planId, { rev: { ...record, rev: saved.rev }, status: fullStatus, planWritten: meta.planWrites?.[planId] }, t);
     try {
       saveMeta(meta);
@@ -275,7 +218,7 @@ export function createPlanTool(opts) {
     for (const p of problems) lines.push(`경고: ${p}`);
     return {
       content: [{ type: 'text', text: lines.join('\n') }],
-      details: { planId, rev: saved.rev, opened: q.opened, created: q.created, closed: q.closed, problems },
+      details: { planId, projectId, planInstanceId: saved.planInstanceId, rev: saved.rev, ...q, problems },
     };
   }
 
@@ -343,9 +286,11 @@ export function createPlanTool(opts) {
       onError('roadmap:refresh', err);
     }
     const meta = getMeta();
+    const projectId = currentProject();
     let plans = [];
     try {
-      plans = store.readPlans();
+      plans = projectId === undefined ? store.readPlans() : readProjectPlans(store, projectId)
+        .filter(p => p.rev.ownerSessionId === sessionId && meta.planInstances?.[p.planId] === p.planInstanceId);
     } catch (err) {
       onError('plan:writes', err);
       return [];
@@ -359,7 +304,7 @@ export function createPlanTool(opts) {
       const mineRev = p.rev && p.rev.ownerSessionId === sessionId;
       if (!mineRev && !(meta.planIds ?? []).includes(p.planId)) continue;
       const s = p.rev?.source ?? {};
-      add(p.planId, { planPath: s.planPath, draftPath: s.draftPath, rev: p.rev });
+      add(p.planId, { planPath: s.planPath, draftPath: s.draftPath, rev: p.rev, planInstanceId: p.planInstanceId });
     }
     for (const [planId, f] of Object.entries(meta.planFiles ?? {})) {
       add(planId, { planPath: f.planPath, draftPath: f.draftPath });
@@ -400,12 +345,14 @@ export function createPlanTool(opts) {
         planPath: tg.planPath, draftPath: tg.draftPath, boulderPath: boulderPathFor(tg.planPath ?? tg.draftPath),
         readText, sha256, now: t, sleep: opts.sleep,
       });
-      if (!isEnabled()) return pausedMeanwhile(planId);
-      const full = { ...status, planId, bySessionId: sessionId };
+      if (!isEnabled() || currentProject() !== projectId || getMeta().sessionId !== sessionId
+        || (tg.planInstanceId && tg.planInstanceId !== getMeta().planInstances?.[planId])) return pausedMeanwhile(planId);
+      const full = { ...status, planId, projectId, bySessionId: sessionId };
       const key = `plan:${planId}`;
       if (statusKey(full) !== lastStatusKey.get(planId)) {
         try {
-          store.writePlanStatus(planId, full);
+          if (tg.planInstanceId) writeProjectPlanStatus(store, tg.planInstanceId, full);
+          else if (projectId === undefined) store.writePlanStatus(planId, full);
           lastStatusKey.set(planId, statusKey(full));
           dirty = true;
         } catch (err) {
