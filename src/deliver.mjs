@@ -31,6 +31,7 @@ import { join } from 'node:path';
 import { setError, clearError } from './errors.mjs';
 import { holdText } from './ask-bridge.mjs';
 import { decisionValueErrors } from './schema.mjs';
+import { createFeedbackDelivery } from './feedback-delivery.mjs';
 
 export const DELIVERY_TYPE = 'session_control_delivery';
 const pad6 = (n) => String(n).padStart(6, '0');
@@ -78,6 +79,7 @@ export function createDeliverer(deps) {
   const { pi, store, getSessionId, getMeta, saveMeta, refresh, enabled } = deps;
   const now = deps.now ?? Date.now;
   const fsImpl = deps.fs ?? nodeFs;
+  const feedback = createFeedbackDelivery(deps, cleanInline);
 
   const awaiting = new Map(); // id -> { kind, mode }   admitted, proof not seen yet
   const done = new Set(); // ids known to have a receipt
@@ -115,10 +117,11 @@ export function createDeliverer(deps) {
   function branchDeliveryIds(ctx) {
     const ids = new Set();
     let branch = [];
-    try { branch = ctx.sessionManager.getBranch(); } catch { return ids; }
-    for (const e of Array.isArray(branch) ? branch : []) {
+    try { branch = ctx.sessionManager.getBranch(); } catch { return null; }
+    if (!Array.isArray(branch)) return null;
+    for (const e of branch) {
       if (e && e.type === 'custom_message' && e.customType === DELIVERY_TYPE && e.details && typeof e.details.delivery_id === 'string') {
-        ids.add(e.details.delivery_id);
+        if (e.details.proven !== false && e.proven !== false) ids.add(e.details.delivery_id);
       }
     }
     return ids;
@@ -131,7 +134,9 @@ export function createDeliverer(deps) {
     const failed = new Set(l ? (l.failed ?? []).map((f) => f && f.delivery_id) : []);
     return {
       known: Boolean(l),
-      proven: (did) => emitted.has(did) || branchIds.has(did),
+      recoverable: Array.isArray(l?.pending) && Array.isArray(l?.emitted) && branchIds !== null,
+      proven: (did) => emitted.has(did) || branchIds?.has(did) === true,
+      source: (did) => emitted.has(did) ? 'emitted' : DELIVERY_TYPE,
       pending: (did) => pending.has(did),
       failed: (did) => failed.has(did),
     };
@@ -414,6 +419,9 @@ export function createDeliverer(deps) {
       }
     }
 
+    const delivery = feedback.scan(() => proofView(ctx), idleNow);
+    errors.push(...delivery.errors);
+    changed ||= delivery.changed;
     scheduleRetry(unreadable);
 
     // mirror state into meta so other processes render 전달 중 / the wait reason
@@ -472,9 +480,16 @@ export function createDeliverer(deps) {
   // ---- wake sources ----
   function ensureWatch() {
     if (watcher || watchOff || disposed || deps.watch === false) return;
+    feedback.watch(() => {
+      if (disposed || !lastCtx || !enabled()) return;
+      try {
+        const result = feedback.scan(() => proofView(lastCtx), () => safeIdle(lastCtx));
+        if (result.errors.length) recordFailure(new Error(result.errors[0]));
+        if (result.changed) refresh();
+      } catch (err) { recordFailure(err); }
+    });
     try {
-      // Only STATE/answers is watched (plan: 'STATE/answers fs.watch(이 폴더만)'): create the folder when /decide
-      // has not yet (store.writeNew creates parents, so both sides can race safely).
+      // Legacy folders are eagerly armed. Feedback attaches lazily once intake exists.
       const dir = join(store.root, 'answers');
       const onFail = (w) => () => { try { w.close(); } catch { /* already closed */ } if (watcher === w) { watcher = null; watchOff = true; } };
       // On Windows a watcher whose folder gets deleted keeps a pending request that stops the process from exiting:
@@ -512,7 +527,7 @@ export function createDeliverer(deps) {
   }
 
   function pendingIds() {
-    return [...awaiting.keys()].sort((a, b) => typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b)));
+    return [...awaiting.keys(), ...feedback.pendingIds()].sort((a, b) => typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b)));
   }
 
   async function wake(ctx, reason) {
@@ -527,9 +542,13 @@ export function createDeliverer(deps) {
     if (disposed) return;
     try {
       const sid = getSessionId();
-      if (lastCtx && sid && enabled()) checkProofs(lastCtx, sid, []); // an entry written just before shutdown still counts
+      if (lastCtx && sid && enabled()) {
+        checkProofs(lastCtx, sid, []);
+        feedback.scan(() => proofView(lastCtx), () => false);
+      }
     } catch { /* best effort */ }
     disposed = true;
+    feedback.dispose();
     if (watcher) { try { watcher.close(); } catch { /* already closed */ } watcher = null; }
     if (holdWatcher) { try { holdWatcher.close(); } catch { /* already closed */ } holdWatcher = null; }
     if (unsubActivity) { try { unsubActivity(); } catch { /* ignore */ } unsubActivity = null; }

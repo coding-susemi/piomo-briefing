@@ -6,8 +6,8 @@
 //   sniffs it and copies it to STATE/assets/<sha256>.<ext> through a tmp file + link(), so the name appears atomically and an
 //   existing asset is never overwritten (EEXIST = the same bytes are already there). Reusing an existing asset refreshes
 //   its mtime, so a concurrent clean-up never sees it as old. -> {sha, ext, mime, bytes, w, h} | {error}
-// - referencedAssets(stateDir, {fs}): Set of '<sha>.<ext>' named by any sessions/*/reports.json, or null when one of them
-//   cannot be read (then nothing may be deleted).
+// - ingestImageBytes accepts only metadata-filtered feedback PNGs. Never publish them in public assets/.
+// - referencedAssets returns live session, revision, intake and delivery refs, or null on an incomplete scan.
 // - gcAssets(stateDir, now, {fs, isAlive}): under STATE/assets.lock (created with 'wx'; a lock of a dead pid or older
 //   than LOCK_STALE_MS is taken over) deletes assets that no reports.json references and whose mtime is older than 24 h.
 //   A candidate is first renamed to a tombstone and its mtime checked again, so an import that refreshed it meanwhile
@@ -15,6 +15,7 @@
 import * as nodeFs from 'node:fs';
 import { join } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
+import { crc32 } from 'node:zlib';
 import { isPidAlive } from './store.mjs';
 
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -128,12 +129,49 @@ export function importImage(stateDir, absPath, { fs = nodeFs, now = Date.now } =
   if (refusal) return { error: refusal };
   const read = readImage(fs, absPath);
   if (read.error) return read;
-  const kind = sniffImage(read.buf);
+  return storeImage(join(stateDir, 'assets'), read.buf, { fs, now, kind: sniffImage(read.buf) });
+}
+
+const PNG_LENGTHS = new Map([['IHDR', 13], ['sRGB', 1], ['gAMA', 4], ['cHRM', 32], ['pHYs', 9], ['IEND', 0]]);
+
+function cleanPng(buf) {
+  const seen = new Set();
+  let data = 0;
+  for (let pos = 8; pos + 12 <= buf.length;) {
+    const size = buf.readUInt32BE(pos);
+    const type = buf.toString('latin1', pos + 4, pos + 8);
+    const end = pos + 8 + size;
+    if (end + 4 > buf.length || crc32(buf.subarray(pos + 4, end)) !== buf.readUInt32BE(end)) return false;
+    if (type === 'IDAT') data += size;
+    else {
+      if (seen.has(type)) return false;
+      if (type === 'PLTE') {
+        if (!size || size > 768 || size % 3) return false;
+      } else if (type === 'tRNS') {
+        if (!size || size > 256) return false;
+      } else if (PNG_LENGTHS.get(type) !== size) return false;
+      if (type === 'IEND') return data > 0 && end + 4 === buf.length;
+      if (seen.has('IDAT')) return false;
+    }
+    seen.add(type);
+    pos = end + 4;
+  }
+  return false;
+}
+
+export function ingestImageBytes(stateDir, bytes, { fs = nodeFs, now = Date.now } = {}) {
+  if (!(bytes instanceof Uint8Array) || bytes.length > MAX_IMAGE_BYTES) return { error: 'BAD_IMAGE_SIZE' };
+  const buf = Buffer.from(bytes);
+  const kind = sniffImage(buf);
+  if (kind.ext !== 'png' || !cleanPng(buf)) return { error: 'BAD_PNG' };
+  return storeImage(join(stateDir, 'board-v1', 'assets'), buf, { fs, now, kind });
+}
+
+function storeImage(dir, buf, { fs, now, kind }) {
   if (kind.error) return kind;
-  const sha = createHash('sha256').update(read.buf).digest('hex');
-  const dir = join(stateDir, 'assets');
+  const sha = createHash('sha256').update(buf).digest('hex');
   const dest = join(dir, `${sha}.${kind.ext}`);
-  const result = { sha, ext: kind.ext, mime: kind.mime, bytes: read.buf.length, w: kind.w, h: kind.h };
+  const result = { sha, ext: kind.ext, mime: kind.mime, bytes: buf.length, w: kind.w, h: kind.h };
   const at = new Date(now());
   try {
     fs.utimesSync(dest, at, at); // already stored: never rewritten, only marked as fresh
@@ -144,7 +182,7 @@ export function importImage(stateDir, absPath, { fs = nodeFs, now = Date.now } =
   fs.mkdirSync(dir, { recursive: true });
   const tmp = `${dest}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   try {
-    fs.writeFileSync(tmp, read.buf, { flag: 'wx' });
+    fs.writeFileSync(tmp, buf, { flag: 'wx' });
     fs.utimesSync(tmp, at, at);
     try {
       fs.linkSync(tmp, dest);
@@ -160,27 +198,69 @@ export function importImage(stateDir, absPath, { fs = nodeFs, now = Date.now } =
   }
 }
 
-export function referencedAssets(stateDir, { fs = nodeFs } = {}) {
+function entries(fs, dir) {
+  try { return fs.readdirSync(dir, { withFileTypes: true }); }
+  catch (err) { if (err.code === 'ENOENT') return []; throw err; }
+}
+
+export function referencedAssets(stateDir, { fs = nodeFs, now = Date.now() } = {}) {
   const refs = new Set();
-  let sids;
-  try { sids = fs.readdirSync(join(stateDir, 'sessions')); } catch (err) { return err.code === 'ENOENT' ? refs : null; }
-  for (const sid of sids) {
-    let text;
-    try { text = fs.readFileSync(join(stateDir, 'sessions', sid, 'reports.json'), 'utf8'); } catch (err) {
-      if (err.code === 'ENOENT' || err.code === 'ENOTDIR') continue;
-      return null;
+  const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+  const collect = value => {
+    if (typeof value === 'string') {
+      const name = value.replace(/^\/?assets\//, '');
+      if (ASSET_NAME_RE.test(name)) refs.add(name);
+    } else if (value && typeof value === 'object') {
+      const name = `${value.sha256 ?? value.sha}.${value.ext ?? 'png'}`;
+      if (ASSET_NAME_RE.test(name)) refs.add(name);
+      for (const child of Object.values(value)) collect(child);
     }
-    let reports;
-    try { reports = JSON.parse(text); } catch { return null; }
-    if (!Array.isArray(reports)) return null;
-    for (const r of reports) {
-      for (const img of Array.isArray(r?.images) ? r.images : []) {
-        const name = `${img?.sha}.${img?.ext}`;
-        if (ASSET_NAME_RE.test(name)) refs.add(name);
-      }
+  };
+  // A retired link still protects the image for a full day, independent of its import mtime.
+  const retained = record => {
+    const times = [record.deletedAt, record.expiresAt].filter(t => t != null);
+    if (!times.every(Number.isSafeInteger)) throw new TypeError('BAD_RETENTION');
+    return now - Math.min(...times) < GC_AGE_MS;
+  };
+  function scan(dir, source, children = entries(fs, dir)) {
+    for (const item of children) {
+      const file = join(dir, item.name);
+      if (item.isSymbolicLink()) throw new TypeError('BAD_LINK');
+      // Only an absent root is normal. Losing a listed subtree invalidates
+      // the snapshot just like losing an individual reports.json.
+      if (item.isDirectory()) { scan(file, source, fs.readdirSync(file, { withFileTypes: true })); continue; }
+      if (!item.name.endsWith('.json')) continue;
+      const record = read(file);
+      if (!record || typeof record !== 'object') throw new TypeError('BAD_RECORD');
+      if (source === 'intake' && item.name === 'accepted.json') {
+        const state = read(join(dir, 'state.json'));
+        if (!/^[0-9a-f]{64}$/.test(record.image?.sha256) || !Array.isArray(state?.pins)
+          || state.pins.length !== record.pins?.length || !state.pins.length) throw new TypeError('BAD_INTAKE');
+        const pending = state.pins.some(p => {
+          if (p.pendingRounds !== undefined && !Array.isArray(p.pendingRounds)) throw new TypeError('BAD_ROUNDS');
+          return p.pendingRounds?.length || (p.receipt.dispatchedAt != null && !p.receipt.proven && !p.receipt.failed);
+        });
+        if (pending || (retained(record) && retained(state))) collect(record.image);
+      } else if (source === 'deliveries' ? record.proven !== true : retained(record)) collect(record);
     }
   }
-  return refs;
+  try {
+    const dir = join(stateDir, 'sessions');
+    for (const sid of entries(fs, dir)) {
+      if (sid.isSymbolicLink()) return null;
+      if (!sid.isDirectory()) continue;
+      const session = join(dir, sid.name);
+      if (!fs.readdirSync(session).includes('reports.json')) continue;
+      const reports = read(join(session, 'reports.json'));
+      if (!Array.isArray(reports)) return null;
+      for (const report of reports) collect(report?.images);
+    }
+    for (const source of ['intake', 'reports', 'deliveries']) scan(join(stateDir, 'board-v1', source), source);
+    return refs;
+  } catch (err) {
+    if (!(err instanceof Error)) throw err;
+    return null;
+  }
 }
 
 function takeLock(fs, stateDir, now, isAlive) {
@@ -208,32 +288,42 @@ export function gcAssets(stateDir, now = Date.now(), { fs = nodeFs, isAlive = is
   if (!lock) return { removed: [], skipped: 'busy' };
   const removed = [];
   try {
-    const refs = referencedAssets(stateDir, { fs });
+    const refs = referencedAssets(stateDir, { fs, now });
     if (refs === null) return { removed, skipped: 'unreadable' };
-    const dir = join(stateDir, 'assets');
-    let names;
-    try { names = fs.readdirSync(dir); } catch (err) { if (err.code === 'ENOENT') return { removed }; throw err; }
-    const old = (file) => {
-      try { return now - fs.statSync(file).mtimeMs > GC_AGE_MS; } catch { return false; }
+    const candidates = [];
+    const staged = [];
+    const restore = ({ file, tomb }) => {
+      try { fs.linkSync(tomb, file); } catch (err) { if (err.code !== 'EEXIST') throw err; }
+      fs.unlinkSync(tomb);
     };
-    for (const name of names.sort()) {
-      const file = join(dir, name);
-      const tmpLeft = name.endsWith('.tmp');
-      if (!tmpLeft && (!ASSET_NAME_RE.test(name) || refs.has(name))) continue;
-      if (!old(file)) continue;
-      if (tmpLeft) {
-        try { fs.unlinkSync(file); removed.push(name); } catch { /* in use: next time */ }
-        continue;
+    try {
+      for (const rel of ['assets', 'board-v1/assets']) {
+        const dir = join(stateDir, rel);
+        for (const item of entries(fs, dir)) {
+          const { name } = item;
+          if (!item.isFile() || (!name.endsWith('.tmp') && (!ASSET_NAME_RE.test(name) || refs.has(name)))) continue;
+          const file = join(dir, name);
+          const cutoff = now - GC_AGE_MS;
+          const old = path => rel === 'assets' ? fs.statSync(path).mtimeMs < cutoff : fs.statSync(path).mtimeMs <= cutoff;
+          if (old(file)) candidates.push({ file, name, old });
+        }
       }
-      const tomb = `${file}.gc-${randomBytes(4).toString('hex')}`;
-      try { fs.renameSync(file, tomb); } catch { continue; }
-      if (!old(tomb)) {
-        // an import refreshed it between the two looks: put it back (EEXIST = the import stored a new copy meanwhile)
-        try { fs.linkSync(tomb, file); } catch { /* same bytes already there */ }
-      } else {
-        removed.push(name);
+      // Stage both sweeps before unlinking anything. A racing import refreshes
+      // the moved inode or creates a new one; neither copy may be discarded.
+      for (const candidate of candidates) {
+        const tomb = `${candidate.file}.gc-${randomBytes(4).toString('hex')}`;
+        fs.renameSync(candidate.file, tomb);
+        staged.push({ ...candidate, tomb });
+        if (!candidate.old(tomb)) restore(staged.pop());
       }
-      try { fs.unlinkSync(tomb); } catch { /* leftover tomb is harmless */ }
+    } catch (err) {
+      if (!(err instanceof Error)) throw err;
+      for (const item of staged) restore(item);
+      return { removed, skipped: 'unreadable' };
+    }
+    for (const { tomb, name } of staged) {
+      try { fs.unlinkSync(tomb); removed.push(name); }
+      catch (err) { if (err.code !== 'ENOENT') throw err; }
     }
     return { removed };
   } finally {
