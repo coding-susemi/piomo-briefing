@@ -29,10 +29,15 @@
 import * as nodeFs from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { execFile as nodeExecFile, execFileSync as nodeExecFileSync } from 'node:child_process';
 import { validateBrief, REPORT_BLOCK_SCHEMA, DECISION_FIELDS_SCHEMA } from './src/schema.mjs';
 import { openStore } from './src/store.mjs';
+import { BoardError, PROJECT_ID, readBoardFlags } from './src/board-ledger.mjs';
+import { createProject, readProjectRegistry, tombstoneProject } from './src/project-registry.mjs';
+import { bindAssignee, rebindTriage, routeAssignee } from './src/assignee-registry.mjs';
+import { acceptFeedback, activeFeedback, applyFeedbackAction, readFeedback } from './src/feedback-store.mjs';
+import { recordOfficeTelemetry } from './src/office-telemetry.mjs';
 import { collectAuto } from './src/collect.mjs';
 import { applyDecide, applyBoardAnswer, applyBoardAnnotation, formatDecideResult } from './src/decide.mjs';
 import { renderPageMaybe, buildViewModel, projectBoardModel, pageHtml, serverInfoOf, withReports, OWN_GENERATION, MAX_VM_BYTES, capLabel } from './src/render.mjs';
@@ -612,6 +617,128 @@ export function createBriefingExtension(opts = {}) {
 
     function boardProfilesState() {
       return profilesStore.state();
+    }
+
+    function boardErrorReply(source, err) {
+      if (err instanceof BoardError) {
+        if (err.status >= 500) hostError(source, err);
+        return boardReply(err.status, err.code);
+      }
+      hostError(source, err);
+      return boardReply(500, 'IO_ERROR');
+    }
+
+    function decodeBase64Strict(raw) {
+      if (typeof raw !== 'string' || raw.length === 0 || raw.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) return null;
+      return Buffer.from(raw, 'base64');
+    }
+
+    function wakeFeedbackDelivery() {
+      if (active && !shuttingDown && deliverer && typeof deliverer.wake === 'function' && lastCtx) {
+        Promise.resolve(deliverer.wake(lastCtx, 'feedback')).catch((err) => hostError('deliver', err));
+      }
+    }
+
+    function boardFeedback(body) {
+      try {
+        if (!readBoardFlags(store).visualFeedbackWrite) return boardReply(503, 'PAUSED');
+        const imageBytes = decodeBase64Strict(body.imageBase64);
+        if (!imageBytes) return boardReply(400, 'BAD_IMAGE');
+        const res = acceptFeedback(store, { ...body, imageBytes }, nowFn());
+        hostRecover('feedback');
+        if (!res.duplicate) {
+          wakeFeedbackDelivery();
+          if (active && !shuttingDown) refreshSoon(false);
+        }
+        return {
+          status: res.status,
+          json: { ok: true, duplicate: res.duplicate, feedbackId: res.feedbackId, revision: res.revision },
+        };
+      } catch (err) {
+        return boardErrorReply('feedback', err);
+      }
+    }
+
+    function boardFeedbackAction(body) {
+      try {
+        if (!readBoardFlags(store).visualFeedbackWrite) return boardReply(503, 'PAUSED');
+        const res = applyFeedbackAction(store, body, nowFn());
+        hostRecover('feedback');
+        if (body.action === 'reopen' || body.action === 'retry') wakeFeedbackDelivery();
+        if (active && !shuttingDown) refreshSoon(false);
+        return { status: res.status, json: { ok: true, revision: res.revision, pin: res.pin } };
+      } catch (err) {
+        return boardErrorReply('feedback', err);
+      }
+    }
+
+    function boardGetFeedback(feedbackId) {
+      try {
+        const rec = readFeedback(store, feedbackId);
+        if (!rec) return null;
+        return { status: 200, json: rec };
+      } catch (err) {
+        return boardErrorReply('feedback', err);
+      }
+    }
+
+    function boardGetFeedbackImage(feedbackId, sha) {
+      try {
+        const rec = readFeedback(store, feedbackId);
+        if (!rec || !activeFeedback(rec, nowFn()) || rec.image?.sha256 !== sha) return null;
+        return { ok: true, sha256: sha };
+      } catch (err) {
+        return boardErrorReply('feedback', err);
+      }
+    }
+
+    function boardProjectsRegistryState() {
+      try {
+        const reg = readProjectRegistry(store);
+        return {
+          status: 200,
+          json: {
+            ok: true,
+            schema: reg.schema,
+            revision: reg.revision,
+            projects: reg.projects,
+            bindings: reg.bindings,
+            triage: reg.triage,
+          },
+        };
+      } catch (err) {
+        return boardErrorReply('project:registry', err);
+      }
+    }
+
+    function boardProjectsRegistry(body) {
+      try {
+        if (!readBoardFlags(store).projectBindings) return boardReply(503, 'PAUSED');
+        let res;
+        switch (body.action) {
+          case 'create': res = createProject(store, body); break;
+          case 'tombstone': res = tombstoneProject(store, body); break;
+          case 'bind': res = bindAssignee(store, body); break;
+          case 'route': res = routeAssignee(store, body); break;
+          case 'rebind_triage': res = rebindTriage(store, body); break;
+          default: return boardReply(400, 'BAD_ACTION');
+        }
+        hostRecover('project:registry');
+        if (active && !shuttingDown) refreshSoon(false);
+        return { status: 200, json: { ok: true, ...res } };
+      } catch (err) {
+        return boardErrorReply('project:registry', err);
+      }
+    }
+
+    function boardOfficeTelemetry(body) {
+      try {
+        const res = recordOfficeTelemetry(store, body);
+        hostRecover('telemetry');
+        return { status: 200, json: { ok: true, count: res.count } };
+      } catch (err) {
+        return boardErrorReply('telemetry', err);
+      }
     }
 
     function collect(ctx, { readTaskRecords = false, cache = autoCache } = {}) {
@@ -1223,6 +1350,13 @@ export function createBriefingExtension(opts = {}) {
             const result = await api.value.handle(body);
             return { status: result.status, json: result.body };
           },
+          feedback: boardFeedback,
+          feedbackAction: boardFeedbackAction,
+          getFeedback: boardGetFeedback,
+          getFeedbackImage: boardGetFeedbackImage,
+          projectsRegistryState: boardProjectsRegistryState,
+          projectsRegistry: boardProjectsRegistry,
+          officeTelemetry: boardOfficeTelemetry,
           reclaimStale: (rel, rec) => store.reclaimStale(rel, rec),
           onError: hostError,
           onRecover: hostRecover,
@@ -1317,17 +1451,24 @@ export function createBriefingExtension(opts = {}) {
         }
         const prior = store.readRecord(`sessions/${sid}/meta.json`) ?? {};
         const t = nowFn();
+        const projectLabel = basename(String(ctx.cwd).replace(/[\\/]+$/, ''));
+        const incarnationId = randomUUID();
+        const priorProjectId = typeof prior.projectId === 'string' && PROJECT_ID.test(prior.projectId) ? prior.projectId : undefined;
         meta = {
           ...prior,
           sessionId: sid,
+          incarnationId,
+          ...(priorProjectId ? { projectId: priorProjectId } : {}),
           cwd: ctx.cwd,
-          project: basename(String(ctx.cwd).replace(/[\\/]+$/, '')),
+          project: projectLabel,
           title: (typeof pi.getSessionName === 'function' && pi.getSessionName()) || prior.title || basename(String(ctx.cwd)),
           paneId: env.HERDR_PANE_ID ?? prior.paneId ?? '',
           tabId: env.HERDR_TAB_ID ?? prior.tabId ?? '',
           workerIds: Array.isArray(prior.workerIds) ? prior.workerIds : [],
           workers: Array.isArray(prior.workers) ? prior.workers : [],
-          answerKinds: ['option', 'text', 'annotation'], // only this generation advertises annotation delivery
+          answerKinds: Array.isArray(prior.answerKinds) && prior.answerKinds.includes('feedback')
+            ? ['option', 'text', 'annotation', 'feedback']
+            : ['option', 'text', 'annotation'], // only this generation advertises annotation delivery
           lastActivityAt: typeof prior.lastActivityAt === 'number' ? prior.lastActivityAt : t,
           running: false,
           hostPid: process.pid, // unlike pid (current run), survives idle turns until session_shutdown
@@ -1338,6 +1479,34 @@ export function createBriefingExtension(opts = {}) {
         };
         delete meta.pid;
         normalizeErrors(meta); // per-source errors survive a restart until their own source succeeds
+        if (readBoardFlags(store).projectBindings) {
+          const safeName = (projectLabel || sid).replace(/[\x00-\x1f]+/g, ' ').trim().slice(0, 128) || 'project';
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+              const reg = readProjectRegistry(store);
+              const existing = meta.projectId ? reg.projects.find((p) => p.projectId === meta.projectId && !p.deleted) : null;
+              if (existing) break;
+              const owned = reg.projects.find((p) => p.ownerSessionId === sid && !p.deleted);
+              if (owned) {
+                meta.projectId = owned.projectId;
+                break;
+              }
+              const created = createProject(store, {
+                requestId: randomUUID(),
+                expectedRevision: reg.revision,
+                name: safeName,
+                ownerSessionId: sid,
+              });
+              meta.projectId = created.projectId;
+              break;
+            } catch (err) {
+              if (err instanceof BoardError && err.code === 'STALE' && attempt === 0) continue;
+              if (!(err instanceof BoardError)) throw err;
+              setError(meta, 'project:registry', `project:registry: ${err.code}`, nowFn());
+              break;
+            }
+          }
+        }
         active = true;
         shuttingDown = false;
         shutdownDirty = false;

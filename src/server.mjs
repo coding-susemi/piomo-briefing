@@ -52,19 +52,36 @@ const MAX_SOCKETS = 64;
 const PING_MS = 15000;
 const CLOSE_BOUND_MS = 500;
 const MAX_CLIENT_BACKLOG = 8 * 1024 * 1024; // >= 3 full board frames (MAX_VM_BYTES is 2 MiB in src/render.mjs); a stalled SSE reader is dropped instead of buffering forever
-const GATED_PATHS = new Set(['/data.json', '/events', '/health', '/memento/state', '/profiles/state']);
+const GATED_PATHS = new Set(['/data.json', '/events', '/health', '/memento/state', '/profiles/state', '/projects/registry']);
 const ASSET_PREFIX = '/assets/';
 const CONVO_PREFIX = '/convo/';
+const FEEDBACK_PREFIX = '/feedback/';
 const CONVO_SID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const FEEDBACK_JSON_RE = /^\/feedback\/([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.json$/;
+const FEEDBACK_IMAGE_RE = /^\/feedback\/([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/image\/([0-9a-f]{64})(?:\.png)?$/;
 const SITE_OK = new Set(['same-origin', 'none']);
 const MAX_BODY_BYTES = 4096;
 const MAX_ANSWER_BYTES = 65536;
 const MAX_PROFILES_BYTES = 65536;
+const MAX_FEEDBACK_BASE64 = 11_184_812;
+const MAX_FEEDBACK_BYTES = 11_250_348; // 11,184,812 B base64 (8 MiB PNG) + 65,536 B metadata
 const BODY_TIMEOUT_MS = 2000;
+const FEEDBACK_BODY_TIMEOUT_MS = 15000;
 const WRITE_TIMEOUT_MS = 10000; // after this a still-running write callback is answered 504; it keeps the write slot until it settles
 const ANSWER_KEYS = new Set(['id', 'sessionId', 'option', 'text', 'values', 'action']);
 const PROFILES_KEYS = new Set(['action', 'changes', 'expected', 'rosterRevision']);
 const ANNOTATION_KEYS = new Set(['kind', 'sessionId', 'requestId', 'text']);
+const FEEDBACK_KEYS = new Set(['projectId', 'feedbackId', 'imageBase64', 'redactionReviewed', 'redactionBoxes', 'pins', 'stageId', 'expiresAt', 'crop', 'rotation', 'buildId', 'rev']);
+const FEEDBACK_ACTION_KEYS = new Set(['projectId', 'feedbackId', 'pinId', 'action', 'expectedRevision']);
+const FEEDBACK_ACTIONS = new Set(['in_progress', 'review_requested', 'resolve', 'confirm_resolved', 'reopen', 'retry', 'delete']);
+const TELEMETRY_KEYS = new Set(['action', 'source', 'outcome']);
+const REGISTRY_SPECS = {
+  create: { req: ['action', 'requestId', 'expectedRevision', 'name', 'ownerSessionId'], opt: [] },
+  tombstone: { req: ['action', 'requestId', 'expectedRevision', 'projectId'], opt: [] },
+  bind: { req: ['action', 'requestId', 'expectedRevision', 'projectId', 'assigneeSessionId', 'incarnationId'], opt: ['stageId', 'capability'] },
+  route: { req: ['action', 'requestId', 'expectedRevision', 'itemId'], opt: ['projectId', 'stageId', 'capability'] },
+  rebind_triage: { req: ['action', 'requestId', 'expectedRevision', 'triageId', 'projectId', 'assigneeSessionId', 'incarnationId'], opt: [] },
+};
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const ANSWER_OPTIONS = new Set(['A', 'B', 'C']);
 const WRITE_TIMED_OUT = Symbol('write timed out');
@@ -89,23 +106,34 @@ export function cspHeader(nonce) {
 
 // JSON.parse checks the grammar first. Walk its raw tokens without recursion so a repeated member cannot be
 // hidden by last-wins parsing, string contents, escaped quotes, or alternate Unicode spellings of a key.
-// Each object owns its key set; the field context follows containers below the top-level values member.
-function duplicateAnswerKey(text) {
+// String values are skipped via indexOf('"', i) handling escapes so 11 MiB base64 never stalls the event loop.
+function duplicateAnswerKey(text, trackValues = true) {
   const stack = [];
   for (let i = 0; i < text.length; i++) {
     const c = text[i], parent = stack.at(-1);
     if (c === '{' || c === '[') {
       stack.push({ keys: c === '{' ? new Set() : null, key: null,
-        inValues: stack.length === 1 && parent.key === 'values',
+        inValues: trackValues && stack.length === 1 && parent.key === 'values',
         field: parent?.field ?? (parent?.inValues ? parent.key : null) });
     } else if (c === '}' || c === ']') {
       stack.pop();
     } else if (c === '"') {
       const start = i++;
-      while (text[i] !== '"') i += text[i] === '\\' ? 2 : 1;
+      for (;;) {
+        const q = text.indexOf('"', i);
+        if (q < 0) { i = text.length; break; }
+        let bs = 0;
+        for (let k = q - 1; k >= start + 1 && text.charCodeAt(k) === 92; k--) bs++;
+        if ((bs & 1) === 0) { i = q; break; }
+        i = q + 1;
+      }
       const end = i + 1;
       let next = end;
-      while (/\s/.test(text[next] || '')) next++;
+      while (next < text.length) {
+        const cc = text.charCodeAt(next);
+        if (cc !== 32 && cc !== 9 && cc !== 10 && cc !== 13) break;
+        next++;
+      }
       if (text[next] !== ':') continue; // a string value never contributes a member name
       const key = JSON.parse(text.slice(start, end));
       if (parent.keys.has(key)) return { field: parent.field ?? (parent.inValues ? key : null) };
@@ -136,7 +164,16 @@ export function createBoardServer(options) {
     profilesState,
     onMementoState,
     onMemento,
+    onFeedback,
+    onFeedbackAction,
+    getFeedback,
+    getFeedbackImage,
+    privateAssetsDir,
+    getProjectsRegistry,
+    onProjectsRegistry,
+    onOfficeTelemetry,
     bodyTimeoutMs = BODY_TIMEOUT_MS,
+    feedbackBodyTimeoutMs = FEEDBACK_BODY_TIMEOUT_MS,
     writeTimeoutMs = WRITE_TIMEOUT_MS,
     pingMs = PING_MS,
     createServer = (handler) => http.createServer(handler),
@@ -161,6 +198,10 @@ export function createBoardServer(options) {
   if (tokenBytes && typeof onFocus === 'function') writeHandlers.set('/focus', onFocus);
   if (tokenBytes && typeof onProfiles === 'function') writeHandlers.set('/profiles', onProfiles);
   if (tokenBytes && typeof onMemento === 'function') writeHandlers.set('/memento', onMemento);
+  if (tokenBytes && typeof onFeedback === 'function') writeHandlers.set('/feedback', onFeedback);
+  if (tokenBytes && typeof onFeedbackAction === 'function') writeHandlers.set('/feedback/action', onFeedbackAction);
+  if (tokenBytes && typeof onProjectsRegistry === 'function') writeHandlers.set('/projects/registry', onProjectsRegistry);
+  if (tokenBytes && typeof onOfficeTelemetry === 'function') writeHandlers.set('/telemetry/office', onOfficeTelemetry);
   let writeInFlight = false;
   const idleWaiters = new Set();
 
@@ -245,16 +286,16 @@ export function createBoardServer(options) {
   // assetsDir/<name> must be the very file the handle has (same dev+ino).
   const ASSET_MISSING = new Set(['ENOENT', 'ENOTDIR', 'EISDIR', 'EPERM', 'EACCES', 'ELOOP', 'EINVAL']);
   const sameFile = (a, b) => a.dev === b.dev && a.ino === b.ino;
-  const realDir = async () => {
-    const st = await lstat(assetsDir, { bigint: true });
+  const realDir = async (dir) => {
+    const st = await lstat(dir, { bigint: true });
     return st.isDirectory() && !st.isSymbolicLink() ? st : null;
   };
-  async function readAsset(name, sha, ext) {
-    const file = join(assetsDir, name);
+  async function readAssetFrom(dir, { name, sha, ext }) {
+    const file = join(dir, name);
     let fh;
     let before;
     try {
-      before = await realDir();
+      before = await realDir(dir);
       if (!before) return null;
       fh = await openFile(file, 'r');
     } catch (err) {
@@ -264,7 +305,7 @@ export function createBoardServer(options) {
     try {
       const st = await fh.stat({ bigint: true });
       if (!st.isFile() || st.size > BigInt(MAX_IMAGE_BYTES)) return null;
-      const after = await realDir();
+      const after = await realDir(dir);
       if (!after || !sameFile(before, after)) return null;
       const leaf = await lstat(file, { bigint: true });
       if (!leaf.isFile() || leaf.isSymbolicLink() || !sameFile(leaf, st)) return null;
@@ -286,12 +327,43 @@ export function createBoardServer(options) {
       plain(res, 404, 'not found');
       return;
     }
-    const body = await readAsset(name, m[1], m[2]);
+    const body = await readAssetFrom(assetsDir, { name, sha: m[1], ext: m[2] });
     if (!body) {
       plain(res, 404, 'not found');
       return;
     }
     send(res, 200, MIME[m[2]], body, { 'Cache-Control': 'max-age=31536000, immutable' });
+  }
+
+  async function serveFeedbackImage(req, res, { fid, sha }) {
+    if (req.headers['sec-fetch-site'] !== 'same-origin') {
+      json(res, 403, { ok: false, code: 'FORBIDDEN_SITE' });
+      return;
+    }
+    if (!tokenBytes || !tokenMatches(req.headers['x-board-token'])) {
+      json(res, 403, { ok: false, code: 'FORBIDDEN_TOKEN' });
+      return;
+    }
+    if (typeof privateAssetsDir !== 'string' || typeof getFeedbackImage !== 'function') {
+      plain(res, 404, 'not found');
+      return;
+    }
+    const auth = await getFeedbackImage(fid, sha);
+    if (auth && Number.isInteger(auth.status) && auth.json && typeof auth.json === 'object') {
+      json(res, auth.status, auth.json);
+      return;
+    }
+    if (!auth || auth.ok !== true) {
+      plain(res, 404, 'not found');
+      return;
+    }
+    const body = await readAssetFrom(privateAssetsDir, { name: `${sha}.png`, sha, ext: 'png' });
+    if (!body) {
+      plain(res, 404, 'not found');
+      return;
+    }
+    send(res, 200, MIME.png, body);
+    recoverSse();
   }
 
   async function serveEvents(req, res) {
@@ -345,8 +417,10 @@ export function createBoardServer(options) {
 
   // Resolves {buf}, {status, code} (413/408) or {aborted: true} (the client went away; nothing to answer).
   function readBody(req, pathname) {
-    const maxBytes = pathname === '/profiles' ? MAX_PROFILES_BYTES
+    const maxBytes = pathname === '/feedback' ? MAX_FEEDBACK_BYTES
+      : pathname === '/profiles' ? MAX_PROFILES_BYTES
       : pathname === '/answer' ? MAX_ANSWER_BYTES : MAX_BODY_BYTES;
+    const timeoutMs = pathname === '/feedback' ? feedbackBodyTimeoutMs : bodyTimeoutMs;
     return new Promise((resolve) => {
       if (Number(req.headers['content-length']) > maxBytes) {
         resolve({ status: 413, code: 'TOO_LARGE' });
@@ -361,7 +435,7 @@ export function createBoardServer(options) {
         clearTimeout(timer);
         resolve(result);
       };
-      const timer = setTimeout(finish, bodyTimeoutMs, { status: 408, code: 'TIMEOUT' });
+      const timer = setTimeout(finish, timeoutMs, { status: 408, code: 'TIMEOUT' });
       timer.unref();
       req.on('data', (chunk) => {
         size += chunk.length;
@@ -427,6 +501,35 @@ export function createBoardServer(options) {
     if (!codes[status]?.includes(b.code) || b.ok !== false || !keys.includes('ok') || !keys.includes('code')) return false;
     return b.code === 'STALE' ? keys.length === 3 && Number.isInteger(b.rev) && b.rev >= 1 : keys.length === 2;
   }
+  function validFeedback(b) {
+    const keys = Object.keys(b);
+    return keys.every((k) => FEEDBACK_KEYS.has(k))
+      && typeof b.projectId === 'string' && typeof b.feedbackId === 'string'
+      && typeof b.imageBase64 === 'string' && b.imageBase64.length > 0 && b.imageBase64.length <= MAX_FEEDBACK_BASE64
+      && b.redactionReviewed === true && Array.isArray(b.redactionBoxes)
+      && Array.isArray(b.pins) && b.pins.length >= 1 && b.pins.length <= 3;
+  }
+  function validFeedbackAction(b) {
+    const keys = Object.keys(b);
+    return keys.length === FEEDBACK_ACTION_KEYS.size && keys.every((k) => FEEDBACK_ACTION_KEYS.has(k))
+      && typeof b.projectId === 'string' && typeof b.feedbackId === 'string' && typeof b.pinId === 'string'
+      && FEEDBACK_ACTIONS.has(b.action) && Number.isSafeInteger(b.expectedRevision) && b.expectedRevision >= 1;
+  }
+  function validProjectsRegistry(b) {
+    const spec = typeof b.action === 'string' && Object.hasOwn(REGISTRY_SPECS, b.action) ? REGISTRY_SPECS[b.action] : null;
+    if (!spec) return false;
+    const keys = Object.keys(b);
+    if (!spec.req.every((k) => Object.hasOwn(b, k))) return false;
+    if (!keys.every((k) => spec.req.includes(k) || spec.opt.includes(k))) return false;
+    return typeof b.requestId === 'string' && Number.isSafeInteger(b.expectedRevision) && b.expectedRevision >= 0;
+  }
+  function validOfficeTelemetry(b) {
+    const keys = Object.keys(b);
+    return keys.length === TELEMETRY_KEYS.size && keys.every((k) => TELEMETRY_KEYS.has(k))
+      && typeof b.action === 'string' && b.action !== ''
+      && typeof b.source === 'string' && b.source !== ''
+      && typeof b.outcome === 'string' && b.outcome !== '';
+  }
   // The parsed body when it is a JSON object with exactly the keys the route allows, else null.
   function parseWriteBody(buf, pathname) {
     let value, text;
@@ -439,13 +542,22 @@ export function createBoardServer(options) {
     }
     if (pathname === '/answer' && value?.kind !== 'annotation' && buf.length > MAX_BODY_BYTES) return LEGACY_TOO_LARGE;
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
-    if (pathname === '/answer' || pathname === '/profiles') {
-      const duplicate = duplicateAnswerKey(text);
+    if (pathname === '/memento') return !duplicateAnswerKey(text, false) && validMemento(value) ? value : null;
+    if (pathname === '/answer' || pathname === '/profiles' || pathname === '/feedback'
+      || pathname === '/feedback/action' || pathname === '/projects/registry' || pathname === '/telemetry/office') {
+      const duplicate = duplicateAnswerKey(text, pathname === '/answer');
       if (duplicate) return { [DUPLICATE_KEY]: duplicate };
     }
-    if (pathname === '/memento') return !duplicateAnswerKey(text) && validMemento(value) ? value : null;
-    return (pathname === '/answer' ? validAnswer(value)
-      : pathname === '/profiles' ? validProfiles(value) : validFocus(value)) ? value : null;
+    switch (pathname) {
+      case '/answer': return validAnswer(value) ? value : null;
+      case '/profiles': return validProfiles(value) ? value : null;
+      case '/focus': return validFocus(value) ? value : null;
+      case '/feedback': return validFeedback(value) ? value : null;
+      case '/feedback/action': return validFeedbackAction(value) ? value : null;
+      case '/projects/registry': return validProjectsRegistry(value) ? value : null;
+      case '/telemetry/office': return validOfficeTelemetry(value) ? value : null;
+      default: return null;
+    }
   }
 
   // Runs the callback and owns the write slot until the callback settles. The deadline only picks the moment the
@@ -543,13 +655,45 @@ export function createBoardServer(options) {
     }
     const q = req.url.indexOf('?');
     const pathname = q < 0 ? req.url : req.url.slice(0, q);
-    const writeHandler = writeHandlers.get(pathname);
+    const rawWriteHandler = writeHandlers.get(pathname);
+    const writeHandler = rawWriteHandler && (typeof rawWriteHandler.enabled !== 'function' || rawWriteHandler.enabled())
+      ? rawWriteHandler : null;
     if (req.method === 'POST' && writeHandler) {
       await serveWrite(req, res, pathname, writeHandler);
       return;
     }
     if (req.method !== 'GET') {
-      plain(res, 405, 'method not allowed', { Allow: writeHandler ? 'POST' : 'GET' });
+      const allow = writeHandler
+        ? (pathname === '/projects/registry' && typeof getProjectsRegistry === 'function' ? 'GET, POST' : 'POST')
+        : 'GET';
+      plain(res, 405, 'method not allowed', { Allow: allow });
+      return;
+    }
+    if (pathname.startsWith(FEEDBACK_PREFIX)) {
+      const imgMatch = FEEDBACK_IMAGE_RE.exec(pathname);
+      if (imgMatch) {
+        await serveFeedbackImage(req, res, { fid: imgMatch[1], sha: imgMatch[2] });
+        return;
+      }
+      const jsonMatch = FEEDBACK_JSON_RE.exec(pathname);
+      if (jsonMatch) {
+        const site = req.headers['sec-fetch-site'];
+        if (site !== undefined && !SITE_OK.has(site)) {
+          plain(res, 403, 'forbidden origin');
+          return;
+        }
+        if (typeof getFeedback !== 'function') {
+          plain(res, 404, 'not found');
+          return;
+        }
+        const record = await getFeedback(jsonMatch[1]);
+        if (record === null || record === undefined) plain(res, 404, 'not found');
+        else if (Number.isInteger(record.status) && record.json && typeof record.json === 'object') json(res, record.status, record.json);
+        else json(res, 200, record);
+        recoverSse();
+        return;
+      }
+      plain(res, 404, 'not found');
       return;
     }
     if (GATED_PATHS.has(pathname) || pathname.startsWith(ASSET_PREFIX) || pathname.startsWith(CONVO_PREFIX) || pathname.startsWith('/roadmap-data/')) {
@@ -594,6 +738,18 @@ export function createBoardServer(options) {
         }
         const state = await profilesState();
         send(res, 200, 'application/json; charset=utf-8', JSON.stringify(state));
+        recoverSse();
+        return;
+      }
+      case '/projects/registry': {
+        if (typeof getProjectsRegistry !== 'function') {
+          plain(res, 404, 'not found');
+          return;
+        }
+        const result = await getProjectsRegistry();
+        if (result === null || result === undefined) plain(res, 404, 'not found');
+        else if (Number.isInteger(result.status) && result.json && typeof result.json === 'object') json(res, result.status, result.json);
+        else json(res, 200, result);
         recoverSse();
         return;
       }

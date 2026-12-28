@@ -186,6 +186,13 @@ export function createServerHost(options) {
     profilesState,
     mementoState,
     memento,
+    feedback,
+    feedbackAction,
+    getFeedback,
+    getFeedbackImage,
+    projectsRegistryState,
+    projectsRegistry,
+    officeTelemetry,
     reclaimStale,
     onError = () => {},
     onRecover = () => {},
@@ -361,6 +368,13 @@ export function createServerHost(options) {
     profilesState: typeof profilesState === 'function' ? () => profilesState() : undefined,
     mementoState: typeof mementoState === 'function' ? () => (enabledNow() ? mementoState() : PAUSED_REPLY) : undefined,
     memento: typeof memento === 'function' ? (body) => (enabledNow() ? memento(body) : PAUSED_REPLY) : undefined,
+    feedback: typeof feedback === 'function' ? (body) => (enabledNow() ? feedback(body) : PAUSED_REPLY) : undefined,
+    feedbackAction: typeof feedbackAction === 'function' ? (body) => (enabledNow() ? feedbackAction(body) : PAUSED_REPLY) : undefined,
+    getFeedback: typeof getFeedback === 'function' ? (fid) => (enabledNow() ? getFeedback(fid) : PAUSED_REPLY) : undefined,
+    getFeedbackImage: typeof getFeedbackImage === 'function' ? (fid, sha) => (enabledNow() ? getFeedbackImage(fid, sha) : PAUSED_REPLY) : undefined,
+    projectsRegistryState: typeof projectsRegistryState === 'function' ? () => (enabledNow() ? projectsRegistryState() : PAUSED_REPLY) : undefined,
+    projectsRegistry: typeof projectsRegistry === 'function' ? (body) => (enabledNow() ? projectsRegistry(body) : PAUSED_REPLY) : undefined,
+    officeTelemetry: typeof officeTelemetry === 'function' ? (body) => (enabledNow() ? officeTelemetry(body) : PAUSED_REPLY) : undefined,
   };
 
   async function replaceFile(path, text) {
@@ -746,6 +760,17 @@ export function createServerHost(options) {
       : name === 'memento' ? { status: 501, json: { ok: false, code: 'MEMENTO_UNAVAILABLE' } } : NOT_SUPPORTED_REPLY;
   }
 
+  // Phase 0 write routes do not exist (405) unless the active driver provides the matching callback.
+  function phase0WriteVia(e, name, body) {
+    if (e.handingOver || e.graceTimer) return BUSY_REPLY;
+    const hook = e.driver[name];
+    return typeof hook === 'function' ? hook(body) : { status: 405, json: { ok: false, code: 'METHOD_NOT_ALLOWED' } };
+  }
+  const phase0Write = (e, name) => Object.assign(
+    (body) => phase0WriteVia(e, name, body),
+    { enabled: () => typeof e.driver[name] === 'function' },
+  );
+
   // Runs inside serial(key). Returns {url}, null (could not serve) or LOST (another process created the lock first).
   async function drain(e) {
     if (!e.serving) return true;
@@ -839,6 +864,7 @@ export function createServerHost(options) {
       roadmapStateDir: stateDir,
       token: e.token,
       assetsDir: join(stateDir, 'assets'),
+      privateAssetsDir: join(stateDir, 'board-v1', 'assets'),
       assetAllowed: (name) => assetAllowed(e, name),
       onAnswer: (body) => writeVia(e, 'answer', body),
       onFocus: (body) => writeVia(e, 'focus', body),
@@ -849,6 +875,13 @@ export function createServerHost(options) {
         return typeof hook === 'function' ? hook() : { status: 501, json: { ok: false, code: 'MEMENTO_UNAVAILABLE' } };
       },
       onMemento: (body) => writeVia(e, 'memento', body),
+      onFeedback: phase0Write(e, 'feedback'),
+      onFeedbackAction: phase0Write(e, 'feedbackAction'),
+      getFeedback: (fid) => (typeof e.driver.getFeedback === 'function' ? e.driver.getFeedback(fid) : null),
+      getFeedbackImage: (fid, sha) => (typeof e.driver.getFeedbackImage === 'function' ? e.driver.getFeedbackImage(fid, sha) : null),
+      getProjectsRegistry: () => (typeof e.driver.projectsRegistryState === 'function' ? e.driver.projectsRegistryState() : null),
+      onProjectsRegistry: phase0Write(e, 'projectsRegistry'),
+      onOfficeTelemetry: phase0Write(e, 'officeTelemetry'),
       generation: e.driver.generation,
       portBase,
       portCount: PORT_COUNT,
