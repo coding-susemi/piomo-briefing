@@ -102,6 +102,7 @@ test('file snapshot selects original session, never fetches or changes its path;
   const router = create();
   assert.equal((await router.navigate(report + 1)).ok, true);
   assert.equal(entries[0].path, '#' + report + 1);
+  assert.deepEqual([ui.view, ui.hubTab], ['project', 'compare']);
   assert.equal(ui.shown[key], old.sourceSessionId);
   assert.equal(ui.follow[key], undefined);
   assert.equal(ui.reportVersion.rev, 1);
@@ -160,15 +161,33 @@ test('standalone pin and decision references resolve exact projects and source s
   const { ui, main, create } = browser('file:');
   const router = create();
   await router.navigate(`/pin/${pinId}`);
+  assert.deepEqual([ui.view, ui.hubTab], ['project', 'feedback']);
   assert.equal(ui.sourceSessionId, latest.sourceSessionId);
   assert.equal(ui.reportVersion.rev, 2);
   assert.equal(ui.focusPinId, pinId);
   await router.navigate(`/decision/${decision.decisionRef}`);
+  assert.deepEqual([ui.view, ui.hubTab, ui.reportVersion, ui.focusPinId], ['project', 'decisions', null, null]);
   assert.equal(ui.projectId, decision.projectId);
   assert.equal(ui.sub[decision.sessionId], 'dec');
   assert.equal(ui.decisionRef, decision.decisionRef);
   assert.ok(main.focused.includes(`dec/${decision.id}`));
   assert.equal((await router.navigate(`${project}/decision/${decision.decisionRef}`)).code, 404);
+});
+
+test('history restores the exact same-project tab but cannot carry a pin or decision into another project', async () => {
+  const { create, ui, ctx, fire } = browser('file:');
+  const router = create();
+  await router.navigate(`${report}2/pin/${pinId}`);
+  assert.deepEqual([ui.view, ui.hubTab], ['project', 'feedback']);
+  ui.hubTab = 'knowledge';
+  await router.navigate(project);
+  await ctx.history.back();
+  assert.deepEqual([ui.hubTab, ui.focusPinId, ui.reportVersion.rev], ['knowledge', pinId, 2]);
+  const saved = ctx.history.state;
+  await router.navigate(`/decision/${decision.decisionRef}`);
+  ctx.location.hash = `#/p/${decision.projectId}`;
+  await fire('popstate', { state: saved });
+  assert.deepEqual([ui.hubTab, ui.reportVersion, ui.focusPinId, ui.decisionRef], ['roadmap', null, null, null]);
 });
 
 test('opening a raw file fragment with no board history state preserves context across Memento', async () => {
@@ -232,6 +251,123 @@ test('published detail requires exact generation, key and project identity befor
   assert.deepEqual(paths, ['/' + file]);
   detail.key = 'wrong';
   assert.equal((await router.navigate(project)).ignored, true);
+});
+
+function catalogue(key) {
+  return { gen: fixture.gen, snapshotKey: key, projectCatalogue: { key, gen: fixture.gen } };
+}
+function detail(key) {
+  return { schema: 1, gen: fixture.gen, key, kind: 'detail', id: old.projectId, items: [{ projectId: old.projectId }] };
+}
+
+test('a rotated detail URL retries once in the original navigation and pushes only the current project', async () => {
+  const { create, state, entries, ui } = browser();
+  const first = state.model.snapshotKey, next = 'b'.repeat(64), paths = [];
+  state.model = catalogue(first);
+  const router = create({ fetcher(url) {
+    paths.push(url);
+    if (paths.length === 1) {
+      router.applySnapshot(catalogue(next));
+      return new Response(null, { status: 404 });
+    }
+    return Response.json(detail(next));
+  } });
+  const pending = router.navigate(project), epoch = router.navEpoch;
+  assert.equal((await pending).ok, true);
+  assert.equal(router.navEpoch, epoch);
+  assert.deepEqual(paths, [first, next].map(key => `/project-data/${key}/detail-${old.projectId}.json`));
+  assert.deepEqual(entries.map(e => e.path), [project]);
+  assert.deepEqual([ui.view, ui.hubTab, ui.projectDetail.projectId], ['project', 'roadmap', old.projectId]);
+});
+
+test('two rotations while loading a report restore the prior view and report one stale snapshot', async () => {
+  const { create, state, entries, ui, key } = browser();
+  const errors = [], tickets = [];
+  Object.assign(ui, { view: 'plans', hubTab: 'knowledge' });
+  const router = create({ onError: e => errors.push(e), loadDetail(ticket) {
+    tickets.push([ticket.navEpoch, ticket.snapshotKey]);
+    if (tickets.length <= 2) router.applySnapshot({ ...state.model, snapshotKey: 'bc'[tickets.length - 1].repeat(64) });
+    return { ...ticket, ...old };
+  } });
+  const result = await router.navigate(report + 1);
+  assert.equal(result.code, 'STALE_SNAPSHOT');
+  assert.deepEqual(errors, [result]);
+  assert.match(result.message, /[가-힣]/);
+  assert.deepEqual(tickets, ['a', 'b'].map(c => [router.navEpoch, c.repeat(64)]));
+  assert.deepEqual([ui.view, ui.hubTab, ui.shown[key], ui.follow[key]], ['plans', 'knowledge', latest.sourceSessionId, true]);
+  assert.deepEqual(entries, []);
+});
+
+test('active detail errors and mismatched generations notify once without replacing the prior view', async () => {
+  for (const code of [403, 404, 'STALE_SNAPSHOT']) {
+    const { create, state, ui, entries } = browser();
+    const errors = [];
+    let reads = 0;
+    ui.view = 'plans';
+    state.model = catalogue(state.model.snapshotKey);
+    const router = create({ onError: e => errors.push(e), fetcher() {
+      reads++;
+      return code === 'STALE_SNAPSHOT' ? Response.json({ ...detail(state.model.snapshotKey), gen: fixture.gen + 1 })
+        : Response.json({ message: 'secret' }, { status: code });
+    } });
+    const result = await router.navigate(project);
+    assert.equal(result.code, code);
+    assert.deepEqual(errors, [result]);
+    assert.match(result.message, /[가-힣]/);
+    assert.doesNotMatch(result.message, /secret|prj_|\/project-data/);
+    assert.deepEqual([ui.view, reads, entries.length], ['plans', 1, 0]);
+  }
+});
+
+test('a rotated index resolves the decision against the replacement catalogue, not the aborted page', async () => {
+  const { create, state, ui, entries } = browser();
+  const gate = Promise.withResolvers(), next = 'b'.repeat(64), id = decision.projectId;
+  const item = state.model.details[id];
+  const router = create({ enabled: () => true, fetcher(url) {
+    if (url.includes('/index-')) return gate.promise;
+    return Response.json({ ...detail(next), id, items: [item] });
+  } });
+  const initial = catalogue(state.model.snapshotKey);
+  router.applySnapshot({ ...initial, projects: [], projectCatalogue: { ...initial.projectCatalogue, indexPages: 2, total: 1 } });
+  const pending = router.navigate(`/decision/${decision.decisionRef}`);
+  router.applySnapshot({ ...catalogue(next), projects: [{ projectId: id }] });
+  gate.resolve(new Response(null, { status: 404 }));
+  assert.equal((await pending).ok, true);
+  assert.deepEqual([ui.projectId, ui.decisionRef, entries.length], [id, decision.decisionRef, 1]);
+});
+
+test('an SSE refresh during a report read leaves the replacement detail and revision to that navigation', async () => {
+  const { create, state, ui, entries } = browser();
+  const next = 'b'.repeat(64), item = state.model.details[old.projectId], reads = [];
+  const router = create({ enabled: () => true, fetcher(url) {
+    reads.push(url);
+    if (reads.length === 1) router.applySnapshot(catalogue(next));
+    if (url.startsWith('/project-data/')) return Response.json({ ...detail(next), items: [item] });
+    return Response.json({ ok: true, ...old, payload: { title: reads.length === 1 ? 'stale' : 'current' } });
+  } });
+  await router.navigate(project);
+  await router.navigate(report + 1);
+  const path = `/board/report/${old.reportId}/v/1.json`;
+  assert.deepEqual(reads, [path, `/project-data/${next}/detail-${old.projectId}.json`, path]);
+  assert.deepEqual([ui.view, ui.hubTab, ui.reportVersion.payload.title], ['project', 'compare', 'current']);
+  assert.equal(ui.projectDetail.name, item.name);
+  assert.deepEqual(entries.map(e => e.path), [project, report + 1]);
+});
+
+test('supersession, cancellation or generation change wins over a simultaneous key rotation', async () => {
+  for (const stop of ['navigate', 'cancel', 'generation']) {
+    const { create, state, entries } = browser();
+    const gate = Promise.withResolvers(), errors = [];
+    let reads = 0;
+    const router = create({ onError: e => errors.push(e), fetcher() { reads++; return gate.promise; } });
+    const pending = router.navigate(report + 1);
+    router.applySnapshot({ ...state.model, snapshotKey: 'b'.repeat(64), gen: fixture.gen + Number(stop === 'generation') });
+    if (stop === 'navigate') await router.navigate(project);
+    if (stop === 'cancel') router.cancel();
+    gate.resolve(new Response(null, { status: 403 }));
+    assert.equal((await pending).ignored, true);
+    assert.deepEqual([errors, reads, entries.map(e => e.path)], [[], 1, stop === 'navigate' ? [project] : []]);
+  }
 });
 
 test('offline navigation never opens a project inherited from the detail prototype', async () => {
@@ -302,6 +438,9 @@ test('a live snapshot may update the latest action but cannot replace the histor
   router.applySnapshot(fresh);
   assert.equal(ui.reportVersion.latestRev, 4, 'an old snapshot cannot lower the observed head');
   assert.deepEqual(requests, [`/board/report/${old.reportId}/v/1.json`]);
+  await router.navigate(report + 1);
+  assert.equal(ui.reportVersion.latestRev, 4, 'a stale reread cannot lower the observed head either');
+  assert.equal(ui.reportVersion.readOnly, true);
 });
 
 test('an image without a digest cannot associate an unrelated revision with a feedback pin', async () => {
