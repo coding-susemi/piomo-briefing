@@ -1,9 +1,10 @@
 // Bounded dual (.json + offline .js) paginated publication for project snapshots.
 import { createHash } from 'node:crypto';
-import { lstatSync, realpathSync, statSync } from 'node:fs';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { lstatSync, realpathSync } from 'node:fs';
+import { relative, resolve } from 'node:path';
 import { PROJECT_ID } from './board-ledger.mjs';
 import { readRoadmapFile } from './roadmap-files.mjs';
+import { TOO_BIG_CODE } from './store.mjs';
 
 export const PROJECT_INDEX_BYTES = 128 * 1024;
 export const PROJECT_DETAIL_BYTES = 2 * 1024 * 1024;
@@ -12,8 +13,9 @@ export const PROJECT_DESCRIPTOR_SCRIPT = 'project-data/latest.js';
 export const PROJECT_ERROR_PATH = 'project-data/error.json';
 export const PROJECT_ARTIFACT_PATH = /^\/project-data\/[a-f0-9]{64}\/(?:index-\d+|detail-prj_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.json$/;
 
+// Escape literal U+FFFD so invalid UTF-8 decoded by readText can never equal canonical text.
 const json = (value) => JSON.stringify(value)
-  .replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+  .replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029').replace(/\ufffd/g, '\\ufffd');
 const script = (text) => `window.__briefProject&&window.__briefProject(${text});`;
 
 export class ProjectPublicationError extends Error {
@@ -59,18 +61,24 @@ function paginateRows(rows, context) {
   ));
 }
 
-function extractModel(vm) {
-  const source = vm?.projectModel ?? (vm?.projects && !Array.isArray(vm.projects) ? vm.projects : vm);
-  const rows = Array.isArray(source?.rows) ? source.rows : [];
-  const details = source?.details && typeof source.details === 'object' ? source.details : {};
-  return { source, rows, details };
+// Keep the timestamps and threshold transitions, not the elapsed time between refreshes.
+function snapshotItem(item) {
+  if (!item?.freshness) return item;
+  const freshness = { ...item.freshness };
+  for (const axis of ['report', 'projection']) {
+    if (freshness[axis]?.ageMs === undefined) continue;
+    const { ageMs: _ageMs, ...stable } = freshness[axis];
+    freshness[axis] = stable;
+  }
+  return { ...item, freshness };
 }
 
 export function projectPublication(vm) {
-  const { source, rows, details } = extractModel(vm);
+  const source = vm?.projectModel ?? (vm?.projects && !Array.isArray(vm.projects) ? vm.projects : vm);
+  const rows = Array.isArray(source?.rows) ? source.rows.map(snapshotItem) : [];
+  const details = rows.map((row) => snapshotItem(source.details?.[row.projectId]) ?? row);
   const gen = Number.isInteger(vm?.gen) ? vm.gen : null;
-  const orderedDetails = rows.map((row) => details[row.projectId] ?? row);
-  const key = createHash('sha256').update(json({ gen, rows, details: orderedDetails })).digest('hex');
+  const key = createHash('sha256').update(json({ gen, rows, details })).digest('hex');
   const context = { schema: 1, key, gen };
   const indexPages = paginateRows(rows, context);
   const artifacts = [];
@@ -79,9 +87,9 @@ export function projectPublication(vm) {
     artifacts.push([`${rel}.json`, text], [`${rel}.js`, script(text)]);
   };
   indexPages.forEach((text, page) => add('index', page, text));
-  for (const row of rows) {
-    const text = bounded({ ...context, kind: 'detail', id: row.projectId, items: [details[row.projectId] ?? row] }, PROJECT_DETAIL_BYTES, row.projectId);
-    add('detail', row.projectId, text);
+  for (const [i, { projectId }] of rows.entries()) {
+    const text = bounded({ ...context, kind: 'detail', id: projectId, items: [details[i]] }, PROJECT_DETAIL_BYTES, projectId);
+    add('detail', projectId, text);
   }
   const descriptor = {
     schema: 1, key, gen, kind: 'descriptor', id: 'latest',
@@ -113,13 +121,48 @@ function parseProjectDescriptor(text) {
   }
 }
 
+// The configured store root is the trust boundary. Missing components are created
+// lazily by replace(); each existing component must be the exact child requested.
+function checkedProjectPath(root, rel) {
+  const unsafe = () => new ProjectPublicationError('UNSAFE_PATH', rel, 'unsafe project publication path');
+  if (typeof root !== 'string' || !root) throw unsafe();
+  if (!lstatSync(root, { throwIfNoEntry: false })) return null;
+  let parent = realpathSync.native(root);
+  const parts = rel.split('/');
+  for (const [i, name] of parts.entries()) {
+    const path = resolve(parent, name);
+    const entry = lstatSync(path, { throwIfNoEntry: false });
+    if (!entry) return null;
+    if (entry.isSymbolicLink()) throw unsafe();
+    if (i === parts.length - 1 ? !entry.isFile() || entry.nlink !== 1 : !entry.isDirectory()) throw unsafe();
+    const child = realpathSync.native(path);
+    if (relative(parent, child) !== name) throw unsafe();
+    parent = child;
+  }
+  return parent;
+}
+
+function projectFiles(store) {
+  if (store.root === undefined) return store; // In-memory stores have no filesystem paths.
+  return {
+    readText(rel, limits) {
+      checkedProjectPath(store.root, rel);
+      return store.readText(rel, limits);
+    },
+    replace(rel, data) {
+      checkedProjectPath(store.root, rel);
+      return store.replace(rel, data);
+    },
+  };
+}
+
 export function readProjectDescriptor(store) {
-  const text = store.readText(PROJECT_DESCRIPTOR_PATH, { maxBytes: PROJECT_INDEX_BYTES });
+  const text = projectFiles(store).readText(PROJECT_DESCRIPTOR_PATH, { maxBytes: PROJECT_INDEX_BYTES });
   return text === null ? null : parseProjectDescriptor(text);
 }
 
 export function readProjectPublicationError(store) {
-  const text = store.readText(PROJECT_ERROR_PATH, { maxBytes: 16384 });
+  const text = projectFiles(store).readText(PROJECT_ERROR_PATH, { maxBytes: 16384 });
   if (text === null) return null;
   try {
     const parsed = JSON.parse(text);
@@ -131,7 +174,7 @@ export function readProjectPublicationError(store) {
 }
 
 function readPriorRows(store, prior) {
-  if (!prior?.key) return [];
+  if (!/^[a-f0-9]{64}$/.test(prior?.key)) return [];
   try {
     const text = store.readText(`project-data/${prior.key}/index-0.json`, { maxBytes: PROJECT_INDEX_BYTES });
     const page = text === null ? null : JSON.parse(text);
@@ -161,7 +204,8 @@ function restoreDescriptorFile(store, rel, priorText, fallbackText, wasWritten) 
   }
 }
 
-export function publishProjects(vm, store, opts = {}) {
+export function publishProjects(vm, targetStore, opts = {}) {
+  const store = projectFiles(targetStore);
   const at = Number.isFinite(opts.now) ? opts.now
     : (Number.isFinite(vm?.generatedAt) ? vm.generatedAt : (Number.isFinite(vm?.projectModel?.generatedAt) ? vm.projectModel.generatedAt : null));
   let prior = null;
@@ -188,7 +232,13 @@ export function publishProjects(vm, store, opts = {}) {
     pub = projectPublication(vm);
     for (const [rel, text] of pub.artifacts) {
       const cap = rel.includes('/detail-') ? PROJECT_DETAIL_BYTES : PROJECT_INDEX_BYTES;
-      if (store.readText(rel, { maxBytes: cap }) !== text) store.replace(rel, text);
+      try {
+        if (store.readText(rel, { maxBytes: cap }) === text) continue;
+      } catch (err) {
+        // Oversized artifacts cannot match bounded output. Never bypass other read failures.
+        if (!(err instanceof Error) || err.code !== TOO_BIG_CODE) throw err;
+      }
+      store.replace(rel, text);
     }
     descriptorAttempted = true;
     store.replace(PROJECT_DESCRIPTOR_SCRIPT, pub.descriptorScript);
@@ -254,28 +304,14 @@ export function publishProjects(vm, store, opts = {}) {
   };
 }
 
-function isInsideDir(rootDir, targetPath) {
-  const rel = relative(rootDir, targetPath);
-  return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
-}
-
 export function readProjectArtifact(stateDir, pathname) {
   if (typeof stateDir !== 'string' || typeof pathname !== 'string' || !PROJECT_ARTIFACT_PATH.test(pathname)) return null;
   const maxBytes = pathname.includes('/detail-') ? PROJECT_DETAIL_BYTES : PROJECT_INDEX_BYTES;
-  const dataDir = resolve(stateDir, 'project-data');
-  const candidate = resolve(stateDir, pathname.slice(1));
-  if (!isInsideDir(dataDir, candidate)) return null;
   try {
-    const realDataDir = realpathSync(dataDir);
-    if (!statSync(realDataDir).isDirectory()) return null;
-    if (!lstatSync(candidate).isFile()) return null;
-    const realTarget = realpathSync(candidate);
-    if (!isInsideDir(realDataDir, realTarget)) return null;
-    const realRel = relative(realDataDir, realTarget).replace(/\\/g, '/');
-    if (!PROJECT_ARTIFACT_PATH.test(`/project-data/${realRel}`)) return null;
-    if (!statSync(realTarget).isFile()) return null;
-    return readRoadmapFile(realTarget, maxBytes);
+    const target = checkedProjectPath(stateDir, pathname.slice(1));
+    return target === null ? null : readRoadmapFile(target, maxBytes);
   } catch (err) {
+    if (err instanceof ProjectPublicationError && err.code === 'UNSAFE_PATH') return null;
     if (err instanceof Error && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return null;
     throw err;
   }
