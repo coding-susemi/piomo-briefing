@@ -64,11 +64,13 @@ async function openHub(extra, flags = {}) {
 }
 
 test('live feedback compares authorized image hashes, preserves the composer on refresh and aborts reads on tab change', async () => {
+  const reportId = 'a1111111-1111-4111-8111-111111111111';
   const image = { rev: 2, sha256: 'c'.repeat(64), w: 1440, h: 900 };
-  const current = { projectId, feedbackId: '22222222-2222-4222-8222-222222222222', image, revision: 1,
+  const current = { projectId, reportId, feedbackId: '22222222-2222-4222-8222-222222222222', image, revision: 1,
     pins: [{ pinId: '33333333-3333-4333-8333-333333333333', text: 'pin', x: 0.2, y: 0.4, status: 'queued', receipt: {} }] };
   const old = { ...current, feedbackId: '44444444-4444-4444-8444-444444444444', image: { ...image, sha256: 'd'.repeat(64) } };
-  const e = await openHub({ comparison: { after: image }, feedback: [old, current] }, { visualFeedbackWrite: true });
+  const reports = [{ reportId, revisions: [{ reportId, rev: 2, latestRev: 2, payload: { images: [image] } }] }];
+  const e = await openHub({ reports, comparison: { after: image }, feedback: [old, current] }, { visualFeedbackWrite: true });
   assert.equal(e.byId.main.querySelector('.fb-compose'), null);
   click(e, '[data-hub-tab="feedback"]');
   const editor = e.byId.main.querySelector('[data-hub-feedback] .fb-compose');
