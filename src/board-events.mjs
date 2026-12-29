@@ -22,10 +22,13 @@ function notificationKey({ eventId, rev, channel = 'discord' }) {
 }
 
 // Inspect actual strings, not escaped JSON or numeric metadata (epoch times
-// resemble phone numbers). Include field names to catch assigned credentials.
-function sensitiveContent(value) {
+// resemble phone numbers) or validated image content-address hashes. Include
+// field names to catch assigned credentials.
+function sensitiveContent(value, inImages = false, depth = 0) {
+  if (Array.isArray(value)) return value.some(item => (item && typeof item === 'object' ? sensitiveContent(item, inImages && !Array.isArray(item), depth + 1) : typeof item === 'string' && containsSensitive(item)));
   return Object.entries(value).some(([key, field]) => {
-    if (field && typeof field === 'object') return sensitiveContent(field);
+    if (field && typeof field === 'object') return sensitiveContent(field, depth === 0 && key === 'images' && Array.isArray(field), depth + 1);
+    if (inImages && (key === 'sha' || key === 'sha256') && typeof field === 'string' && /^[0-9a-f]{64}$/.test(field)) return false;
     return typeof field === 'string' && containsSensitive(`${key}: ${field}`);
   });
 }

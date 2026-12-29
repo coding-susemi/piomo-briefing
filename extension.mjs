@@ -33,7 +33,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import { execFile as nodeExecFile, execFileSync as nodeExecFileSync } from 'node:child_process';
 import { validateBrief, REPORT_BLOCK_SCHEMA, DECISION_FIELDS_SCHEMA } from './src/schema.mjs';
 import { openStore } from './src/store.mjs';
-import { BoardError, PROJECT_ID, readBoardFlags } from './src/board-ledger.mjs';
+import { BoardError, PROJECT_ID, UUID, readBoardFlags } from './src/board-ledger.mjs';
+import { formatBoardRoute } from './src/board-routes.mjs';
+import { appendReportRevision, readReportHead } from './src/report-versions.mjs';
+import { recordBoardEvent } from './src/board-events.mjs';
+import { createNotificationOutbox } from './src/notification-outbox.mjs';
+import { applyBoardReportDecision, recordDecisionRef } from './src/board-decisions.mjs';
+import { getBoardReportReply, resolveBoardLookupReply, resolveBoardRouteTarget } from './src/board-deeplinks.mjs';
 import { createProject, readProjectRegistry, tombstoneProject } from './src/project-registry.mjs';
 import { bindAssignee, rebindTriage, routeAssignee } from './src/assignee-registry.mjs';
 import { acceptFeedback, activeFeedback, applyFeedbackAction, readFeedback } from './src/feedback-store.mjs';
@@ -316,6 +322,7 @@ export function createBriefingExtension(opts = {}) {
     const recordCache = {}; // /brief task-record reads: one cache for the lifetime of this extension instance (60s TTL in collectAuto)
     const notified = new Set();
     let host = null; // board server host (src/server-host.mjs), lead sessions only
+    let outbox = null; // Discord 1-line notification outbox (default OFF per flags.notifications=false)
     // the address handed to the owner: the live board url when a server is up (owned or another conversation's), else the file page
     const boardLink = () => (host && host.status().url) || pagePath;
     let workersLive = null; // live worker rows from the task bus (src/workers-live.mjs)
@@ -659,12 +666,106 @@ export function createBriefingExtension(opts = {}) {
       }
     }
 
+    function boardCanRead(route, event) {
+      if (typeof opts.canRead === 'function') return opts.canRead(route, event) === true;
+      if (event?.projectId && route?.projectId && route.projectId !== event.projectId) return false;
+      return true;
+    }
+
+    function boardCanReadProject(projectId) {
+      const route = Object.freeze({
+        kind: 'project',
+        projectId: typeof projectId === 'string' && projectId ? projectId : null,
+      });
+      return boardCanRead(route) === true;
+    }
+
+    const eventToken = (raw) => {
+      const clean = String(raw).replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[^A-Za-z0-9]+/, '').slice(0, 128);
+      return clean || 'evt';
+    };
+
+    function emitBoardEvent(input, at = nowFn()) {
+      try {
+        const recorded = recordBoardEvent(store, input, at);
+        if (!recorded.disabled && outbox && typeof outbox.flush === 'function') {
+          void outbox.flush().catch((err) => hostError('notificationOutbox', err));
+        }
+        return recorded;
+      } catch (err) {
+        hostError('notificationOutbox', err);
+        return null;
+      }
+    }
+
+    function boardResolveRoute(route) {
+      try {
+        return resolveBoardRouteTarget(store, route, { at: nowFn(), canRead: (r) => boardCanRead(r) });
+      } catch (err) {
+        return boardErrorReply('board:route', err);
+      }
+    }
+
+    function boardResolveLookup(lookupId, queryOpts = {}) {
+      try {
+        return resolveBoardLookupReply(store, lookupId, {
+          at: nowFn(),
+          forWrite: queryOpts.forWrite === true,
+          canRead: (r) => boardCanRead(r),
+        });
+      } catch (err) {
+        return boardErrorReply('board:lookup', err);
+      }
+    }
+
+    function boardGetReport(target) {
+      try {
+        return getBoardReportReply(store, target, { canRead: (r) => boardCanRead(r) });
+      } catch (err) {
+        return boardErrorReply('board:report', err);
+      }
+    }
+
+    function boardDecision(body) {
+      try {
+        const res = applyBoardReportDecision(store, body, nowFn(), {
+          canRead: (r) => boardCanRead(r),
+          checkTextSupport: (sessionId) => {
+            const target = metaOf(sessionId);
+            return Boolean(target && Array.isArray(target.answerKinds) && target.answerKinds.includes('text'));
+          },
+        });
+        if (res.status === 200) {
+          hostRecover('answer');
+          if (active && !shuttingDown) refreshSoon(false);
+        } else if (res.status >= 500) {
+          hostError('answer', new Error(`상황판 보고서 결정 기록 실패(${res.json?.code || 'IO_ERROR'})`));
+        }
+        return { status: res.status, json: res.json };
+      } catch (err) {
+        return boardErrorReply('answer', err);
+      }
+    }
+
     function boardFeedbackAction(body) {
       try {
         if (!readBoardFlags(store).visualFeedbackWrite) return boardReply(503, 'PAUSED');
         const res = applyFeedbackAction(store, body, nowFn());
         hostRecover('feedback');
         if (body.action === 'reopen' || body.action === 'retry') wakeFeedbackDelivery();
+        if (body.action === 'review_requested' || body.action === 'reopen') {
+          const pinText = readFeedback(store, body.feedbackId)?.pins?.find((p) => p.pinId === body.pinId)?.text;
+          emitBoardEvent({
+            eventId: eventToken(`fb-${body.action}-${body.feedbackId.slice(0, 8)}-${body.pinId.slice(0, 8)}`),
+            rev: res.revision,
+            projectId: body.projectId,
+            kind: body.action,
+            path: formatBoardRoute({ kind: 'pin', pinId: body.pinId }),
+            summary: typeof pinText === 'string' && pinText.trim()
+              ? pinText
+              : (body.action === 'review_requested' ? '피드백 검토 요청' : '피드백 재오픈'),
+          }, nowFn());
+        }
         if (active && !shuttingDown) refreshSoon(false);
         return { status: res.status, json: { ok: true, revision: res.revision, pin: res.pin } };
       } catch (err) {
@@ -889,15 +990,31 @@ export function createBriefingExtension(opts = {}) {
         && (store.readRecord(`mirror/${sid}.json`)?.open === true || meta.askLive.length > 0)) {
         throw new Error('질문창이 열려 있음: 결정은 답을 받은 뒤 answered로 넣기');
       }
+      const hasProject = typeof meta.projectId === 'string' && PROJECT_ID.test(meta.projectId);
       const created = [];
+      const refById = new Map();
       for (const d of brief.decisions) {
         if (d.id === undefined) {
+          const decisionRef = hasProject ? randomUUID() : undefined;
           d.id = store.allocDecisionId({
             sessionId: sid, question: d.question, options: d.options, recommend: d.recommend,
             reason: d.reason, blocks: d.blocks, createdAt: t, source: 'brief',
             ...(d.fields !== undefined ? { fields: d.fields } : {}),
+            ...(decisionRef ? { projectId: meta.projectId, decisionRef } : {}),
           });
+          if (decisionRef) {
+            d.decisionRef = decisionRef;
+            refById.set(d.id, decisionRef);
+            try { recordDecisionRef(store, { decisionRef, id: d.id, sessionId: sid, projectId: meta.projectId }); }
+            catch (err) { if (!(err instanceof BoardError)) throw err; }
+          }
           if (d.state !== 'answered') created.push(d);
+        } else {
+          const existing = store.readRecord(`decisions/${pad6(d.id)}.json`);
+          if (existing && typeof existing.decisionRef === 'string' && UUID.test(existing.decisionRef)) {
+            d.decisionRef = existing.decisionRef;
+            refById.set(d.id, existing.decisionRef);
+          }
         }
         if (d.state === 'answered') {
           try {
@@ -913,6 +1030,7 @@ export function createBriefingExtension(opts = {}) {
         }
       }
       let reportWarning = null;
+      const committedReports = [];
       if (brief.reports !== undefined) {
         const snapshot = brief.reports.map((r, i) => ({
           id: r.id,
@@ -930,6 +1048,46 @@ export function createBriefingExtension(opts = {}) {
             return { sha: a.sha, ext: a.ext, mime: a.mime, bytes: a.bytes, w: a.w, h: a.h, path: img.path, alt: img.alt, option: img.option ?? null };
           }),
         }));
+        if (hasProject && typeof meta.incarnationId === 'string' && UUID.test(meta.incarnationId)) {
+          const lookupRef = (id) => {
+            if (!Number.isSafeInteger(id) || id <= 0) return null;
+            if (refById.has(id)) return refById.get(id);
+            const rec = store.readRecord(`decisions/${pad6(id)}.json`);
+            return rec && typeof rec.decisionRef === 'string' && UUID.test(rec.decisionRef) ? rec.decisionRef : null;
+          };
+          for (const item of snapshot) {
+            const source = {
+              projectId: meta.projectId,
+              sourceSessionId: sid,
+              sourceReportId: item.id,
+              incarnationId: meta.incarnationId,
+            };
+            const linkedIds = new Set();
+            if (Number.isSafeInteger(item.decisionId) && item.decisionId > 0) linkedIds.add(item.decisionId);
+            for (const block of item.blocks ?? []) {
+              if (block?.kind === 'compare' && Number.isSafeInteger(block.decision) && block.decision > 0) linkedIds.add(block.decision);
+            }
+            const primaryRef = lookupRef(item.decisionId);
+            const linkedDecisions = [...linkedIds]
+              .map((id) => ({ id, decisionRef: lookupRef(id) }))
+              .filter((entry) => entry.decisionRef !== null);
+            const payload = {
+              ...item,
+              // Omit private local filesystem paths from canonical report revisions served by /board/report/*.json.
+              images: item.images.map(({ path: _localPath, ...img }) => img),
+              ...(primaryRef ? { decisionRef: primaryRef } : {}),
+              ...(linkedDecisions.length ? { decisions: linkedDecisions } : {}),
+            };
+            try {
+              const current = readReportHead(store, source);
+              const committed = appendReportRevision(store, { ...source, expectedRev: current?.rev ?? 0, payload }, t);
+              committedReports.push(committed);
+            } catch (err) {
+              if (!(err instanceof BoardError)) throw err;
+              hostError('report:versions', err);
+            }
+          }
+        }
         store.replace(`sessions/${sid}/reports.json`, snapshot);
         try {
           gcAssets(stateDir, t, { fs: fsImpl });
@@ -958,6 +1116,31 @@ export function createBriefingExtension(opts = {}) {
       void refreshTab();
       const res = await refresh();
       for (const d of created) if (d.blocks) notifyDecision(ctx, d);
+      if (hasProject) {
+        const primary = committedReports[0] ?? null;
+        const updateKind = brief.status === 'blocked' ? 'blocker' : brief.status === 'done' ? 'fix_ready' : 'progress';
+        emitBoardEvent({
+          eventId: eventToken(`brief-${sid}-${seq}`),
+          rev: primary ? primary.rev : seq,
+          projectId: meta.projectId,
+          kind: updateKind,
+          path: primary
+            ? formatBoardRoute({ kind: 'report', projectId: meta.projectId, reportId: primary.reportId, rev: primary.rev })
+            : formatBoardRoute({ kind: 'project', projectId: meta.projectId }),
+          summary: brief.headline || brief.title,
+        }, t);
+        for (const d of created) {
+          if (!d.decisionRef) continue;
+          emitBoardEvent({
+            eventId: eventToken(`dec-${d.id}`),
+            rev: 1,
+            projectId: meta.projectId,
+            kind: 'decision',
+            path: formatBoardRoute({ kind: 'decision', projectId: meta.projectId, decisionRef: d.decisionRef }),
+            summary: d.question,
+          }, t);
+        }
+      }
 
       const newText = created.length ? ` (새 결정 ${created.map((d) => `#${d.id}`).join(', ')})` : '';
       // Success wording only when the page really was published.
@@ -1190,6 +1373,8 @@ export function createBriefingExtension(opts = {}) {
         if (rpcOff) { rpcOff(); rpcOff = null; }
         if (softTimer) { timers.clearTimeout(softTimer); softTimer = null; }
         if (workersLive) { workersLive.stop(); workersLive = null; }
+        outbox?.dispose();
+        outbox = null;
         askBridge?.dispose();
         if (deliverer && typeof deliverer.dispose === 'function') await deliverer.dispose();
         if (mirror && typeof mirror.dispose === 'function') await mirror.dispose();
@@ -1323,7 +1508,9 @@ export function createBriefingExtension(opts = {}) {
           const info = serverInfoOf(store);
           // A record read may change errors; build from a fresh snapshot in that case.
           const changed = noteServerRecord(info);
-          return buildViewModel(changed ? withReports(store, store.readSnapshot()) : snap, t, { generation, server: info.server, serverError: info.error, stateDir: store.root, full });
+          return buildViewModel(changed ? withReports(store, store.readSnapshot()) : snap, t, {
+            generation, server: info.server, serverError: info.error, stateDir: store.root, full, mode: 'server',
+          });
         };
         host = (opts.createServerHost ?? createServerHost)({
           stateDir,
@@ -1357,6 +1544,11 @@ export function createBriefingExtension(opts = {}) {
           projectsRegistryState: boardProjectsRegistryState,
           projectsRegistry: boardProjectsRegistry,
           officeTelemetry: boardOfficeTelemetry,
+          resolveBoardRoute: boardResolveRoute,
+          resolveBoardLookup: boardResolveLookup,
+          getBoardReport: boardGetReport,
+          boardDecision,
+          canReadProject: boardCanReadProject,
           reclaimStale: (rel, rec) => store.reclaimStale(rel, rec),
           onError: hostError,
           onRecover: hostRecover,
@@ -1376,6 +1568,18 @@ export function createBriefingExtension(opts = {}) {
           ...(opts.hostOptions ?? {}),
         });
       }
+      outbox?.dispose();
+      outbox = (opts.createNotificationOutbox ?? createNotificationOutbox)({
+        store,
+        host: { status: () => (host ? host.status() : { role: 'idle' }) },
+        transport: opts.notificationTransport,
+        canRead: (route, event) => boardCanRead(route, event),
+        getMeta: () => meta,
+        saveMeta: () => saveMeta(),
+        now: nowFn,
+        timers,
+      });
+      if (typeof opts.notificationTransport === 'function') outbox.start();
       if (workersLive) workersLive.stop();
       workersLive = (opts.createWorkersLive ?? createWorkersLive)({
         sessionId: () => sid,

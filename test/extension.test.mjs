@@ -1400,6 +1400,9 @@ test('reports: decisionIndex on a re-listed existing decision checks the stored 
 test('reports: the live board serves a referenced asset and 404s it once the current model drops it', async (t) => {
   // real clock: the host builds its model with the wall clock, and a card older than 30 days is not on the board
   const s = lead(t, { server: true, now: Date.now, env: { OMO_BRIEFING_PORT_BASE: process.env.OMO_BRIEFING_PORT_BASE || '48580' } });
+  // Disable projectBindings so no immutable revision in board-v1/reports/ retains the dropped session asset.
+  mkdirSync(join(s.stateDir, 'board-v1'), { recursive: true });
+  writeFileSync(join(s.stateDir, 'board-v1', 'flags.json'), JSON.stringify({ projectBindings: false }));
   await s.start();
   const shot = join(s.dir, 'a.png');
   writeFileSync(shot, testPng(2, 2));

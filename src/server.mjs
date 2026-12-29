@@ -45,6 +45,10 @@ import { join } from 'node:path';
 import { timingSafeEqual, createHash, randomBytes } from 'node:crypto';
 import { ASSET_NAME_RE, MIME, MAX_IMAGE_BYTES, sniffImage } from './assets.mjs';
 import { readRoadmapArtifact } from './roadmap-publication.mjs';
+import { readProjectArtifact } from './project-publication.mjs';
+import { parseBoardRoute, formatBoardRoute } from './board-routes.mjs';
+import { deniedPageHtml } from './board-deeplinks.mjs';
+import { PROJECT_ID, UUID } from './board-ledger.mjs';
 
 const HOST = '127.0.0.1';
 const MAX_CLIENTS = 16;
@@ -59,6 +63,10 @@ const FEEDBACK_PREFIX = '/feedback/';
 const CONVO_SID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const FEEDBACK_JSON_RE = /^\/feedback\/([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.json$/;
 const FEEDBACK_IMAGE_RE = /^\/feedback\/([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/image\/([0-9a-f]{64})(?:\.png)?$/;
+const BOARD_RESOLVE_RE = /^\/board\/resolve\/([0-9A-HJKMNP-TV-Z]{12})\.json$/;
+const BOARD_REPORT_RE = /^\/board\/report\/([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/v\/([1-9][0-9]{0,15})\.json$/;
+const PROJECT_DETAIL_RE = /^\/project-data\/[a-f0-9]{64}\/detail-(prj_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.json$/;
+const PROJECT_INDEX_RE = /^\/project-data\/[a-f0-9]{64}\/index-\d+\.json$/;
 const SITE_OK = new Set(['same-origin', 'none']);
 const MAX_BODY_BYTES = 4096;
 const MAX_ANSWER_BYTES = 65536;
@@ -75,6 +83,8 @@ const FEEDBACK_KEYS = new Set(['projectId', 'feedbackId', 'imageBase64', 'redact
 const FEEDBACK_ACTION_KEYS = new Set(['projectId', 'feedbackId', 'pinId', 'action', 'expectedRevision']);
 const FEEDBACK_ACTIONS = new Set(['in_progress', 'review_requested', 'resolve', 'confirm_resolved', 'reopen', 'retry', 'delete']);
 const TELEMETRY_KEYS = new Set(['action', 'source', 'outcome']);
+const BOARD_DECISION_KEYS = new Set(['requestId', 'reportId', 'expectedReportRev', 'decisionRef', 'answer']);
+const BOARD_DECISION_ANSWER_KEYS = new Set(['option', 'text', 'values', 'action']);
 const REGISTRY_SPECS = {
   create: { req: ['action', 'requestId', 'expectedRevision', 'name', 'ownerSessionId'], opt: [] },
   tombstone: { req: ['action', 'requestId', 'expectedRevision', 'projectId'], opt: [] },
@@ -150,6 +160,7 @@ export function createBoardServer(options) {
     getViewModel,
     getConvo,
     roadmapStateDir,
+    projectStateDir,
     generation,
     portBase,
     portCount = 10,
@@ -172,6 +183,11 @@ export function createBoardServer(options) {
     getProjectsRegistry,
     onProjectsRegistry,
     onOfficeTelemetry,
+    resolveBoardRoute,
+    resolveBoardLookup,
+    getBoardReport,
+    onBoardDecision,
+    canReadProject,
     bodyTimeoutMs = BODY_TIMEOUT_MS,
     feedbackBodyTimeoutMs = FEEDBACK_BODY_TIMEOUT_MS,
     writeTimeoutMs = WRITE_TIMEOUT_MS,
@@ -202,6 +218,7 @@ export function createBoardServer(options) {
   if (tokenBytes && typeof onFeedbackAction === 'function') writeHandlers.set('/feedback/action', onFeedbackAction);
   if (tokenBytes && typeof onProjectsRegistry === 'function') writeHandlers.set('/projects/registry', onProjectsRegistry);
   if (tokenBytes && typeof onOfficeTelemetry === 'function') writeHandlers.set('/telemetry/office', onOfficeTelemetry);
+  if (tokenBytes && typeof onBoardDecision === 'function') writeHandlers.set('/board/decision', onBoardDecision);
   let writeInFlight = false;
   const idleWaiters = new Set();
 
@@ -419,7 +436,7 @@ export function createBoardServer(options) {
   function readBody(req, pathname) {
     const maxBytes = pathname === '/feedback' ? MAX_FEEDBACK_BYTES
       : pathname === '/profiles' ? MAX_PROFILES_BYTES
-      : pathname === '/answer' ? MAX_ANSWER_BYTES : MAX_BODY_BYTES;
+      : pathname === '/answer' || pathname === '/board/decision' ? MAX_ANSWER_BYTES : MAX_BODY_BYTES;
     const timeoutMs = pathname === '/feedback' ? feedbackBodyTimeoutMs : bodyTimeoutMs;
     return new Promise((resolve) => {
       if (Number(req.headers['content-length']) > maxBytes) {
@@ -530,6 +547,24 @@ export function createBoardServer(options) {
       && typeof b.source === 'string' && b.source !== ''
       && typeof b.outcome === 'string' && b.outcome !== '';
   }
+  function validBoardDecision(b) {
+    const keys = Object.keys(b);
+    if (keys.length !== BOARD_DECISION_KEYS.size || !keys.every((k) => BOARD_DECISION_KEYS.has(k))) return false;
+    if (typeof b.requestId !== 'string' || !UUID.test(b.requestId)) return false;
+    if (typeof b.reportId !== 'string' || !UUID.test(b.reportId)) return false;
+    if (!Number.isSafeInteger(b.expectedReportRev) || b.expectedReportRev < 1) return false;
+    if (typeof b.decisionRef !== 'string' || !UUID.test(b.decisionRef)) return false;
+    const ans = b.answer;
+    if (ans === null || typeof ans !== 'object' || Array.isArray(ans)) return false;
+    if (!Object.keys(ans).every((k) => BOARD_DECISION_ANSWER_KEYS.has(k))) return false;
+    const hasOption = Object.hasOwn(ans, 'option');
+    const hasText = Object.hasOwn(ans, 'text');
+    const hasValues = Object.hasOwn(ans, 'values');
+    if (Object.hasOwn(ans, 'action')) return !hasOption && !hasText && !hasValues && (ans.action === 'hold' || ans.action === 'reopen');
+    if (Number(hasOption) + Number(hasText) + Number(hasValues) !== 1) return false;
+    if (hasValues) return ans.values !== null && typeof ans.values === 'object' && !Array.isArray(ans.values);
+    return hasOption ? ANSWER_OPTIONS.has(ans.option) : typeof ans.text === 'string';
+  }
   // The parsed body when it is a JSON object with exactly the keys the route allows, else null.
   function parseWriteBody(buf, pathname) {
     let value, text;
@@ -544,7 +579,8 @@ export function createBoardServer(options) {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
     if (pathname === '/memento') return !duplicateAnswerKey(text, false) && validMemento(value) ? value : null;
     if (pathname === '/answer' || pathname === '/profiles' || pathname === '/feedback'
-      || pathname === '/feedback/action' || pathname === '/projects/registry' || pathname === '/telemetry/office') {
+      || pathname === '/feedback/action' || pathname === '/projects/registry' || pathname === '/telemetry/office'
+      || pathname === '/board/decision') {
       const duplicate = duplicateAnswerKey(text, pathname === '/answer');
       if (duplicate) return { [DUPLICATE_KEY]: duplicate };
     }
@@ -556,6 +592,7 @@ export function createBoardServer(options) {
       case '/feedback/action': return validFeedbackAction(value) ? value : null;
       case '/projects/registry': return validProjectsRegistry(value) ? value : null;
       case '/telemetry/office': return validOfficeTelemetry(value) ? value : null;
+      case '/board/decision': return validBoardDecision(value) ? value : null;
       default: return null;
     }
   }
@@ -648,6 +685,65 @@ export function createBoardServer(options) {
     }
   }
 
+  async function serveBoardHtmlRoute(res, route) {
+    const nonce = randomBytes(16).toString('base64');
+    const headers = { 'Content-Security-Policy': cspHeader(nonce) };
+    const resolved = route && typeof resolveBoardRoute === 'function' ? await resolveBoardRoute(route) : null;
+    if (resolved && resolved.status === 200 && typeof resolved.canonicalPath === 'string') {
+      const page = await getPage({ nonce, route, canonicalPath: resolved.canonicalPath });
+      send(res, 200, 'text/html; charset=utf-8', String(page), { ...headers, 'X-Board-Route': resolved.canonicalPath });
+      recoverSse();
+      return;
+    }
+    const status = resolved && [403, 404, 410, 503].includes(resolved.status) ? resolved.status : 404;
+    send(res, status, 'text/html; charset=utf-8', deniedPageHtml(status, nonce), headers);
+  }
+
+  async function serveBoardApi(res, pathname, query) {
+    const resolveMatch = BOARD_RESOLVE_RE.exec(pathname);
+    if (resolveMatch) {
+      if (typeof resolveBoardLookup !== 'function') {
+        plain(res, 404, 'not found');
+        return;
+      }
+      const forWrite = query ? new URLSearchParams(query).get('forWrite') === '1' : false;
+      const result = await resolveBoardLookup(resolveMatch[1], { forWrite });
+      if (!result) plain(res, 404, 'not found');
+      else if (Number.isInteger(result.status) && result.json && typeof result.json === 'object') {
+        json(res, result.status, result.json,
+          result.status === 200 && typeof result.canonicalPath === 'string' ? { 'X-Board-Route': result.canonicalPath } : undefined);
+      } else json(res, 200, result);
+      recoverSse();
+      return;
+    }
+    const reportMatch = BOARD_REPORT_RE.exec(pathname);
+    if (reportMatch) {
+      const rev = Number(reportMatch[2]);
+      if (!Number.isSafeInteger(rev) || typeof getBoardReport !== 'function') {
+        plain(res, 404, 'not found');
+        return;
+      }
+      const rawPid = query ? new URLSearchParams(query).get('projectId') : null;
+      if (rawPid !== null && !PROJECT_ID.test(rawPid)) {
+        json(res, 400, { ok: false, code: 'BAD_ID' });
+        return;
+      }
+      const result = await getBoardReport({
+        reportId: reportMatch[1],
+        rev,
+        ...(rawPid !== null ? { projectId: rawPid } : {}),
+      });
+      if (!result) plain(res, 404, 'not found');
+      else if (Number.isInteger(result.status) && result.json && typeof result.json === 'object') {
+        json(res, result.status, result.json,
+          result.status === 200 && typeof result.canonicalPath === 'string' ? { 'X-Board-Route': result.canonicalPath } : undefined);
+      } else json(res, 200, result);
+      recoverSse();
+      return;
+    }
+    plain(res, 404, 'not found');
+  }
+
   async function route(req, res) {
     if (!hostAllowed(req.headers.host)) {
       plain(res, 403, 'forbidden host');
@@ -655,6 +751,7 @@ export function createBoardServer(options) {
     }
     const q = req.url.indexOf('?');
     const pathname = q < 0 ? req.url : req.url.slice(0, q);
+    const query = q < 0 ? '' : req.url.slice(q + 1);
     const rawWriteHandler = writeHandlers.get(pathname);
     const writeHandler = rawWriteHandler && (typeof rawWriteHandler.enabled !== 'function' || rawWriteHandler.enabled())
       ? rawWriteHandler : null;
@@ -696,15 +793,29 @@ export function createBoardServer(options) {
       plain(res, 404, 'not found');
       return;
     }
-    if (GATED_PATHS.has(pathname) || pathname.startsWith(ASSET_PREFIX) || pathname.startsWith(CONVO_PREFIX) || pathname.startsWith('/roadmap-data/')) {
+    if (GATED_PATHS.has(pathname) || pathname.startsWith(ASSET_PREFIX) || pathname.startsWith(CONVO_PREFIX)
+      || pathname.startsWith('/roadmap-data/') || pathname.startsWith('/project-data/') || pathname.startsWith('/board/')) {
       const site = req.headers['sec-fetch-site'];
       if (site !== undefined && !SITE_OK.has(site)) {
         plain(res, 403, 'forbidden origin');
         return;
       }
     }
+    if (pathname.startsWith('/board/')) {
+      await serveBoardApi(res, pathname, query);
+      return;
+    }
     switch (pathname) {
-      case '/office':
+      case '/office': {
+        const nonce = randomBytes(16).toString('base64');
+        const page = await getPage({ nonce, route: { kind: 'office' }, canonicalPath: '/office' });
+        send(res, 200, 'text/html; charset=utf-8', String(page), {
+          'Content-Security-Policy': cspHeader(nonce),
+          'X-Board-Route': '/office',
+        });
+        recoverSse();
+        return;
+      }
       case '/': {
         const nonce = randomBytes(16).toString('base64');
         const page = await getPage({ nonce });
@@ -764,6 +875,20 @@ export function createBoardServer(options) {
           else send(res, 200, 'application/json; charset=utf-8', text);
           return;
         }
+        if (pathname.startsWith('/project-data/')) {
+          const detailMatch = PROJECT_DETAIL_RE.exec(pathname);
+          if ((detailMatch || PROJECT_INDEX_RE.test(pathname) || pathname === '/project-data/error.json')
+            && typeof canReadProject === 'function'
+            && canReadProject(detailMatch ? detailMatch[1] : null) !== true) {
+            json(res, 403, { ok: false, code: 'UNAUTHORIZED' });
+            return;
+          }
+          const dir = projectStateDir ?? roadmapStateDir;
+          const text = dir ? readProjectArtifact(dir, pathname) : null;
+          if (text === null) plain(res, 404, 'not found');
+          else send(res, 200, 'application/json; charset=utf-8', text);
+          return;
+        }
         if (pathname.startsWith(CONVO_PREFIX)) {
           const sid = pathname.endsWith('.json') ? pathname.slice(CONVO_PREFIX.length, -5) : '';
           if (!CONVO_SID.test(sid) || typeof getConvo !== 'function') {
@@ -778,6 +903,13 @@ export function createBoardServer(options) {
         }
         if (pathname.startsWith(ASSET_PREFIX)) {
           await serveAsset(res, pathname);
+          return;
+        }
+        const isCanonicalPrefix = pathname.startsWith('/p/') || pathname.startsWith('/l/');
+        const parsedRoute = !pathname.includes('#') ? parseBoardRoute(pathname) : null;
+        const canonicalRoute = parsedRoute && formatBoardRoute(parsedRoute) === pathname ? parsedRoute : null;
+        if (canonicalRoute || isCanonicalPrefix) {
+          await serveBoardHtmlRoute(res, canonicalRoute);
           return;
         }
         plain(res, 404, 'not found');
