@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
 import { buildProjectModel } from '../src/project-model.mjs';
@@ -393,6 +393,35 @@ for (const level of ['project-data', 'key', 'artifact']) {
     assert.equal(readProjectArtifact(dir, `/project-data/${first.key}/index-0.json`), null);
   });
 }
+
+test('same-key repair refuses a hardlinked script without reading or replacing the outside file', (t) => {
+  const { dir } = tempDir(t, 'project-hardlink-');
+  const store = openStore(join(dir, 'state'));
+  const input = { gen: 10, projectModel: makeLargeModel(1, 0) };
+  const first = publishProjects(input, store);
+  assert.equal(first.ok, true);
+  const rel = `project-data/${first.key}/detail-${pid(1)}.js`;
+  const outside = join(dir, 'sentinel');
+  writeFileSync(outside, 'private canary');
+  unlinkSync(join(store.root, rel));
+  linkSync(outside, join(store.root, rel));
+
+  let readLinkedFile = false;
+  const rejected = publishProjects(input, {
+    ...store,
+    readText(path, limits) {
+      if (path === rel) readLinkedFile = true;
+      return store.readText(path, limits);
+    },
+  });
+  assert.equal(readLinkedFile, false, 'must reject the hardlink before reading its contents');
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.error.code, 'UNSAFE_PATH');
+  assert.equal(rejected.error.target, rel);
+  assert.equal(statSync(outside).nlink, 2);
+  assert.equal(readFileSync(outside, 'utf8'), 'private canary');
+  assert.doesNotMatch(JSON.stringify(rejected), /private canary/);
+});
 
 test('readProjectArtifact rejects escaping symlinks/junctions and non-regular files', (t) => {
   const { dir: stateDir } = tempDir(t, 'project-art-state-');

@@ -133,7 +133,8 @@ function checkedProjectPath(root, rel) {
     const path = resolve(parent, name);
     const entry = lstatSync(path, { throwIfNoEntry: false });
     if (!entry) return null;
-    if (entry.isSymbolicLink() || !(i === parts.length - 1 ? entry.isFile() : entry.isDirectory())) throw unsafe();
+    if (entry.isSymbolicLink()) throw unsafe();
+    if (i === parts.length - 1 ? !entry.isFile() || entry.nlink !== 1 : !entry.isDirectory()) throw unsafe();
     const child = realpathSync.native(path);
     if (relative(parent, child) !== name) throw unsafe();
     parent = child;
