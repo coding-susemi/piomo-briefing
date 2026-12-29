@@ -1353,6 +1353,7 @@ function shapeSymbol(id, label, svg, strictRoot) {
   const open = /^\s*<svg\b([^>]*)>/.exec(svg);
   const end = svg.lastIndexOf('</svg>');
   if (!open || end < open[0].length || !/\sviewBox="0 0 24 24"/.test(open[1])) throw bad('not a 24x24 Lucide svg');
+  if (svg.slice(end + 6).trim()) throw bad('unexpected content after </svg>');
   if (strictRoot) {
     const left = open[1].replace(/\s+([a-zA-Z0-9-]+)="([^"]*)"/g, (m, k, v) => {
       if (!BRAND_ATTRS.has(k)) throw bad(`${k}="${v}" on <svg>`);

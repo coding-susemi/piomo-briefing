@@ -82,6 +82,29 @@ test('icons.js: icon() is a decorative <use> of the sprite with page.css classes
   assert.equal(g.BriefIcons.timed('전달됨 \u23F111:58 <b>&'), '전달됨 ' + g.BriefIcons.icon('clock', 'ic-xs') + '11:58 &lt;b&gt;&amp;');
 });
 
+test('icons.js: brand() rejects markup in cls, omits non-string cls, keeps safe class tokens; trailing bytes after </svg> are refused', () => {
+  const g = loadPage();
+  const plain = '<svg class="ic" aria-hidden="true" focusable="false"><use href="#brand-omo-cat"></use></svg>';
+  for (const evil of ['"><img src=x onerror=alert(1)>', 'x" onclick="alert(1)', 'ic\nbrand', '   ']) {
+    const out = g.BriefIcons.brand(evil);
+    assert.equal(out, plain, JSON.stringify(evil));
+    assert.doesNotMatch(out, /<img|onerror|onclick/i);
+  }
+  for (const junk of [123, null, undefined, {}, ['ic-brand'], true]) assert.equal(g.BriefIcons.brand(junk), plain, String(junk));
+  assert.equal(g.BriefIcons.brand('ic-brand'), '<svg class="ic ic-brand" aria-hidden="true" focusable="false"><use href="#brand-omo-cat"></use></svg>');
+  assert.equal(g.BriefIcons.brand('ic-brand nav-brand'), '<svg class="ic ic-brand nav-brand" aria-hidden="true" focusable="false"><use href="#brand-omo-cat"></use></svg>');
+  assert.equal(g.BriefIcons.icon('star', '"><img src=x onerror=alert(1)>'), '<svg class="ic" aria-hidden="true" focusable="false"><use href="#i-star"></use></svg>');
+  const brandPath = path.join(ROOT, 'assets', 'icons', 'omo-cat.svg');
+  const lucidePath = path.join(ROOT, ICON_DIR, 'house.svg');
+  const trailing = '</svg><script>alert(1)</script>';
+  const brandEvil = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M1 1h2"/>' + trailing;
+  const swapBrand = { ...fs, readFileSync: (p, ...a) => (path.resolve(String(p)) === brandPath ? brandEvil : fs.readFileSync(p, ...a)) };
+  assert.throws(() => pageHtml(FIXTURE, 7, { mode: 'file', fs: swapBrand }), /brand omo-cat: unexpected content after <\/svg>/);
+  const lucideEvil = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M1 1h2"/>' + trailing + '\n';
+  const swapLucide = { ...fs, readFileSync: (p, ...a) => (path.resolve(String(p)) === lucidePath ? lucideEvil : fs.readFileSync(p, ...a)) };
+  assert.throws(() => pageHtml(FIXTURE, 7, { mode: 'file', fs: swapLucide }), /icon house: unexpected content after <\/svg>/);
+});
+
 test('sprite: one hidden 0x0 svg right after the licence notice and before #app, one 24x24 <symbol> per vendored icon, shapes only', () => {
   assert.ok(SPRITE, 'the page carries the sprite');
   assert.equal((PAGE.match(/<svg id="icon-sprite"/g) || []).length, 1);

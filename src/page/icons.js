@@ -11,16 +11,22 @@
 (function (g) {
   'use strict';
 
-  function icon(name, cls) {
-    return '<svg class="ic' + (cls ? ' ' + cls : '') + '" aria-hidden="true" focusable="false"><use href="#i-' + name + '"></use></svg>';
-  }
-  function brand(cls) {
-    return '<svg class="ic' + (cls ? ' ' + cls : '') + '" aria-hidden="true" focusable="false"><use href="#brand-omo-cat"></use></svg>';
-  }
   function esc(v) {
     return String(v).replace(/[&<>"'`]/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c];
     });
+  }
+  // class tokens only, escaped: a non-string or anything that could leave the attribute is dropped
+  function clsAttr(cls) {
+    if (typeof cls !== 'string') return '';
+    var s = cls.trim();
+    return /^[a-zA-Z0-9_-]+(?: +[a-zA-Z0-9_-]+)*$/.test(s) ? ' ' + esc(s) : '';
+  }
+  function icon(name, cls) {
+    return '<svg class="ic' + clsAttr(cls) + '" aria-hidden="true" focusable="false"><use href="#i-' + name + '"></use></svg>';
+  }
+  function brand(cls) {
+    return '<svg class="ic' + clsAttr(cls) + '" aria-hidden="true" focusable="false"><use href="#brand-omo-cat"></use></svg>';
   }
   function timed(text) { return esc(text).split('\u23F1').join(icon('clock', 'ic-xs')); }
 
