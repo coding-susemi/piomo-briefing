@@ -13,6 +13,119 @@ const session = patch => ({ id: 's1', title: 'Test', alive: true, briefSeq: 1, s
 const model = (seq, s = session(), extra = {}) => ({ seq, generatedAt: 0, sessions: [s], ...extra });
 const note = { blocks: ['change/1/0'], sub: 'ov', text: 'same row', snip: 'same row', intent: '고쳐줘', comment: 'fix', paths: ['C:/project/evidence.txt'] };
 const flush = () => new Promise(resolve => setImmediate(resolve));
+const projectModules = ['icons', 'view', 'board-router', 'project-hub', 'convo-view', 'shell', 'annotate',
+  'feedback-view', 'feedback-compose', 'lesson-inbox'];
+const projectId = 'prj_11111111-1111-4111-8111-111111111111';
+const projectSnapshot = seq => model(seq, session(), { flags: { projectHub: true }, projects: [{ projectId, name: 'Watch' }] });
+test('blocked preferences keep migration in memory across SSE; a user action before the first project wins', () => {
+  for (const early of [false, true]) {
+    const localStorage = memoryStorage();
+    localStorage.setItem('omo-briefing.ui.v2', JSON.stringify({ view: 'conv', active: 's1', tabs: ['s1'], theme: 'dark' }));
+    localStorage.setItem = () => { throw new Error('blocked'); };
+    const e = makeController({ modules: projectModules, abort: true, localStorage, configure(ctx) { ctx.location.pathname = '/'; } });
+    if (early) {
+      e.page.receive(model(1));
+      e.page.open('s1', 'ov');
+    }
+    e.page.receive(projectSnapshot(2));
+    e.page.apply();
+    assert.equal(e.page.state.ui.view, early ? 'conv' : 'home');
+    assert.equal(e.page.state.ui.uiGen, 'ab-hybrid-v1');
+    e.page.open('s1', 'ov');
+    e.sources[0].emit('data', projectSnapshot(3));
+    e.page.apply();
+    assert.equal(e.page.state.seq, 3);
+    assert.equal(e.page.state.ui.active, 's1');
+    assert.equal(e.page.state.ui.theme, 'dark');
+  }
+});
+async function openHub(extra, flags = {}) {
+  const key = 'a'.repeat(64);
+  const e = makeController({ modules: projectModules, abort: true, configure(ctx) {
+    ctx.location.pathname = '/';
+    ctx.history = { replaceState() {}, pushState() {} };
+  } });
+  const snapshot = { ...projectSnapshot(1), gen: 1, projectCatalogue: { key, indexPages: 1, total: 1 },
+    flags: { projectHub: true, ...flags } };
+  e.page.receive(snapshot);
+  click(e, 'a[data-project-row]');
+  const read = e.fetches.at(-1);
+  assert.equal(read.url, `/project-data/${key}/detail-${projectId}.json`);
+  const project = { ...snapshot.projects[0], assigneeSessionId: 's1', sessions: snapshot.sessions, ...extra };
+  read.resolve(Response.json({ schema: 1, key, gen: 1, kind: 'detail', id: projectId, items: [project] }));
+  await flush();
+  assert.deepEqual(e.errors, []);
+  // The miniature DOM matches quoted attribute values; both live modules query [role=status].
+  for (const host of e.byId.main.querySelectorAll('[data-feedback-view],[data-lesson-inbox]')) {
+    const select = host.querySelector.bind(host);
+    host.querySelector = selector => select(selector.replace('[role=status]', '[role="status"]'));
+  }
+  return e;
+}
+
+test('live feedback compares authorized image hashes, preserves the composer on refresh and aborts reads on tab change', async () => {
+  const image = { rev: 2, sha256: 'c'.repeat(64), w: 1440, h: 900 };
+  const current = { projectId, feedbackId: '22222222-2222-4222-8222-222222222222', image, revision: 1,
+    pins: [{ pinId: '33333333-3333-4333-8333-333333333333', text: 'pin', x: 0.2, y: 0.4, status: 'queued', receipt: {} }] };
+  const old = { ...current, feedbackId: '44444444-4444-4444-8444-444444444444', image: { ...image, sha256: 'd'.repeat(64) } };
+  const e = await openHub({ comparison: { after: image }, feedback: [old, current] }, { visualFeedbackWrite: true });
+  assert.equal(e.byId.main.querySelector('.fb-compose'), null);
+  click(e, '[data-hub-tab="feedback"]');
+  const editor = e.byId.main.querySelector('[data-hub-feedback] .fb-compose');
+  assert.ok(editor);
+  const read = e.fetches.find(r => r.url === `/feedback/${old.feedbackId}.json`);
+  read.resolve(Response.json(old));
+  await flush();
+  assert.match(e.byId.main.querySelector('.fb-view').textContent, /현재판 · 분리됨/);
+  assert.ok(e.fetches.some(r => r.url === `/feedback/${current.feedbackId}/image/${image.sha256}`));
+  e.sources[0].emit('data', { ...e.page.state.model, seq: 2 });
+  e.page.apply();
+  assert.equal(e.page.state.seq, 2);
+  assert.equal(e.byId.main.querySelector('.fb-compose'), editor);
+  click(e, '[data-hub-tab="roadmap"]');
+  assert.ok(read.opts.signal.aborted);
+  assert.deepEqual(e.errors, []);
+});
+
+test('Memento respects candidate permissions and degrades a forbidden action to read only', async () => {
+  const e = await openHub({}, { lessonCandidates: true, lessonPromotion: true });
+  click(e, '[data-hub-tab="memento"]');
+  const inbox = e.byId.main.querySelector('[data-lesson-inbox]');
+  assert.ok(inbox.querySelector('.lesson-inbox'));
+  const candidateId = '33333333-3333-4333-8333-333333333333';
+  const candidates = { items: [{ candidateId, state: 'candidate' }], safetyHalted: false, mode: 'owner_handoff' };
+  for (const r of e.fetches.filter(r => r.url.startsWith('/lessons/'))) {
+    r.resolve(Response.json(r.url.includes('/candidates/') ? candidates : {}));
+  }
+  await flush();
+  click(e, '[data-act="prepare_capture"]');
+  const request = e.fetches.at(-1);
+  assert.equal(request.url, '/lessons/action');
+  request.resolve(new Response('forbidden private-token', { status: 403 }));
+  await flush();
+  assert.match(inbox.textContent, /읽기 전용/);
+  assert.ok(inbox.querySelector('[data-act="prepare_capture"]').disabled);
+  assert.doesNotMatch(inbox.textContent, /private-token/);
+});
+
+test('Hub never downgrades a stale report choice to /answer; session decisions use /answer', async () => {
+  const decisionRef = '33333333-3333-4333-8333-333333333333', reportId = '44444444-4444-4444-8444-444444444444';
+  const option = { sessionId: 's1', options: { A: { text: 'Yes' } } };
+  const e = await openHub({ reports: [{ reportId, latestRev: 3, revisions: [{ rev: 3 }] }],
+    decisions: [{ ...option, id: 1, decisionRef, reportId }, { ...option, id: 2 }] });
+  click(e, '[data-hub-tab="decisions"]');
+  click(e, '[data-hub-decision][data-id="1"]');
+  const write = e.fetches.at(-1);
+  assert.equal(write.url, '/board/decision');
+  const { requestId, ...body } = JSON.parse(write.opts.body);
+  assert.match(requestId, /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+  assert.deepEqual(body, { reportId, expectedReportRev: 3, decisionRef, answer: { option: 'A' } });
+  reply(write, 409, { ok: false, code: 'STALE' });
+  await flush();
+  assert.equal(posts(e).length, 0);
+  click(e, '[data-hub-decision][data-id="2"]');
+  assert.deepEqual(JSON.parse(posts(e)[0].opts.body), { sessionId: 's1', id: 2, option: 'A' });
+});
 const posts = e => e.fetches.filter(f => f.url === '/answer');
 // a delivery line as the page draws it (icons.js loaded, as the page does): its stopwatch is the clock icon
 const delivered = hhmm => new RegExp('전달됨 <svg class="ic ic-xs" aria-hidden="true" focusable="false"><use href="#i-clock"></use></svg>' + hhmm);

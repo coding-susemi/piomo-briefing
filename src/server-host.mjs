@@ -467,7 +467,7 @@ export function createServerHost(options) {
     const store = openStore(stateDir);
     const full = typeof d.buildFull === 'function' && typeof d.project === 'function'
       ? await d.buildFull(snap, now) : await d.buildViewModel(snap, now);
-    const published = publishBoardProjects(publishRoadmaps(full, store), store, now);
+    const published = publishBoardProjects(publishRoadmaps(full, store), store, now, snap);
     const vm = typeof d.buildFull === 'function' && typeof d.project === 'function'
       ? await d.project(published, now) : published;
     const cards = Array.isArray(full?.sessions) ? full.sessions : [];
