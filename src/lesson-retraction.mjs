@@ -7,7 +7,9 @@ import { createHash } from 'node:crypto';
 import { recordBoardEvent } from './board-events.mjs';
 import { BoardError, PROJECT_ID, SESSION_ID, requireId } from './board-ledger.mjs';
 import { formatBoardRoute, parseBoardRoute } from './board-routes.mjs';
+import { sanitizeEventId } from './lesson-candidate-guard.mjs';
 import { listLessonCandidates } from './lesson-candidates.mjs';
+import { requireSafeSubjectId, sanitizeFaultCode } from './lesson-ledger-guard.mjs';
 import {
   canonicalCandidateRoute, invalidateLinksAndFlagOwner, readLessonLinks, readLessonPromotions,
 } from './lesson-links.mjs';
@@ -18,14 +20,15 @@ import {
   recordLessonUsage, revocationPath,
 } from './lesson-revocations.mjs';
 import { SAFETY_FAULT_KINDS, readSafetyState, recordSafetyFault } from './lesson-safety.mjs';
+import { containsSensitive } from './redact-patterns.mjs';
 
 const REASON_SET = new Set(Object.values(RETRACTION_REASONS));
 const positiveInt = n => Number.isSafeInteger(n) && n > 0;
 
 function makeRetractionEventId(request, subjectId, now) {
-  if (request.eventId !== undefined) return requireId(request.eventId, SESSION_ID);
+  if (request.eventId !== undefined) return sanitizeEventId(requireId(request.eventId, SESSION_ID));
   const direct = `retract-${subjectId}-${now}`;
-  if (SESSION_ID.test(direct)) return direct;
+  if (SESSION_ID.test(direct) && !containsSensitive(direct)) return direct;
   const digest = createHash('sha256').update(subjectId).digest('hex').slice(0, 16);
   return `retract-${digest}-${now}`;
 }
@@ -81,7 +84,7 @@ function tripRetractionSafety(store, info, now) {
 }
 
 export function retractLesson(store, request, deps = {}) {
-  const subjectId = requireId(request?.subjectId, SESSION_ID);
+  const subjectId = requireSafeSubjectId(request?.subjectId, SESSION_ID);
   const reason = request?.reason;
   if (!REASON_SET.has(reason)) throw new BoardError('BAD_RETRACTION_REASON');
   const now = deps.now ?? Date.now();
@@ -124,7 +127,9 @@ export function retractLesson(store, request, deps = {}) {
         subjectId, reason, projectId: targets.projectId, candidates: targets.matchedCandidates,
         flaggedCards: state.flaggedCards, now,
       });
-      if (check === false || check?.ok === false) throw new BoardError(check?.code ?? 'SOURCE_RECONCILE_FAILED', 500);
+      if (check === false || check?.ok === false) {
+        throw new BoardError(sanitizeFaultCode(check?.code, 'SOURCE_RECONCILE_FAILED'), 500);
+      }
     }
     state.sourceReconciled = true;
     state.step = 'emit_event';
@@ -142,8 +147,7 @@ export function retractLesson(store, request, deps = {}) {
     });
   } catch (err) {
     if (!(err instanceof Error)) throw err;
-    const faultCode = err instanceof BoardError ? err.code
-      : (typeof err.code === 'string' && SESSION_ID.test(err.code) ? err.code : 'RETRACTION_FAULT');
+    const faultCode = sanitizeFaultCode(err.code, 'RETRACTION_FAULT');
     if (!state.genBumped) {
       const bumpedGen = bumpIndexGenBestEffort(store);
       if (bumpedGen !== null) {

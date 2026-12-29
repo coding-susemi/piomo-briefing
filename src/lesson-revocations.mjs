@@ -4,9 +4,14 @@ import {
   replaceBoardRecord, requireId, withBoardLock,
 } from './board-ledger.mjs';
 import { sanitizeEventId } from './lesson-candidate-guard.mjs';
+import {
+  RETRACTION_REASONS, RETRACTION_REASON_SET, hasExactKeys, isSafeCardId, isSafeEventToken,
+  isSafeSessionId, isSafeSubjectId, requireSafeCardId, requireSafeSessionId, requireSafeSubjectId,
+} from './lesson-ledger-guard.mjs';
 import { updateCandidateStateUnlocked } from './lesson-links.mjs';
 import { SAFE_TOKEN_ID } from './lesson-scope.mjs';
 
+export { RETRACTION_REASONS };
 export const REVOCATIONS_DIR = 'board-v1/revocations';
 export const REVOCATION_SCHEMA = 'briefing.lesson-revocation/1';
 export const INDEX_STATE_PATH = 'board-v1/lessons/index-state.json';
@@ -21,39 +26,39 @@ export const USAGE_KINDS = Object.freeze({
   APPLIED: 'applied',
   REVERSED: 'reversed',
 });
-export const RETRACTION_REASONS = Object.freeze({
-  REOPEN: 'reopen',
-  REVERSAL: 'reversal',
-  DELETION: 'deletion',
-  REVOCATION: 'revocation',
-  EXPIRY: 'expiry',
-});
 
+const REVOCATION_KEYS = Object.freeze(['schema', 'subjectId', 'reason', 'projectId', 'eventId', 'relatedIds', 'retractedAt']);
+const INDEX_STATE_KEYS = Object.freeze(['schema', 'status', 'gen', 'indexedAt', 'evictedIds']);
+const USAGE_TOP_KEYS = Object.freeze(['schema', 'events']);
+const USAGE_ENTRY_KEYS = Object.freeze(['candidateId', 'cardId', 'projectId', 'kind', 'sessionId', 'at']);
 const INDEX_STATUS_SET = new Set(Object.values(INDEX_STATUS));
 const USAGE_KIND_SET = new Set(Object.values(USAGE_KINDS));
-const REASON_SET = new Set(Object.values(RETRACTION_REASONS));
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const nonNegInt = n => Number.isSafeInteger(n) && n >= 0;
 const matches = (re, v) => typeof v === 'string' && re.test(v);
 
-export const revocationPath = subjectId => `${REVOCATIONS_DIR}/${requireId(subjectId, SESSION_ID)}.json`;
+export const revocationPath = subjectId => `${REVOCATIONS_DIR}/${requireSafeSubjectId(subjectId, SESSION_ID)}.json`;
 
 function validRevocation(raw, expectedSubjectId) {
-  return isObj(raw) && raw.schema === REVOCATION_SCHEMA
-    && raw.subjectId === expectedSubjectId
-    && REASON_SET.has(raw.reason)
+  return hasExactKeys(raw, REVOCATION_KEYS) && raw.schema === REVOCATION_SCHEMA
+    && raw.subjectId === expectedSubjectId && isSafeSubjectId(raw.subjectId, SESSION_ID)
+    && RETRACTION_REASON_SET.has(raw.reason)
     && (raw.projectId === null || matches(PROJECT_ID, raw.projectId))
-    && matches(SAFE_TOKEN_ID, raw.eventId)
-    && Array.isArray(raw.relatedIds) && raw.relatedIds.every(id => matches(SAFE_TOKEN_ID, id))
+    && isSafeEventToken(raw.eventId)
+    && Array.isArray(raw.relatedIds) && raw.relatedIds.every(id => isSafeSubjectId(id, SAFE_TOKEN_ID))
     && Number.isSafeInteger(raw.retractedAt);
 }
 
 export function readRevocation(store, subjectId) {
-  const id = requireId(subjectId, SESSION_ID);
+  const id = requireSafeSubjectId(subjectId, SESSION_ID);
   const raw = readBoardRecord(store, revocationPath(id));
   if (raw === null) return null;
   if (!validRevocation(raw, id)) throw new BoardError('IO_ERROR', 500);
-  return Object.freeze({ ...raw, relatedIds: Object.freeze([...raw.relatedIds]) });
+  return Object.freeze({
+    schema: REVOCATION_SCHEMA, subjectId: raw.subjectId, reason: raw.reason,
+    projectId: raw.projectId, eventId: raw.eventId,
+    relatedIds: Object.freeze([...raw.relatedIds]), retractedAt: raw.retractedAt,
+  });
 }
 
 export function listRevocations(store) {
@@ -61,7 +66,7 @@ export function listRevocations(store) {
   for (const name of boardEntries(store, REVOCATIONS_DIR)) {
     if (!name.endsWith('.json')) continue;
     const subjectId = name.slice(0, -5);
-    if (!SESSION_ID.test(subjectId)) throw new BoardError('IO_ERROR', 500);
+    if (!isSafeSubjectId(subjectId, SESSION_ID)) throw new BoardError('IO_ERROR', 500);
     const rec = readRevocation(store, subjectId);
     if (rec) records.push(rec);
   }
@@ -100,12 +105,16 @@ export function readIndexState(store) {
       evictedIds: Object.freeze([]),
     });
   }
-  if (raw.schema !== INDEX_STATE_SCHEMA || !INDEX_STATUS_SET.has(raw.status) || !nonNegInt(raw.gen)
+  if (!hasExactKeys(raw, INDEX_STATE_KEYS) || raw.schema !== INDEX_STATE_SCHEMA
+    || !INDEX_STATUS_SET.has(raw.status) || !nonNegInt(raw.gen)
     || (raw.indexedAt !== null && !Number.isSafeInteger(raw.indexedAt))
-    || !Array.isArray(raw.evictedIds) || !raw.evictedIds.every(id => matches(SAFE_TOKEN_ID, id))) {
+    || !Array.isArray(raw.evictedIds) || !raw.evictedIds.every(id => isSafeSubjectId(id, SAFE_TOKEN_ID))) {
     throw new BoardError('IO_ERROR', 500);
   }
-  return Object.freeze({ ...raw, evictedIds: Object.freeze([...raw.evictedIds]) });
+  return Object.freeze({
+    schema: INDEX_STATE_SCHEMA, status: raw.status, gen: raw.gen,
+    indexedAt: raw.indexedAt, evictedIds: Object.freeze([...raw.evictedIds]),
+  });
 }
 
 export function setIndexStatus(store, status, now = Date.now()) {
@@ -127,12 +136,14 @@ export function setIndexStatus(store, status, now = Date.now()) {
 
 // Retraction-first Step (1) + Step (2): write revocations/<subjectId>.json, evict immediately, bump index gen.
 export function commitRevocationAndBumpGen(store, input, now = Date.now()) {
-  const subjectId = requireId(input?.subjectId, SESSION_ID);
-  if (!REASON_SET.has(input?.reason)) throw new BoardError('BAD_RETRACTION_REASON');
+  const subjectId = requireSafeSubjectId(input?.subjectId, SESSION_ID);
+  if (!RETRACTION_REASON_SET.has(input?.reason)) throw new BoardError('BAD_RETRACTION_REASON');
   if (!Number.isSafeInteger(now)) throw new BoardError('BAD_TIME');
   const projectId = input.projectId == null ? null : requireId(input.projectId, PROJECT_ID);
   const eventId = sanitizeEventId(input.eventId ?? `retract-${subjectId}-${now}`);
-  const relatedIds = [...new Set([subjectId, ...(input.relatedIds ?? [])].filter(id => matches(SAFE_TOKEN_ID, id)))];
+  if (input.relatedIds !== undefined && !Array.isArray(input.relatedIds)) throw new BoardError('BAD_ID');
+  const extraRelated = (input.relatedIds ?? []).map(id => requireSafeSubjectId(id, SAFE_TOKEN_ID));
+  const relatedIds = [...new Set([subjectId, ...extraRelated])];
   const candidateIds = [...new Set((input.candidateIds ?? []).filter(id => matches(UUID, id)))];
   return withBoardLock(store, () => {
     const revocation = {
@@ -183,20 +194,29 @@ export function bumpIndexGenBestEffort(store) {
   }
 }
 
+function canonicalUsageEvent(entry) {
+  return {
+    candidateId: entry.candidateId, cardId: entry.cardId, projectId: entry.projectId,
+    kind: entry.kind, sessionId: entry.sessionId, at: entry.at,
+  };
+}
+
 function validUsageEvent(entry) {
-  return isObj(entry) && matches(UUID, entry.candidateId) && matches(SESSION_ID, entry.cardId)
-    && matches(PROJECT_ID, entry.projectId) && USAGE_KIND_SET.has(entry.kind)
-    && (entry.sessionId === null || matches(SESSION_ID, entry.sessionId))
+  return hasExactKeys(entry, USAGE_ENTRY_KEYS) && matches(UUID, entry.candidateId)
+    && isSafeCardId(entry.cardId) && matches(PROJECT_ID, entry.projectId)
+    && USAGE_KIND_SET.has(entry.kind)
+    && (entry.sessionId === null || isSafeSessionId(entry.sessionId))
     && Number.isSafeInteger(entry.at);
 }
 
 function readUsageLedger(store) {
   const raw = readBoardRecord(store, USAGE_PATH);
   if (raw === null) return { schema: USAGE_SCHEMA, events: [] };
-  if (raw.schema !== USAGE_SCHEMA || !Array.isArray(raw.events) || !raw.events.every(validUsageEvent)) {
+  if (!hasExactKeys(raw, USAGE_TOP_KEYS) || raw.schema !== USAGE_SCHEMA
+    || !Array.isArray(raw.events) || !raw.events.every(validUsageEvent)) {
     throw new BoardError('IO_ERROR', 500);
   }
-  return raw;
+  return { schema: USAGE_SCHEMA, events: raw.events.map(canonicalUsageEvent) };
 }
 
 const emptyCounts = () => ({ shown: 0, cited: 0, applied: 0, reversed: 0 });
@@ -206,16 +226,16 @@ export function recordLessonUsage(store, input, now = Date.now()) {
   if (!Number.isSafeInteger(now)) throw new BoardError('BAD_TIME');
   const entry = {
     candidateId: requireId(input.candidateId, UUID),
-    cardId: requireId(input.cardId, SESSION_ID),
+    cardId: requireSafeCardId(input.cardId),
     projectId: requireId(input.projectId, PROJECT_ID),
     kind: input.kind,
-    sessionId: input.sessionId == null ? null : requireId(input.sessionId, SESSION_ID),
+    sessionId: input.sessionId == null ? null : requireSafeSessionId(input.sessionId),
     at: now,
   };
   return withBoardLock(store, () => {
     const ledger = readUsageLedger(store);
-    ledger.events.push(entry);
-    replaceBoardRecord(store, USAGE_PATH, ledger);
+    const next = { schema: USAGE_SCHEMA, events: [...ledger.events.map(canonicalUsageEvent), entry] };
+    replaceBoardRecord(store, USAGE_PATH, next);
     return Object.freeze({ ...entry });
   });
 }
@@ -223,7 +243,7 @@ export function recordLessonUsage(store, input, now = Date.now()) {
 export function readLessonUsage(store, filter = {}) {
   if (filter.projectId !== undefined) requireId(filter.projectId, PROJECT_ID);
   if (filter.candidateId !== undefined) requireId(filter.candidateId, UUID);
-  if (filter.cardId !== undefined) requireId(filter.cardId, SESSION_ID);
+  if (filter.cardId !== undefined) requireSafeCardId(filter.cardId);
   if (filter.kind !== undefined && !USAGE_KIND_SET.has(filter.kind)) throw new BoardError('BAD_USAGE');
   const events = readUsageLedger(store).events.filter(e => (filter.projectId === undefined || e.projectId === filter.projectId)
     && (filter.candidateId === undefined || e.candidateId === filter.candidateId)

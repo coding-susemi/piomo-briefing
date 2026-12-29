@@ -1,19 +1,26 @@
+// allow: SIZE_OK — adversarial regression suite required in this file by Task 15 verification command
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as nodeFs from 'node:fs';
+import { join } from 'node:path';
 import { readNotification } from '../src/board-events.mjs';
 import { formatBoardRoute } from '../src/board-routes.mjs';
 import { readFeedback } from '../src/feedback-store.mjs';
 import {
-  canonicalCandidateRoute, confirmCapture, prepareCapture, readLessonInbox,
-  readLessonLinks, readLessonPromotions, reconcileCard, reconcileLink,
+  LESSON_LINKS_PATH, PROMOTIONS_PATH, canonicalCandidateRoute, confirmCapture, prepareCapture,
+  readLessonInbox, readLessonLinks, readLessonPromotions, reconcileCard, reconcileLink,
 } from '../src/lesson-bridge.mjs';
 import { admitLessonCandidate, readLessonCandidate } from '../src/lesson-candidates.mjs';
 import {
-  RETRACTION_REASONS, completeLessonIndexing, readIndexState, recommendLessons, retractLesson,
+  INDEX_STATE_PATH, RETRACTION_REASONS, USAGE_KINDS, USAGE_PATH, completeLessonIndexing,
+  readIndexState, readLessonUsage, readRevocation, recommendLessons, recordLessonUsage,
+  retractLesson, revocationPath,
 } from '../src/lesson-index.mjs';
-import { commitCardWritten } from '../src/lesson-promotion-steps.mjs';
-import { readSafetyState } from '../src/lesson-safety.mjs';
+import { buildInConditionRange } from '../src/lesson-live-check.mjs';
+import { cardHandoffToken } from '../src/lesson-memento-observe.mjs';
+import { commitCardWritten, repairLinkAndVerify } from '../src/lesson-promotion-steps.mjs';
+import { commitRevocationAndBumpGen } from '../src/lesson-revocations.mjs';
+import { SAFETY_FAULT_KINDS, readSafetyState, recordSafetyFault } from '../src/lesson-safety.mjs';
 import { readProjectRegistry, tombstoneProject } from '../src/project-registry.mjs';
 import { appendReportRevision } from '../src/report-versions.mjs';
 import { openStore } from '../src/store.mjs';
@@ -256,4 +263,274 @@ test('Polish: decision with supplemental reportId keeps decision route and verif
   const repaired = await reconcileLink(env.store, { candidateId: adm.candidate.candidateId, actor: ownerActor(env) }, { host: memento.host, now: T0 + 110 });
   assert.deepEqual([repaired.ok, repaired.state], [true, 'verified']);
   assert.equal(readLessonCandidate(env.store, adm.candidate.candidateId).state, 'verified');
+});
+
+function collectBoardDump(dir) {
+  const root = join(dir, 'board-v1');
+  const chunks = [];
+  const walk = cur => {
+    if (!nodeFs.existsSync(cur)) return;
+    for (const entry of nodeFs.readdirSync(cur, { withFileTypes: true })) {
+      const full = join(cur, entry.name);
+      chunks.push(entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile()) chunks.push(nodeFs.readFileSync(full, 'utf8'));
+    }
+  };
+  walk(root);
+  return chunks.join('\n');
+}
+
+function openInterceptStore(dir, onWrite) {
+  return openStore(dir, {
+    fs: {
+      ...nodeFs,
+      writeFileSync(p, data, opts) {
+        onWrite(String(p).replace(/\\/g, '/'), String(data));
+        return nodeFs.writeFileSync(p, data, opts);
+      },
+    },
+    sleep: () => {},
+  });
+}
+
+test('Round 2 High #1: secret IDs never persist raw across ledgers while canonical Memento cardId 20261229-1234 succeeds', async t => {
+  const env = setupLessonProject(t);
+  enableLessonFlags(env.store, { notifications: true });
+  const memento = createFakeMemento();
+
+  // Canonical all-digit 4-char Memento cardId (hits phone pattern if unhandled) MUST succeed end-to-end.
+  const canonical = await admitAndPromotePin(env, memento, { cardId: '20261229-1234', cardRev: 1, now: T0 + 100 });
+  completeLessonIndexing(env.store, T0 + 150);
+  const rec = await recommendLessons(env.store, {
+    projectId: env.projectId, symptomKey: DEFAULT_PIN_CLAIM.symptomKey, build: '1.5.0',
+  }, { host: memento.host, now: T0 + 160 });
+  assert.deepEqual(rec.cards.map(c => c.cardId), ['20261229-1234']);
+  recordLessonUsage(env.store, {
+    candidateId: canonical.candidate.candidateId, cardId: '20261229-1234',
+    projectId: env.projectId, kind: USAGE_KINDS.SHOWN, sessionId: env.sessionId,
+  }, T0 + 165);
+  assert.equal(readLessonUsage(env.store, { cardId: '20261229-1234' }).totals.shown, 1);
+
+  const secretEventId = 'ghp_EventIdSecret1234567890abcdef12';
+  const secretSubjectId = 'AKIAIOSFODNN7EXAMPLE';
+  const secretCardId = 'ghp_CardIdSecret1234567890abcdef12';
+  const secretSessionId = 'ghp_SessionSecret1234567890abcdef12';
+  const secretFaultCode = 'ghp_FaultCodeSecret1234567890abcdef';
+
+  // Retract canonical cardId with a secret eventId: retraction succeeds, eventId redacted in revocation & pending.json.
+  const ret = retractLesson(env.store, {
+    subjectId: '20261229-1234', reason: RETRACTION_REASONS.REVOCATION, eventId: secretEventId,
+  }, { now: T0 + 170 });
+  assert.deepEqual([ret.ok, ret.revocationWritten, ret.eventEmitted], [true, true, true]);
+  assert.match(readRevocation(env.store, '20261229-1234').eventId, /^redacted-[0-9a-f]{12}$/);
+
+  // Sensitive subjectId & relatedIds are rejected before touching revocations/ or index-state.json.
+  assert.throws(() => retractLesson(env.store, { subjectId: secretSubjectId, reason: RETRACTION_REASONS.REVOCATION }, { now: T0 + 175 }), e => e.code === 'BAD_ID');
+  assert.throws(() => commitRevocationAndBumpGen(env.store, { subjectId: secretSubjectId, reason: RETRACTION_REASONS.REVOCATION }, T0 + 176), e => e.code === 'BAD_ID');
+  assert.throws(() => commitRevocationAndBumpGen(env.store, {
+    subjectId: canonical.candidate.candidateId, reason: RETRACTION_REASONS.REVOCATION, relatedIds: [secretSubjectId],
+  }, T0 + 177), e => e.code === 'BAD_ID');
+
+  // Sensitive cardId (observed, explicit confirm, commitCardWritten, usage) and sensitive sessionId are rejected.
+  const pin2 = createVerifiedPin(env, { claim: { ...DEFAULT_PIN_CLAIM, symptomKey: 'secret.card.guard' } });
+  const adm2 = admitLessonCandidate(env.store, makePinEvent(env, pin2), { access: env.access, now: T0 + 180 });
+  const prep2 = await prepareCapture(env.store, { candidateId: adm2.candidate.candidateId, actor: ownerActor(env) }, { host: memento.host, now: T0 + 181 });
+  memento.addCard({ id: secretCardId, rev: 1, sourceRef: prep2.packet.payload.sourceRef });
+  const obsPaused = await reconcileCard(env.store, { handoffId: prep2.handoffId, actor: ownerActor(env) }, { host: memento.host, now: T0 + 182 });
+  assert.deepEqual([obsPaused.ok, obsPaused.paused, obsPaused.code], [false, true, 'PRE_RESPONSE_DISCONNECT']);
+  assert.equal(readLessonPromotions(env.store).promotions[adm2.candidate.candidateId].cardId, null);
+  await assert.rejects(() => confirmCapture(env.store, {
+    handoffId: prep2.handoffId, cardId: secretCardId, cardRev: 1, actor: ownerActor(env),
+  }, { host: memento.host, now: T0 + 183 }), e => e.code === 'BAD_ID');
+  assert.throws(() => commitCardWritten(env.store, {
+    candidateId: adm2.candidate.candidateId, card: { id: secretCardId, rev: 1 }, checkGate: () => ({ ok: true }),
+  }, T0 + 184), e => e.code === 'BAD_ID');
+  assert.throws(() => recordLessonUsage(env.store, {
+    candidateId: adm2.candidate.candidateId, cardId: secretCardId, projectId: env.projectId, kind: USAGE_KINDS.SHOWN,
+  }, T0 + 185), e => e.code === 'BAD_ID');
+  assert.throws(() => recordLessonUsage(env.store, {
+    candidateId: adm2.candidate.candidateId, cardId: '20261229-1234', projectId: env.projectId,
+    kind: USAGE_KINDS.SHOWN, sessionId: secretSessionId,
+  }, T0 + 186), e => e.code === 'BAD_ID');
+
+  // Sensitive faultCode from reconcileSource or store error is sanitized before persisting to safety.json.
+  const faultRet = retractLesson(env.store, {
+    subjectId: adm2.candidate.candidateId, reason: RETRACTION_REASONS.DELETION, eventId: 'evt-fault-secret-1',
+  }, { now: T0 + 190, reconcileSource: () => ({ ok: false, code: secretFaultCode }) });
+  assert.deepEqual([faultRet.ok, faultRet.safetyTripped, faultRet.code], [false, true, 'SOURCE_RECONCILE_FAILED']);
+  assert.equal(readSafetyState(env.store).faults[0].code, 'SOURCE_RECONCILE_FAILED');
+
+  const envAws = setupLessonProject(t);
+  enableLessonFlags(envAws.store, { notifications: true });
+  const mAws = createFakeMemento();
+  const awsItem = await admitAndPromotePin(envAws, mAws, { cardId: '20261229-2345', cardRev: 1, now: T0 + 100 });
+  const awsFault = retractLesson(envAws.store, {
+    subjectId: awsItem.candidate.candidateId, reason: RETRACTION_REASONS.DELETION, eventId: 'evt-aws-fault',
+  }, {
+    now: T0 + 120,
+    reconcileSource() { throw Object.assign(new Error('source boom'), { code: secretSubjectId }); },
+  });
+  assert.deepEqual([awsFault.ok, awsFault.safetyTripped, awsFault.code], [false, true, 'RETRACTION_FAULT']);
+  assert.equal(readSafetyState(envAws.store).faults[0].code, 'RETRACTION_FAULT');
+
+  const dump = `${collectBoardDump(env.dir)}\n${collectBoardDump(envAws.dir)}`;
+  for (const secret of [secretEventId, secretSubjectId, secretCardId, secretSessionId, secretFaultCode]) {
+    assert.equal(dump.includes(secret), false, `leaked secret on disk: ${secret}`);
+  }
+});
+
+test('Round 2 High #2: all 11 tampered schema mutations across the 5 Task 15 ledgers are rejected', async t => {
+  const env = setupLessonProject(t);
+  enableLessonFlags(env.store);
+  const memento = createFakeMemento();
+  const live = await admitAndPromotePin(env, memento, { cardId: '20261229-sch1', cardRev: 1, now: T0 + 100 });
+  const retItem = await admitAndPromotePin(env, memento, {
+    cardId: '20261229-sch2', cardRev: 1, now: T0 + 110,
+    claim: { ...DEFAULT_PIN_CLAIM, symptomKey: 'schema.retracted' },
+  });
+  completeLessonIndexing(env.store, T0 + 120);
+  recordLessonUsage(env.store, {
+    candidateId: live.candidate.candidateId, cardId: '20261229-sch1', projectId: env.projectId, kind: USAGE_KINDS.SHOWN,
+  }, T0 + 125);
+  assert.equal(retractLesson(env.store, {
+    subjectId: retItem.candidate.candidateId, reason: RETRACTION_REASONS.REOPEN, eventId: 'evt-schema-ret',
+  }, { now: T0 + 130 }).ok, true);
+
+  const revRel = revocationPath(retItem.candidate.candidateId);
+  const mutations = [
+    ['linksTopExtraKey', LESSON_LINKS_PATH, d => { d.extra = 1; }, () => readLessonLinks(env.store)],
+    ['linksEntryExtraKey', LESSON_LINKS_PATH, d => { d.links['20261229-sch1'].extra = 1; }, () => readLessonLinks(env.store)],
+    ['linksBadReasonString', LESSON_LINKS_PATH, d => { d.links['20261229-sch2'].invalidationReason = 'arbitrary'; }, () => readLessonLinks(env.store)],
+    ['linksBadOwnerActionReason', LESSON_LINKS_PATH, d => { d.links['20261229-sch2'].ownerActionReason = 'arbitrary'; }, () => readLessonLinks(env.store)],
+    ['promosTopExtraKey', PROMOTIONS_PATH, d => { d.extra = 1; }, () => readLessonPromotions(env.store)],
+    ['promosEntryExtraKey', PROMOTIONS_PATH, d => { d.promotions[live.candidate.candidateId].extra = 1; }, () => readLessonPromotions(env.store)],
+    ['promosBadPauseReason', PROMOTIONS_PATH, d => { d.promotions[live.candidate.candidateId].paused = true; d.promotions[live.candidate.candidateId].pauseReason = 'ARBITRARY'; }, () => readLessonPromotions(env.store)],
+    ['promosBadOwnerActionReason', PROMOTIONS_PATH, d => { d.promotions[retItem.candidate.candidateId].ownerActionReason = 'arbitrary'; }, () => readLessonPromotions(env.store)],
+    ['promosBadInvalidationReason', PROMOTIONS_PATH, d => { d.promotions[retItem.candidate.candidateId].invalidationReason = 'arbitrary'; }, () => readLessonPromotions(env.store)],
+    ['promosBadVerifiedAt', PROMOTIONS_PATH, d => { d.promotions[live.candidate.candidateId].verifiedAt = 'not-a-timestamp'; }, () => readLessonPromotions(env.store)],
+    ['promosBadRetractedAt', PROMOTIONS_PATH, d => { d.promotions[retItem.candidate.candidateId].retractedAt = 'not-a-timestamp'; }, () => readLessonPromotions(env.store)],
+    ['revocationExtraKey', revRel, d => { d.extra = 1; }, () => readRevocation(env.store, retItem.candidate.candidateId)],
+    ['indexStateExtraKey', INDEX_STATE_PATH, d => { d.extra = 1; }, () => readIndexState(env.store)],
+    ['usageTopExtraKey', USAGE_PATH, d => { d.extra = 1; }, () => readLessonUsage(env.store)],
+    ['usageEntryExtraKey', USAGE_PATH, d => { d.events[0].extra = 1; }, () => readLessonUsage(env.store)],
+  ];
+
+  for (const [label, rel, mutate, readFn] of mutations) {
+    const original = env.store.readText(rel);
+    const tampered = JSON.parse(original);
+    mutate(tampered);
+    env.store.replace(rel, JSON.stringify(tampered) + '\n');
+    try {
+      assert.throws(readFn, e => e.code === 'IO_ERROR', label);
+    } finally {
+      env.store.replace(rel, original);
+    }
+  }
+});
+
+test('Round 2 Medium #3, #4 & Low #5: expiry in all promotion steps, bounded inline handoff, and non-string query filters', async t => {
+  const env = setupLessonProject(t);
+  enableLessonFlags(env.store);
+  const memento = createFakeMemento();
+  const expiresAt = T0 + 500;
+
+  // Medium #3a: candidate expiring after prepareCapture blocked at commitCardWritten.
+  const v1 = createVerifiedPin(env, { claim: { ...DEFAULT_PIN_CLAIM, symptomKey: 'exp.step1' } });
+  const a1 = admitLessonCandidate(env.store, makePinEvent(env, v1, { expiresAt }), { access: env.access, now: T0 + 100 });
+  const p1 = await prepareCapture(env.store, { candidateId: a1.candidate.candidateId, actor: ownerActor(env) }, { host: memento.host, now: T0 + 110 });
+  memento.addCard({ id: '20261229-ex1', rev: 1, sourceRef: p1.packet.payload.sourceRef });
+  const expCommit = await confirmCapture(env.store, { handoffId: p1.handoffId, actor: ownerActor(env) }, { host: memento.host, now: expiresAt });
+  assert.deepEqual([expCommit.ok, expCommit.state, expCommit.code], [false, 'prepared', 'CANDIDATE_EXPIRED']);
+  assert.equal(readLessonLinks(env.store).links['20261229-ex1'], undefined);
+
+  // Medium #3b: candidate expiring after commitCardWritten blocked at writeLinkStep.
+  const commitOk = commitCardWritten(env.store, {
+    candidateId: a1.candidate.candidateId, card: { id: '20261229-ex1', rev: 1 }, checkGate: () => ({ ok: true }),
+  }, T0 + 200);
+  assert.equal(commitOk.ok, true);
+  const expWrite = await reconcileLink(env.store, { candidateId: a1.candidate.candidateId, actor: ownerActor(env) }, { host: memento.host, now: expiresAt });
+  assert.deepEqual([expWrite.ok, expWrite.state, expWrite.code], [false, 'card_written', 'CANDIDATE_EXPIRED']);
+  assert.equal(readLessonLinks(env.store).links['20261229-ex1'], undefined);
+
+  // Medium #3c: candidate expiring after writeLinkStep blocked at verifyLinkStep.
+  const stopVerifyStore = openInterceptStore(env.dir, (p, data) => {
+    if (p.includes('promotions.json') && data.includes('"state":"verified"')) throw Object.assign(new Error('halt verify'), { code: 'EIO' });
+  });
+  assert.throws(() => repairLinkAndVerify(stopVerifyStore, a1.candidate.candidateId, T0 + 250));
+  assert.equal(readLessonPromotions(env.store).promotions[a1.candidate.candidateId].state, 'link_written');
+  const expVerify = await reconcileLink(env.store, { candidateId: a1.candidate.candidateId, actor: ownerActor(env) }, { host: memento.host, now: expiresAt });
+  assert.deepEqual([expVerify.ok, expVerify.state, expVerify.code], [false, 'link_written', 'CANDIDATE_EXPIRED']);
+  assert.equal(readLessonPromotions(env.store).promotions[a1.candidate.candidateId].state, 'link_written');
+
+  // Medium #4: prefix<handoffId>suffix does not correlate while bounded token does.
+  const v4 = createVerifiedPin(env, { claim: { ...DEFAULT_PIN_CLAIM, symptomKey: 'inline.bounds' } });
+  const a4 = admitLessonCandidate(env.store, makePinEvent(env, v4), { access: env.access, now: T0 + 100 });
+  const p4 = await prepareCapture(env.store, { candidateId: a4.candidate.candidateId, actor: ownerActor(env) }, { host: memento.host, now: T0 + 110 });
+  for (const wrapped of [`prefix${p4.handoffId}suffix`, `pre_${p4.handoffId}`, `${p4.handoffId}-suf`]) {
+    assert.equal(cardHandoffToken({ id: '20261229-ib1', rev: 1, notes: wrapped }), null, wrapped);
+  }
+  memento.addCard({ id: '20261229-ib1', rev: 1, sourceRef: 'manual', notes: `prefix${p4.handoffId}suffix` });
+  const noMatch = await reconcileCard(env.store, { handoffId: p4.handoffId, actor: ownerActor(env) }, { host: memento.host, now: T0 + 120 });
+  assert.deepEqual([noMatch.ok, noMatch.code], [false, 'PRE_RESPONSE_DISCONNECT']);
+  memento.updateCard('20261229-ib1', { notes: `handoffId=${p4.handoffId}\nok=1` });
+  const matched = await reconcileCard(env.store, { handoffId: p4.handoffId, actor: ownerActor(env) }, { host: memento.host, now: T0 + 125 });
+  assert.deepEqual([matched.ok, matched.state], [true, 'verified']);
+
+  // Low #5: non-string optional query filters throw BoardError('BAD_QUERY'), never TypeError.
+  completeLessonIndexing(env.store, T0 + 130);
+  for (const badFilter of [{ component: 123 }, { platform: ['win32'] }, { scenario: { k: 1 } }, { component: null }]) {
+    assert.throws(() => buildInConditionRange({ build: '1.5.0', ...badFilter }, DEFAULT_PIN_CLAIM.condition), e => e.code === 'BAD_QUERY');
+    await assert.rejects(() => recommendLessons(env.store, {
+      projectId: env.projectId, symptomKey: 'inline.bounds', build: '1.5.0', ...badFilter,
+    }, { host: memento.host, now: T0 + 135 }), e => e.code === 'BAD_QUERY');
+  }
+});
+
+test('Round 2 Low #6: cross-process flag disable, safety halt, or tombstone blocks writeLinkStep and verifyLinkStep', async t => {
+  const gateMutators = [
+    ['disableFlag', env => enableLessonFlags(env.store, { lessonPromotion: false }), 'PROMOTION_DISABLED', false],
+    ['tripSafety', env => recordSafetyFault(env.store, {
+      kind: SAFETY_FAULT_KINDS.LEAK, eventId: 'evt-gate-halt', projectId: env.projectId, code: 'LEAK_TEST',
+    }, T0 + 210), 'SAFETY_HALTED', false],
+    ['tombstone', env => tombstoneProject(env.store, {
+      requestId: '33333333-3333-4333-8333-333333333333',
+      expectedRevision: readProjectRegistry(env.store).revision,
+      projectId: env.projectId,
+    }), 'DELETED', true],
+  ];
+
+  for (const stage of ['writeLinkStep', 'verifyLinkStep']) {
+    for (const [label, mutateGate, expectedCode, expectThrow] of gateMutators) {
+      const env = setupLessonProject(t);
+      enableLessonFlags(env.store);
+      const memento = createFakeMemento();
+      const v = createVerifiedPin(env);
+      const a = admitLessonCandidate(env.store, makePinEvent(env, v), { access: env.access, now: T0 + 100 });
+      const cid = a.candidate.candidateId;
+      const p = await prepareCapture(env.store, { candidateId: cid, actor: ownerActor(env) }, { host: memento.host, now: T0 + 110 });
+      assert.equal(commitCardWritten(env.store, {
+        candidateId: cid, card: { id: '20261229-g001', rev: 1 }, checkGate: () => ({ ok: true }),
+      }, T0 + 120).ok, true);
+
+      if (stage === 'verifyLinkStep') {
+        const stopVerify = openInterceptStore(env.dir, (fp, data) => {
+          if (fp.includes('promotions.json') && data.includes('"state":"verified"')) throw Object.assign(new Error('stop'), { code: 'EIO' });
+        });
+        assert.throws(() => repairLinkAndVerify(stopVerify, cid, T0 + 125));
+        assert.equal(readLessonPromotions(env.store).promotions[cid].state, 'link_written');
+      }
+
+      mutateGate(env);
+      if (expectThrow) {
+        assert.throws(() => repairLinkAndVerify(env.store, cid, T0 + 130), e => e.code === expectedCode, `${stage}:${label}`);
+      } else {
+        const res = repairLinkAndVerify(env.store, cid, T0 + 130);
+        assert.deepEqual([res.ok, res.code], [false, expectedCode], `${stage}:${label}`);
+      }
+      const expectedState = stage === 'writeLinkStep' ? 'card_written' : 'link_written';
+      assert.equal(readLessonPromotions(env.store).promotions[cid].state, expectedState, `${stage}:${label}`);
+      if (stage === 'writeLinkStep') assert.equal(readLessonLinks(env.store).links['20261229-g001'], undefined, `${stage}:${label}`);
+    }
+  }
 });

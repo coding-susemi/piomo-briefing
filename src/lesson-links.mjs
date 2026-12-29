@@ -1,25 +1,25 @@
 // Canonical lesson backlinks (board-v1/lesson-links.json) and promotion ledger persistence.
 import {
-  BoardError, PROJECT_ID, SESSION_ID, UUID, readBoardRecord, replaceBoardRecord, requireId, withBoardLock,
+  BoardError, UUID, readBoardRecord, replaceBoardRecord, requireId, withBoardLock,
 } from './board-ledger.mjs';
 import { formatBoardRoute, parseBoardRoute } from './board-routes.mjs';
 import { readLessonCandidate } from './lesson-candidates.mjs';
-import { CANDIDATE_STATES, HEX_64 } from './lesson-scope.mjs';
+import {
+  HANDOFF_ID_RE, OWNER_ACTION_REASON, PROMOTION_STATES, RETRACTION_REASON_SET,
+  canonicalLinkEntry, canonicalPromotionEntry, hasExactKeys, validLinkEntry, validPromotionEntry,
+} from './lesson-ledger-guard.mjs';
+import { CANDIDATE_STATES } from './lesson-scope.mjs';
 
+export { HANDOFF_ID_RE, OWNER_ACTION_REASON, PROMOTION_STATES };
 export const LESSON_LINKS_PATH = 'board-v1/lesson-links.json';
 export const LESSON_LINKS_SCHEMA = 'briefing.lesson-links/1';
 export const PROMOTIONS_PATH = 'board-v1/lessons/promotions.json';
 export const PROMOTIONS_SCHEMA = 'briefing.lesson-promotions/1';
-export const HANDOFF_ID_RE = new RegExp(`^lho_${UUID.source.slice(1)}`);
-export const PROMOTION_STATES = Object.freeze(['prepared', 'card_written', 'link_written', 'verified', 'retracted']);
-export const OWNER_ACTION_REASON = 'owner_status_review_required';
 
-const PROMO_STATE_SET = new Set(PROMOTION_STATES);
+const LINKS_TOP_KEYS = Object.freeze(['schema', 'links']);
+const PROMOS_TOP_KEYS = Object.freeze(['schema', 'promotions']);
 const CANDIDATE_STATE_SET = new Set(CANDIDATE_STATES);
-const LINK_STATUS_SET = new Set(['active', 'invalidated']);
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
-const positiveInt = n => Number.isSafeInteger(n) && n > 0;
-const matches = (re, v) => typeof v === 'string' && re.test(v);
 
 export function canonicalCandidateRoute(candidate) {
   if (!isObj(candidate) || !isObj(candidate.evidenceRef)) throw new BoardError('BAD_ROUTE');
@@ -36,72 +36,40 @@ export function canonicalCandidateRoute(candidate) {
   return Object.freeze({ route: Object.freeze(route), path });
 }
 
-function validRouteAndPath(route, path) {
-  if (!isObj(route) || typeof path !== 'string') return false;
-  try {
-    return formatBoardRoute(route) === path && parseBoardRoute(path) !== null;
-  } catch (err) {
-    if (err instanceof BoardError) return false;
-    throw err;
-  }
-}
-
-function validLinkEntry(cardId, entry) {
-  return matches(SESSION_ID, cardId) && isObj(entry)
-    && entry.cardId === cardId && positiveInt(entry.cardRev)
-    && matches(UUID, entry.candidateId) && matches(HANDOFF_ID_RE, entry.handoffId)
-    && matches(PROJECT_ID, entry.projectId) && validRouteAndPath(entry.route, entry.path)
-    && positiveInt(entry.rev) && matches(HEX_64, entry.evidenceHash)
-    && LINK_STATUS_SET.has(entry.status) && Number.isSafeInteger(entry.linkedAt)
-    && (entry.invalidatedAt === null || Number.isSafeInteger(entry.invalidatedAt))
-    && (entry.invalidationReason === null || typeof entry.invalidationReason === 'string')
-    && typeof entry.ownerActionRequired === 'boolean'
-    && (entry.ownerActionReason === null || typeof entry.ownerActionReason === 'string');
-}
-
 export function readLessonLinks(store) {
   const raw = readBoardRecord(store, LESSON_LINKS_PATH);
   if (raw === null) return { schema: LESSON_LINKS_SCHEMA, links: {} };
-  if (raw.schema !== LESSON_LINKS_SCHEMA || !isObj(raw.links)) throw new BoardError('IO_ERROR', 500);
+  if (!hasExactKeys(raw, LINKS_TOP_KEYS) || raw.schema !== LESSON_LINKS_SCHEMA || !isObj(raw.links)) {
+    throw new BoardError('IO_ERROR', 500);
+  }
   const candidates = new Set();
+  const links = {};
   for (const [cardId, entry] of Object.entries(raw.links)) {
     if (!validLinkEntry(cardId, entry) || candidates.has(entry.candidateId)) throw new BoardError('IO_ERROR', 500);
     candidates.add(entry.candidateId);
+    links[cardId] = canonicalLinkEntry(entry);
   }
-  return raw;
+  return { schema: LESSON_LINKS_SCHEMA, links };
 }
 
 export function writeLessonLinks(store, ledger) {
-  replaceBoardRecord(store, LESSON_LINKS_PATH, ledger);
-}
-
-function validPromotionEntry(candidateId, entry) {
-  if (!matches(UUID, candidateId) || !isObj(entry) || entry.candidateId !== candidateId
-    || !matches(HANDOFF_ID_RE, entry.handoffId) || !matches(PROJECT_ID, entry.projectId)
-    || !PROMO_STATE_SET.has(entry.state) || !validRouteAndPath(entry.route, entry.path)
-    || !positiveInt(entry.rev) || !matches(HEX_64, entry.evidenceHash)
-    || !matches(SESSION_ID, entry.ownerSessionId)
-    || !Number.isSafeInteger(entry.preparedAt) || !Number.isSafeInteger(entry.updatedAt)
-    || typeof entry.paused !== 'boolean'
-    || (entry.pauseReason !== null && typeof entry.pauseReason !== 'string')
-    || typeof entry.ownerActionRequired !== 'boolean'
-    || (entry.ownerActionReason !== null && typeof entry.ownerActionReason !== 'string')
-    || (entry.invalidationReason !== undefined && entry.invalidationReason !== null
-      && typeof entry.invalidationReason !== 'string')) return false;
-  if (entry.state === 'prepared') return entry.cardId === null && entry.cardRev === null;
-  if (entry.state === 'retracted') {
-    return (entry.cardId === null && entry.cardRev === null)
-      || (matches(SESSION_ID, entry.cardId) && positiveInt(entry.cardRev));
+  const links = {};
+  for (const [cardId, entry] of Object.entries(ledger.links)) {
+    if (!validLinkEntry(cardId, entry)) throw new BoardError('IO_ERROR', 500);
+    links[cardId] = canonicalLinkEntry(entry);
   }
-  return matches(SESSION_ID, entry.cardId) && positiveInt(entry.cardRev);
+  replaceBoardRecord(store, LESSON_LINKS_PATH, { schema: LESSON_LINKS_SCHEMA, links });
 }
 
 export function readLessonPromotions(store) {
   const raw = readBoardRecord(store, PROMOTIONS_PATH);
   if (raw === null) return { schema: PROMOTIONS_SCHEMA, promotions: {} };
-  if (raw.schema !== PROMOTIONS_SCHEMA || !isObj(raw.promotions)) throw new BoardError('IO_ERROR', 500);
+  if (!hasExactKeys(raw, PROMOS_TOP_KEYS) || raw.schema !== PROMOTIONS_SCHEMA || !isObj(raw.promotions)) {
+    throw new BoardError('IO_ERROR', 500);
+  }
   const handoffs = new Set();
   const cards = new Set();
+  const promotions = {};
   for (const [candidateId, entry] of Object.entries(raw.promotions)) {
     if (!validPromotionEntry(candidateId, entry) || handoffs.has(entry.handoffId)) throw new BoardError('IO_ERROR', 500);
     handoffs.add(entry.handoffId);
@@ -109,12 +77,18 @@ export function readLessonPromotions(store) {
       if (cards.has(entry.cardId)) throw new BoardError('IO_ERROR', 500);
       cards.add(entry.cardId);
     }
+    promotions[candidateId] = canonicalPromotionEntry(entry);
   }
-  return raw;
+  return { schema: PROMOTIONS_SCHEMA, promotions };
 }
 
 export function writeLessonPromotions(store, ledger) {
-  replaceBoardRecord(store, PROMOTIONS_PATH, ledger);
+  const promotions = {};
+  for (const [candidateId, entry] of Object.entries(ledger.promotions)) {
+    if (!validPromotionEntry(candidateId, entry)) throw new BoardError('IO_ERROR', 500);
+    promotions[candidateId] = canonicalPromotionEntry(entry);
+  }
+  replaceBoardRecord(store, PROMOTIONS_PATH, { schema: PROMOTIONS_SCHEMA, promotions });
 }
 
 export function updateCandidateStateUnlocked(store, candidateId, nextState) {
@@ -147,7 +121,7 @@ function flagRecord(entry, reason) {
 // Invalidates local board-v1 backlinks and flags linked Memento cards for owner status review.
 // Never invokes cards.setStatus or writes to Memento.
 export function invalidateLinksAndFlagOwner(store, target, now = Date.now()) {
-  if (!isObj(target) || !Array.isArray(target.subjectIds) || typeof target.reason !== 'string') {
+  if (!isObj(target) || !Array.isArray(target.subjectIds) || !RETRACTION_REASON_SET.has(target.reason)) {
     throw new BoardError('BAD_RETRACTION');
   }
   if (!Number.isSafeInteger(now)) throw new BoardError('BAD_TIME');
@@ -175,14 +149,15 @@ export function invalidateLinksAndFlagOwner(store, target, now = Date.now()) {
     let invalidatedLinks = 0;
     for (const [cardId, link] of Object.entries(linksLedger.links)) {
       if (!idSet.has(cardId) && !idSet.has(link.candidateId)) continue;
-      linksLedger.links[cardId] = {
-        ...link,
-        status: 'invalidated',
+      linksLedger.links[cardId] = canonicalLinkEntry({
+        cardId: link.cardId, cardRev: link.cardRev, candidateId: link.candidateId,
+        handoffId: link.handoffId, projectId: link.projectId, path: link.path,
+        route: link.route, rev: link.rev, evidenceHash: link.evidenceHash,
+        status: 'invalidated', linkedAt: link.linkedAt,
         invalidatedAt: link.invalidatedAt ?? now,
         invalidationReason: link.invalidationReason ?? target.reason,
-        ownerActionRequired: true,
-        ownerActionReason: OWNER_ACTION_REASON,
-      };
+        ownerActionRequired: true, ownerActionReason: OWNER_ACTION_REASON,
+      });
       invalidatedLinks++;
       flaggedByCard.set(cardId, flagRecord(linksLedger.links[cardId], target.reason));
     }
@@ -191,17 +166,17 @@ export function invalidateLinksAndFlagOwner(store, target, now = Date.now()) {
       if (!idSet.has(candidateId) && !idSet.has(promo.handoffId)
         && !(promo.cardId !== null && idSet.has(promo.cardId))) continue;
       const hasCard = promo.cardId !== null;
-      promosLedger.promotions[candidateId] = {
-        ...promo,
-        state: 'retracted',
-        paused: false,
-        pauseReason: null,
+      promosLedger.promotions[candidateId] = canonicalPromotionEntry({
+        candidateId: promo.candidateId, handoffId: promo.handoffId, projectId: promo.projectId,
+        state: 'retracted', cardId: promo.cardId, cardRev: promo.cardRev, path: promo.path,
+        route: promo.route, rev: promo.rev, evidenceHash: promo.evidenceHash,
+        ownerSessionId: promo.ownerSessionId, preparedAt: promo.preparedAt, updatedAt: now,
+        paused: false, pauseReason: null,
+        ownerActionRequired: hasCard, ownerActionReason: hasCard ? OWNER_ACTION_REASON : null,
+        verifiedAt: promo.verifiedAt,
         invalidationReason: promo.invalidationReason ?? target.reason,
-        ownerActionRequired: hasCard,
-        ownerActionReason: hasCard ? OWNER_ACTION_REASON : null,
         retractedAt: promo.retractedAt ?? now,
-        updatedAt: now,
-      };
+      });
       retractedPromotions++;
       updateCandidateStateUnlocked(store, candidateId, 'retracted');
       if (hasCard && !flaggedByCard.has(promo.cardId)) {

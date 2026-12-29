@@ -1,12 +1,13 @@
 // Read-only Memento board observation, handoffId card correlation, and owner capture packet builder.
 // Never invokes api.handle(), cards.setStatus, or memento_capture.
-import { BoardError, SESSION_ID, requireId } from './board-ledger.mjs';
+import { BoardError } from './board-ledger.mjs';
+import { isSafeCardId, requireSafeCardId } from './lesson-ledger-guard.mjs';
 import { HANDOFF_ID_RE } from './lesson-links.mjs';
 import { getMementoApi } from './memento-bridge.mjs';
 
 export const HANDOFF_PACKET_SCHEMA = 'briefing.memento-capture-handoff/1';
 const MEMENTO_KEY = Symbol.for('omo.memento.api.v1');
-const HANDOFF_INLINE_RE = /lho_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/;
+const HANDOFF_INLINE_RE = /(?<![A-Za-z0-9_-])lho_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![A-Za-z0-9_-])/;
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const positiveInt = n => Number.isSafeInteger(n) && n > 0;
 
@@ -48,7 +49,9 @@ export function cardHandoffToken(card) {
     const stripped = card.sourceRef.startsWith('lesson-handoff:') ? card.sourceRef.slice(15) : card.sourceRef;
     if (HANDOFF_ID_RE.test(stripped)) return stripped;
   }
-  const match = HANDOFF_INLINE_RE.exec(`${card.notes ?? ''}\n${card.original ?? ''}`);
+  const notes = typeof card.notes === 'string' ? card.notes : '';
+  const original = typeof card.original === 'string' ? card.original : '';
+  const match = HANDOFF_INLINE_RE.exec(`${notes}\n${original}`);
   return match ? match[0] : null;
 }
 
@@ -56,7 +59,7 @@ export function correlateObservedCard(cards, target) {
   const { handoffId, cardId, cardRev } = target;
   if (cardRev !== undefined && !positiveInt(cardRev)) throw new BoardError('BAD_REVISION');
   if (cardId !== undefined) {
-    const id = requireId(cardId, SESSION_ID);
+    const id = requireSafeCardId(cardId);
     const card = cards.find(c => isObj(c) && !c.unreadable && c.id === id);
     if (!card || !positiveInt(card.rev)) return { ok: false, code: 'CARD_NOT_OBSERVED' };
     if (cardRev !== undefined && card.rev !== cardRev) {
@@ -66,8 +69,8 @@ export function correlateObservedCard(cards, target) {
     if (token !== null && token !== handoffId) return { ok: false, code: 'HANDOFF_MISMATCH' };
     return { ok: true, card };
   }
-  const hits = cards.filter(c => isObj(c) && !c.unreadable && typeof c.id === 'string'
-    && SESSION_ID.test(c.id) && positiveInt(c.rev) && cardHandoffToken(c) === handoffId);
+  const hits = cards.filter(c => isObj(c) && !c.unreadable && isSafeCardId(c.id)
+    && positiveInt(c.rev) && cardHandoffToken(c) === handoffId);
   if (hits.length === 0) return { ok: false, code: 'PRE_RESPONSE_DISCONNECT' };
   if (hits.length > 1) return { ok: false, code: 'AMBIGUOUS_HANDOFF_MATCH' };
   if (cardRev !== undefined && hits[0].rev !== cardRev) {

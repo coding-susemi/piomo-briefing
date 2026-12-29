@@ -28,7 +28,17 @@ function readStrictJson(store, rel) {
   }
 }
 
+export function validateQueryFilters(query) {
+  for (const key of ['component', 'platform', 'scenario']) {
+    const value = query?.[key];
+    if (value !== undefined && (typeof value !== 'string' || !value.isWellFormed())) {
+      throw new BoardError('BAD_QUERY');
+    }
+  }
+}
+
 export function buildInConditionRange(query, condition) {
+  validateQueryFilters(query);
   const raw = typeof query?.build === 'string' && query.build.isWellFormed() ? normKey(query.build) : '';
   if (!raw || /[*<>~^=\s]/.test(raw) || /^(?:v?\d+(?:\.\d+)?\.x|all)$/i.test(raw)) return false;
   const queryCond = {
