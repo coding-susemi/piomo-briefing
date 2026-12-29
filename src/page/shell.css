@@ -262,6 +262,22 @@ button.sh-tg:hover { background: var(--hov); color: var(--tx); }
 .sh-topen { display: none; position: sticky; left: 0; z-index: 1; background: var(--sh-strip); }
 .sh-topen:hover, .sh-topen:focus-visible { background: linear-gradient(var(--hov), var(--hov)), var(--sh-strip); }
 .sh-shell[data-side="closed"] .sh-topen { display: grid; }
+.sh-tabs:has(> .sh-setr) { height: auto; min-height: var(--sh-bar-h); padding-block: var(--sp-1); }
+.sh-tabs > .sh-setr { margin-inline-start: auto; padding: 0; border: 0; gap: var(--sp-1); }
+.sh-setr .sh-chip { border-color: var(--ctl-edge); min-height: var(--ctl-h); line-height: var(--lh); }
+.sh-tabs > .sh-setr .sh-chip { padding-inline: var(--sp-2); }
+.sh-shell:has(.project-home, [data-hub]) .sh-edge { display: none; }
+.sh-projects .sh-main :is(.rmi-title, .rm-banner, .cv-h1, .sec-h2, .copy, .ann-btn, .mc-h1, .mcards-summary) { line-height: var(--lh); }
+.sh-projects :is(.copy, .sh-chip, .sh-srch) { border-color: var(--ctl-edge); }
+.sh-projects .sh-main .mcards-chip { border-color: var(--ctl-edge); }
+.sh-projects .sh-main .ph-tabs::after { display: none; }
+@media (max-width: 599px) {
+  .sh-tabs > .sh-setr { gap: var(--sp-2); }
+  .sh-tabs > .sh-setr .sh-chip { padding-inline: var(--sp-1); }
+  .sh-projects .sh-tabs > .sh-setr .sh-chip { min-height: var(--hit); min-width: var(--hit); }
+  .sh-projects .sh-main .cv-page .stabs { position: static; height: auto; flex-wrap: wrap; padding-right: 0; }
+  .sh-projects .sh-main .cv-page .stabs::after { display: none; }
+}
 .tb {
   display: flex; align-items: center; flex: 0 1 200px; min-width: 72px; height: 30px; border-radius: var(--r-md); color: var(--tx3);
   transition: background-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out);

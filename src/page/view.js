@@ -729,8 +729,71 @@
   }
 
   // kit: the card list's own building blocks for the conversation page (convo-view.js), the same functions with the same output
+  function projectRows(vm, ui) {
+    return arr(ui.projectRows || vm.projectModel?.rows || vm.projects);
+  }
+  function hasProjects(vm) {
+    var flags = vm.flags || {};
+    return flags.projectAggregation !== false && flags.projectHub !== false && flags.projectDeepLinks !== false &&
+      !!(vm.projectCatalogue || projectRows(vm, {}).length) && !!g.BriefProjectHub && !!g.BriefBoardRouter;
+  }
+  var PROJECT_FILTERS = { needsAnswer: '답 필요', blocked: '막힘', review: '검토 대기', all: '전체' };
+  function projectHome(vm, ui) {
+    var rows = projectRows(vm, ui).slice().sort(function (a, b) {
+      return a.statusRank - b.statusRank || Number(!!b.flags?.blocked) - Number(!!a.flags?.blocked) ||
+        Number(!!b.freshness?.clockSkew) - Number(!!a.freshness?.clockSkew) ||
+        (b.evidenceAt ?? -Infinity) - (a.evidenceAt ?? -Infinity);
+    });
+    var criterion = own(PROJECT_FILTERS, ui.projectFilter) ? ui.projectFilter : 'all';
+    var byId = new Map(arr(vm.sessions).map(function (s) { return [s.id, s]; }));
+    function match(key, row) { return key === 'all' || !!own(row.flags, key); }
+    var visible = rows.filter(function (row) { return match(criterion, row); });
+    var counts = vm.projectCatalogue?.counts;
+    var filters = Object.keys(PROJECT_FILTERS).map(function (key) {
+      var count = key === 'all' ? vm.projectCatalogue?.total : own(counts, key);
+      if (num(count) === null) count = rows.filter(function (row) { return match(key, row); }).length;
+      return '<button type="button" class="sh-chip" data-act="project-filter" data-key="' + key +
+        '" aria-pressed="' + (criterion === key) + '">' + PROJECT_FILTERS[key] + ' <b>' + count + '</b></button>';
+    }).join('');
+    var approvals = rows.reduce(function (total, row) {
+      return total + (match(criterion, row) ? 0 : num(row.counts?.openDecisions) || 0);
+    }, 0);
+    var html = '<section class="ph project-home" aria-labelledby="projects-heading"><header class="ph-head">' +
+      '<div><h1 id="projects-heading" tabindex="-1">홈</h1><p class="ph-meta">프로젝트 ' + visible.length + '개 표시 · 마지막 갱신 ' +
+      hhmm(vm.generatedAt) + '</p></div>' + g.BriefProjectHub.lookup() + '</header>' +
+      '<div class="project-filters" role="group" aria-label="프로젝트 필터">' + filters +
+      '<span class="ph-meta" role="status">' + (approvals ? '숨은 승인 대기 ' + approvals + '건' : '') + '</span></div>';
+    if (vm.projectPublicationError) html += '<p role="alert">프로젝트 갱신에 실패했습니다. 마지막 저장본을 확인하세요.</p>';
+    if (ui.loadingIndex) html += '<p role="status">나머지 프로젝트를 읽는 중입니다.</p>';
+    if (ui.indexError) html += '<p role="alert">프로젝트 일부를 읽지 못했습니다. <button type="button" data-act="project-retry">다시 읽기</button></p>';
+    if (visible.length) {
+      html += '<table class="project-table" aria-label="프로젝트별 다음 행동"><thead><tr><th>상태</th><th>프로젝트</th>' +
+        '<th>대표 사유 / 다음 행동</th><th>담당자</th><th>근거 시각</th><th>단계 완료/전체</th></tr></thead><tbody>';
+      visible.forEach(function (row) {
+        var sid = row.ownerSessionId || row.assigneeSessionId, owner = byId.get(sid);
+        var reasons = [row.reason].concat(arr(row.secondaryReasons)).filter(function (v) {
+          return v && v !== row.status && v !== row.nextAction;
+        });
+        var path = g.BriefBoardRouter.parseBoardRoute('/p/' + row.projectId);
+        var link = path && path.kind === 'project' ? ' data-board-path="' + esc(g.BriefBoardRouter.pathOf(path)) + '"' : ' disabled';
+        html += '<tr data-project-row="' + esc(row.projectId) + '"><td><span class="ph-status" data-status="' + esc(row.statusKey) +
+          '">' + esc(row.status || '미확인') + '</span></td><th scope="row"><button type="button" id="open-' + safeId(row.projectId) +
+          '"' + link + '>' + esc(row.name) + '</button></th><td class="project-action">' +
+          (reasons.length ? '<span>' + esc(reasons.join(' · ')) + '</span>' : '') + '<strong>' + esc(row.nextAction || '다음 행동 미정') +
+          '</strong></td><td data-label="담당자">' + esc(owner?.title || sid || '미지정') + '</td><td data-label="근거">' +
+          (toMs(row.evidenceAt) == null ? '미확인' : when(row.evidenceAt, vm.generatedAt)) + '</td><td data-label="완료/전체">' +
+          esc(row.progressDisplay || '미집계') + '</td></tr>';
+      });
+      html += '</tbody></table>';
+    } else if (!ui.loadingIndex && !ui.indexError && !vm.projectPublicationError) {
+      html += '<div class="project-empty"><p role="status">' + PROJECT_FILTERS[criterion] + ' 조건에 맞는 프로젝트가 없습니다.</p>' +
+        '<button type="button" data-act="project-filter" data-key="all">필터 초기화</button></div>';
+    }
+    return html + triageTrigger(vm, ui) + '</section>';
+  }
   function renderOverview(viewModel, uiState) {
     var vm = obj(viewModel) || {}, ui = obj(uiState) || {};
+    if (hasProjects(vm) && (!ui.view || ui.view === 'home' || ui.view === 'settings')) return projectHome(vm, ui);
     var sessions = normSessions(vm, ui), byId = Object.create(null);
     sessions.forEach(function (n) { byId[n.id] = n; });
     var u = { expanded: obj(ui.expanded) || {}, byId: byId, wallNow: num(ui.wallNow), detailKeys: true,
@@ -789,6 +852,7 @@
   }
 
   g.BriefView = {
+    hasProjects: hasProjects, projectRows: projectRows,
     renderOverview: renderOverview, renderTriage: renderTriage, escapeHtml: esc, TABS: TABS, legend: LEGEND,
     kit: {
       decisionCard: decisionCard, answerBox: answerBox, confirmRow: confirmRow, sentLine: sentLine, row: row, truthChip: truthChip,

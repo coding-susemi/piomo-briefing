@@ -31,6 +31,17 @@
     cache[flight.kind] = { id: flight.id, items: error ? [] : body.items, error: error };
     refresh();
   }
+  // Share the reviewed classic-script sink; both providers build local stems from validated IDs.
+  function appendSnapshot(sc, stem) {
+    sc.src = stem + '.js';
+    g.document.head.appendChild(sc);
+  }
+  function projectScript(sc, key, kind, id) {
+    var validId = kind === 'index' ? /^\d+$/.test(id) :
+      kind === 'detail' && g.BriefBoardRouter.parseBoardRoute('/p/' + id)?.kind === 'project';
+    if (!validId || !/^[a-f0-9]{64}$/.test(key)) throw new TypeError('Invalid project artifact');
+    appendSnapshot(sc, 'project-data/' + key + '/' + kind + '-' + id);
+  }
   function load(kind, id) {
     id = String(id);
     if (cache[kind] && cache[kind].id === id) return cache[kind];
@@ -65,10 +76,9 @@
       var sc = g.document.createElement('script');
       var timer = g.setTimeout(function () { finish(flight, null, '파일 읽기 시간이 초과되었습니다.'); }, 10000);
       flight.dispose = function () { g.clearTimeout(timer); sc.remove(); };
-      sc.src = stem + '.js';
       sc.onload = function () { finish(flight, null, '파일에서 현재 자료를 찾지 못했습니다.'); };
       sc.onerror = function () { finish(flight, null, '파일을 읽지 못했습니다. 스냅샷 폴더를 함께 보존하세요.'); };
-      g.document.head.appendChild(sc);
+      appendSnapshot(sc, stem);
     }
     return null;
   }
@@ -157,5 +167,5 @@
     if (el) el.focus({ preventScroll: true });
     return Boolean(el);
   }
-  g.BriefRoadmapData = { view: view, controls: controls, bind: bind };
+  g.BriefRoadmapData = { view: view, controls: controls, bind: bind, projectScript: projectScript };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

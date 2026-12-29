@@ -11,7 +11,7 @@ import { spawnSync } from 'node:child_process';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { openStore } from '../src/store.mjs';
 import { validateBrief } from '../src/schema.mjs';
-import { buildViewModel, projectBoardModel, renderPage, renderPageAsync, renderPageMaybe, pageHtml, serverInfoOf, withReports, MAX_VM_BYTES, OMITTED_CHIP, PAGE_JS } from '../src/render.mjs';
+import { buildViewModel, projectBoardModel, renderPage, renderPageAsync, renderPageMaybe, pageHtml, serverInfoOf, withReports, MAX_VM_BYTES, OMITTED_CHIP, PAGE_JS, PAGE_CSS } from '../src/render.mjs';
 import { createServerHost } from '../src/server-host.mjs';
 import { decisionFields, decisionValues } from './fixtures/decision-fields.mjs';
 import { make as make200, makeOverCapacity, makeIrreducible, NOW as FIXTURE_NOW, renderOptions as fixtureOptions,
@@ -187,6 +187,13 @@ test('a plan file with structure but no summary is a labelled skeleton, never a 
 test('pageHtml inlines every page module and the first-paint model, with generation and mode markers; script text cannot break out', () => {
   const vm = { schema: 1, seq: 7, gen: 4, sessions: [{ id: 'x', title: '</script><script>alert(1)</script>' }], waiting: [], server: null };
   const html = pageHtml(vm, 4, { mode: 'server' });
+  assert.equal(PAGE_JS.length, 25);
+  assert.equal(PAGE_CSS.length, 17);
+  assert.equal(PAGE_CSS.at(-1), 'project-hub.css');
+  assert.match(html, /\.ph-frames\s*\{/);
+  for (const module of ['board-router.js', 'project-hub.js']) {
+    assert.ok(PAGE_JS.includes(module) && PAGE_JS.indexOf(module) < PAGE_JS.indexOf('roadmap-navigation.js'));
+  }
   assert.match(html, /<meta name="omo-briefing-generation" content="4">/);
   assert.match(html, /<meta name="omo-briefing-mode" content="server">/);
   const order = ['BriefIcons', 'BriefView', 'BriefPlanView', 'BriefRoadmapView', 'BriefWorkersView', 'BriefBlocks', 'BriefConvo', 'BriefShell', 'BriefProfiles', 'BriefAlarm', 'BriefAnnotate', 'BriefCards', 'BriefOfficeArt', 'BriefOffice', 'BriefOfficeView', 'BriefFeedbackCompose', 'BriefFeedbackView', 'BriefAssigneePanel', 'BriefPage'].map((name) => html.search(new RegExp('\\.' + name + '\\s*=')));

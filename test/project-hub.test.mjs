@@ -124,6 +124,8 @@ test('feedback marker, keyboard arrows, Enter and Space focus exact pins, exposi
   const markers = root.querySelectorAll('.fb-pin');
   assert.equal(markers.length, 2);
   assert.equal(pins.length, 2);
+  assert.deepEqual(Array.from(pins, pin => pin.parentElement.querySelector('.ph-status').getAttribute('data-status')),
+    ['review_requested', 'in_progress']);
   assert.match(html, /검토 요청/);
   assert.match(html, /작업 중/);
   assert.equal(html.match(/수신 확인됨/g).length, 1);
@@ -144,6 +146,7 @@ test('decision history links original revisions; missing artifacts state the rec
   const artifacts = [{ name: 'generated', rev: 1, state: 'generated', lastCheckedAt: 1000 },
     { name: 'applied', rev: 2, state: 'applied' }, { name: 'gone', rev: 3, state: 'missing', recoveryOwner: '복구 리드' }];
   const { query, html } = mount({ ...board, decisions, artifacts }, { reportVersion: old });
+  for (const { status } of decisions) assert.ok(query(`[data-decision-ref] .ph-status[data-status="${status}"]`), status);
   for (const label of ['결정 대기', '보류', '종료', '답변 완료', '대체됨', '원본 r1 보기', '원본 결정 보기']) assert.ok(html.includes(label));
   assert.match(html, /과거 리비전 r1 읽기 전용/);
   assert.match(html, /최신 r2으로 이동/);
@@ -193,9 +196,10 @@ test('lookup is submit-only, IME-safe and reflects a non-disclosing error withou
 test('untrusted content and route values cannot escape text, attributes or the asset allowlist', () => {
   const bad = '"><script>alert(1)</script><img src=x onerror="secret">';
   const p = { ...board, name: bad, status: bad, nextAction: bad, ownerSessionId: bad, projectId: bad,
-    artifacts: [{ name: bad, rev: bad, missing: true, recoveryOwner: bad }], decisions: [{ question: bad, decisionRef: bad }] };
+    artifacts: [{ name: bad, rev: bad, missing: true, recoveryOwner: bad }], decisions: [{ question: bad, decisionRef: bad, status: bad }] };
   const { root, html } = mount(p, { comparison: { before: { ...shots.before, src: 'javascript:prompt()' },
-    after: { ...shots.after, src: bad }, pins: [{ pinId: bad, text: bad }] } });
+    after: { ...shots.after, src: bad }, pins: [{ pinId: bad, text: bad, status: 'constructor' }] } });
+  assert.equal(root.querySelectorAll('.ph-status[data-status="unknown"]').length, 2);
   assert.equal(root.querySelectorAll('script').length, 0);
   assert.equal(root.querySelectorAll('img').length, 0);
   assert.equal(root.querySelectorAll('[onerror]').length, 0);
