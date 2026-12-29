@@ -20,23 +20,25 @@ function readActiveFeedback(store) {
 const list = value => Array.isArray(value) ? value : [];
 const validPlanId = id => typeof id === 'string' && /^p[0-9a-f]{12}$/.test(id);
 const sessionId = s => s?.id ?? s?.sessionId;
+const conflict = Symbol('conflicting or inactive project');
 
 function sessionProjects(projects, sessions, rawSessions) {
   const bindings = new Map();
   const bind = (id, projectId) => {
-    if (!id || !projects.has(projectId)) return;
-    // A disagreement is not an unbound historical session, even if a third row agrees.
-    bindings.set(id, bindings.has(id) && bindings.get(id) !== projectId ? null : projectId);
+    if (!id || projectId == null || projectId === '') return;
+    // Only unbound history is absent. An explicit invalid or disputed binding stays rejected.
+    const valid = projects.has(projectId) && (!bindings.has(id) || bindings.get(id) === projectId);
+    bindings.set(id, valid ? projectId : conflict);
   };
   for (const s of sessions) bind(sessionId(s), s?.projectId);
   for (const s of rawSessions) bind(s?.sid, s?.meta?.projectId);
   return bindings;
 }
 
-function planPath(record, files) {
+function planPath(record) {
   const source = record.rev?.source ?? record.source;
   const file = record.rev?.normalizedFullPath ?? record.normalizedFullPath ?? record.path
-    ?? source?.planPath ?? source?.draftPath ?? files?.planPath ?? files?.draftPath;
+    ?? source?.planPath ?? source?.draftPath;
   if (!rootAndSlugOf(file) || file.length > 32767 || /[\x00-\x1f<>:"|?*]/.test(file.slice(2))
     || file.slice(3).split(/[\\/]/).some(p => !p || /[. ]$/.test(p))) return '';
   return file.normalize('NFC').replace(/\\/g, '/').toLowerCase();
@@ -67,17 +69,41 @@ function activeBoardPlans(store, projectId) {
   });
 }
 
-function projectPlans(store, projectId, sources) {
-  const { bindings, sessions, rawSessions, legacy } = sources;
+function legacyClaims(bindings, rawSessions) {
   const claims = new Map();
   for (const { sid, meta } of rawSessions) {
-    if (bindings.get(sid) !== projectId || !meta) continue;
+    const projectId = bindings.get(sid);
+    if (!projectId || projectId === conflict || !meta) continue;
     const files = meta.planFiles ?? {};
-    for (const id of [...list(meta.planIds), ...Object.keys(meta.planWrites ?? {}), ...Object.keys(files)]) {
-      if (validPlanId(id)) claims.set(id, Object.hasOwn(files, id) ? files[id] : claims.get(id));
+    for (const id of new Set([...list(meta.planIds), ...Object.keys(meta.planWrites ?? {}), ...Object.keys(files)])) {
+      if (!validPlanId(id)) continue;
+      if (!claims.has(id)) claims.set(id, new Map());
+      const projects = claims.get(id);
+      if (!projects.has(projectId)) projects.set(projectId, new Set());
+      const path = Object.hasOwn(files, id) && planPath({ source: files[id] });
+      if (path) projects.get(projectId).add(path);
     }
   }
+  return claims;
+}
 
+function legacyOwner(plan, bindings, claims) {
+  const owner = bindings.get(plan.rev?.ownerSessionId);
+  const candidates = claims.get(plan.planId);
+  if (owner || !candidates) return owner;
+  const path = planPath(plan);
+  let match;
+  for (const [projectId, paths] of candidates) {
+    // A pathless observation cannot distinguish even two well-documented claims.
+    if (path && paths.size && !paths.has(path)) continue;
+    if (match) return conflict;
+    match = projectId;
+  }
+  return match ?? conflict;
+}
+
+function projectPlans(store, projectId, sources) {
+  const { bindings, sessions, claims, legacy } = sources;
   const plans = [];
   const paths = new Set();
   const ids = new Set();
@@ -85,7 +111,8 @@ function projectPlans(store, projectId, sources) {
   // A known path disambiguates a colliding ID. A pathless observation can only alias it.
   const add = (p, rejected = false) => {
     const id = p.planId;
-    const path = planPath(p, claims.get(id));
+    const hints = claims.get(id)?.get(projectId);
+    const path = planPath(p) || (hints?.size === 1 ? hints.values().next().value : '');
     const duplicate = path ? paths.has(path) || pathless.has(id) : ids.has(id);
     ids.add(id);
     if (path) {
@@ -103,13 +130,11 @@ function projectPlans(store, projectId, sources) {
   }
 
   const foreign = sid => bindings.has(sid) && bindings.get(sid) !== projectId;
-  for (const p of legacy) {
-    if (!validPlanId(p?.planId)) continue;
-    const owner = p.rev?.ownerSessionId;
-    const rejected = foreign(owner) || foreign(p.status?.bySessionId);
-    if (!rejected && !claims.has(p.planId) && bindings.get(owner) !== projectId) continue;
+  for (const { plan, owner } of legacy) {
+    const rejected = (owner !== undefined && owner !== projectId) || foreign(plan.status?.bySessionId);
+    if (!rejected && owner === undefined) continue;
     // Reserve rejected identities too: a rendered session copy cannot reverse a conflict.
-    add(p, rejected);
+    add(plan, rejected);
   }
   for (const s of sessions) {
     const p = s?.plan;
@@ -126,7 +151,10 @@ function assembleProjectModel(store, registry, { fullVm, now, snap }) {
   const sessions = list(fullVm.sessions);
   const rawSessions = list(snap?.sessions).filter(s => s?.sid);
   const bindings = sessionProjects(projects, sessions, rawSessions);
-  const sources = { bindings, sessions, rawSessions, legacy: list(snap?.plans) };
+  const claims = legacyClaims(bindings, rawSessions);
+  const legacy = list(snap?.plans).filter(p => validPlanId(p?.planId))
+    .map(plan => ({ plan, owner: legacyOwner(plan, bindings, claims) }));
+  const sources = { bindings, sessions, claims, legacy };
   return buildProjectModel({
     now,
     registry,

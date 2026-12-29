@@ -19,10 +19,10 @@ const checked = n => Object.fromEntries(tasks(n).map(t => [t.id, 'x']));
 const session = (n, plan) => ({ id: `s${n}`, projectId: pid(n), plan });
 const raw = (n, meta) => ({ sid: `s${n}`, meta: { projectId: pid(n), ...meta } });
 
-function fixture(t, count) {
+function fixture(t, count, deletedId) {
   const store = openStore(tempDir(t, 'project-progress-').dir);
   const projects = Array.from({ length: count }, (_, i) => ({
-    projectId: pid(i + 1), ownerSessionId: `s${i + 1}`, name: 'shared', deleted: false,
+    projectId: pid(i + 1), ownerSessionId: `s${i + 1}`, name: 'shared', deleted: pid(i + 1) === deletedId,
   }));
   store.replace('board-v1/registry.json', {
     schema: 'briefing.registry/1', revision: 0, projects, bindings: [], triage: [], requestIds: [],
@@ -142,6 +142,65 @@ test('fallback alone cannot reclaim a foreign legacy ID even when session metada
   const snap = { plans: [{ planId: first, status: { bySessionId: 's2', boxes: checked(1) } }] };
   const vm = publishBoardProjects({ sessions }, store, now, snap);
   assert.deepEqual(vm.projects.map(r => r.counts.plans), [0, 0]);
+});
+
+for (const [name, other, ownerSessionId, expected] of [
+  ['ambiguous legacy claims block both projects and their session copies', { planIds: [third] }, 'old', ['계획 미작성', '계획 미작성']],
+  ['a unique claim retains the unbound historical writer', {}, 'old', ['10/10', '계획 미작성']],
+  ['a bound revision owner resolves competing claims', { planFiles: { [third]: { planPath: path } } }, 's2', ['계획 미작성', '10/10']],
+]) {
+  test(name, t => {
+    const store = fixture(t, 2);
+    const sessions = [session(1, { planId: third, ownerSessionId: 's1', tasks: tasks(1) }), session(2)];
+    const snap = {
+      sessions: [raw(1, { planWrites: { [third]: now } }), raw(2, other), { sid: 'old', meta: { projectId: null } }],
+      plans: [{ planId: third, rev: { ownerSessionId }, status: { bySessionId: 'old', boxes: checked(10) } }],
+    };
+    const vm = publishBoardProjects({ sessions }, store, now, snap);
+    const displays = new Map(vm.projects.map(r => [r.projectId, r.progressDisplay]));
+    assert.deepEqual([displays.get(pid(1)), displays.get(pid(2))], expected);
+  });
+}
+
+test('deleted or unknown bindings disqualify revision owners and status writers', t => {
+  const store = fixture(t, 2, pid(2));
+  const snap = {
+    sessions: [raw(1, { planIds: [first, second, third, fourth] }), raw(2), raw(3)],
+    plans: [
+      { planId: first, rev: { ownerSessionId: 's2' }, status: { boxes: checked(1) } },
+      { planId: second, status: { bySessionId: 's2', boxes: checked(2) } },
+      { planId: third, rev: { ownerSessionId: 's3' }, status: { boxes: checked(3) } },
+      { planId: fourth, status: { bySessionId: 's3', boxes: checked(4) } },
+    ],
+  };
+  const vm = publishBoardProjects({}, store, now, snap);
+  assert.deepEqual(vm.projects.map(r => [r.projectId, r.counts.plans]), [[pid(1), 0]]);
+});
+
+test('distinct verified legacy paths resolve colliding IDs across projects', t => {
+  const store = fixture(t, 2);
+  const draftPath = 'C:/Work/.omo/drafts/Résumé.md';
+  const snap = {
+    sessions: [raw(1, { planFiles: { [first]: { planPath: path } } }), raw(2, { planFiles: { [first]: { draftPath } } })],
+    plans: [
+      { planId: first, rev: { source: { planPath: alias } }, status: { boxes: checked(2) } },
+      { planId: first, rev: { source: { draftPath } }, status: { boxes: checked(3) } },
+    ],
+  };
+  const vm = publishBoardProjects({}, store, now, snap);
+  assert.deepEqual(Object.fromEntries(vm.projects.map(r => [r.projectId, r.progressDisplay])), {
+    [pid(1)]: '2/2', [pid(2)]: '3/3',
+  });
+});
+
+test('prototype-named status boxes count only own marks, including boxes-only tasks', t => {
+  const store = fixture(t, 1);
+  const boxes = Object.setPrototypeOf({ ['__proto__']: 'x', constructor: 'X' }, { toString: 'x' });
+  const snap = { sessions: [raw(1, { planIds: [first] })], plans: [{
+    planId: first, status: { boxes, skeleton: { tasks: [{ id: '__proto__' }, { id: 'toString' }] } },
+  }] };
+  const vm = publishBoardProjects({}, store, now, snap);
+  assert.deepEqual(vm.projects.map(r => r.progressDisplay), ['2/3']);
 });
 
 for (const failure of ['corrupt legacy JSON', 'corrupt board JSON', 'coverage:false']) {
