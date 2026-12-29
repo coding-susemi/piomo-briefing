@@ -63,9 +63,16 @@ class Element {
   get classes() { return new Set((this.attrs.class || '').split(/\s+/).filter(Boolean)); }
   get ownerDocument() { return this.win.document; }
   get dataset() {
+    const attrName = (key) => 'data-' + String(key).replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
     return new Proxy(this.attrs, {
-      get: (attrs, key) => attrs['data-' + key],
-      set: (attrs, key, value) => { attrs['data-' + key] = String(value); return true; }
+      get: (attrs, key) => (typeof key === 'string' ? attrs[attrName(key)] : undefined),
+      set: (attrs, key, value) => { if (typeof key === 'string') attrs[attrName(key)] = String(value); return true; },
+      has: (attrs, key) => typeof key === 'string' && Object.hasOwn(attrs, attrName(key)),
+      deleteProperty: (attrs, key) => { if (typeof key === 'string') delete attrs[attrName(key)]; return true; },
+      ownKeys: (attrs) => Object.keys(attrs).filter((k) => k.startsWith('data-'))
+        .map((k) => k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())),
+      getOwnPropertyDescriptor: (attrs, key) => (typeof key === 'string' && Object.hasOwn(attrs, attrName(key))
+        ? { enumerable: true, configurable: true, value: attrs[attrName(key)] } : undefined),
     });
   }
   get role() { return this.getAttribute('role'); }
