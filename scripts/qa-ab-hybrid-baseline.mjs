@@ -3,6 +3,8 @@
 // Run via:
 //   node --import ./test/helpers/refuse-live-writes.mjs scripts/qa-ab-hybrid-baseline.mjs
 //   node --import ./test/helpers/refuse-live-writes.mjs scripts/qa-ab-hybrid-baseline.mjs --selftest-link-guard
+//   node --import ./test/helpers/refuse-live-writes.mjs scripts/qa-ab-hybrid-baseline.mjs --selftest-session-guard
+//   node --import ./test/helpers/refuse-live-writes.mjs scripts/qa-ab-hybrid-baseline.mjs --selftest-guards
 import '../test/helpers/refuse-live-writes.mjs';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
@@ -21,6 +23,7 @@ const MANIFEST_PATH = path.join(BASELINE_DIR, 'manifest.json');
 const SUMMARY_PATH = path.join(EVIDENCE_ROOT, 'task-1-briefing-uxui-ab-hybrid-20261229.json');
 const WIN = process.platform === 'win32';
 const PLAN_ID_RE = /^p[0-9a-f]{12}$/;
+const SESSION_PREFIX = 'omo-ab-before-';
 
 const VIEWPORTS = [
   { tag: '1440x900', width: 1440, height: 900, fontScale: 1, secondary: true },
@@ -53,6 +56,14 @@ class LinkGuardError extends Error {
     this.code = 'LINK_GUARD_REJECTED';
     this.reason = reason;
     this.rel = rel;
+  }
+}
+
+class SessionGuardError extends Error {
+  constructor(reason, detail = '') {
+    super(`SESSION_GUARD_FAILED (${reason})${detail ? `: ${detail}` : ''}`);
+    this.code = 'SESSION_GUARD_FAILED';
+    this.reason = reason;
   }
 }
 
@@ -195,35 +206,210 @@ function copyStateSafe(srcRoot, dstRoot, { allowTransientSessionEnoent = false }
   };
 }
 
-// Re-hash the exact path set recorded during copyStateSafe to verify live state remained untouched.
-function rehashLiveSnapshot(srcRoot, beforeHashes, ownerSessions) {
+// Perform a fresh full path-set enumeration of srcRoot (using the same exclusions and NTFS link
+// guards as copyStateSafe) and distinguish coreStateExactMatch vs fullTreeExactMatch honestly,
+// reporting added, removed, and changed paths explicitly.
+function rehashLiveSnapshot(srcRoot, beforeHashes, ownerSessions, { allowTransientSessionEnoent = false } = {}) {
+  const srcRootLst = fs.lstatSync(srcRoot);
+  if (srcRootLst.isSymbolicLink() || !srcRootLst.isDirectory()) {
+    throw new LinkGuardError('ROOT_NOT_REAL_DIR', '.');
+  }
   const srcRealRoot = fs.realpathSync.native(srcRoot);
   const afterHashes = new Map();
-  const changed = [];
-  const missing = [];
-  for (const [rel, beforeSha] of beforeHashes.entries()) {
-    const srcPath = path.join(srcRoot, ...rel.split('/'));
-    const expectedReal = path.join(srcRealRoot, ...rel.split('/'));
+
+  function walk(curSrc, relPrefix) {
+    let entries;
     try {
-      assertNotLink(srcPath, expectedReal, rel);
-      const afterSha = sha256(fs.readFileSync(srcPath));
-      afterHashes.set(rel, afterSha);
-      if (afterSha !== beforeSha) changed.push({ rel, beforeSha, afterSha });
+      entries = fs.readdirSync(curSrc).sort();
     } catch (err) {
-      if (err?.code === 'ENOENT') missing.push(rel);
-      else throw err;
+      if (allowTransientSessionEnoent && err?.code === 'ENOENT' && relPrefix.startsWith('sessions')) return;
+      throw err;
+    }
+    for (const name of entries) {
+      const rel = relPrefix ? `${relPrefix}/${name}` : name;
+      const isTop = !relPrefix;
+      if (isExcludedEntry(rel, name, isTop)) continue;
+      const srcPath = path.join(curSrc, name);
+      const expectedReal = path.join(srcRealRoot, ...rel.split('/'));
+      let lst;
+      try {
+        lst = assertNotLink(srcPath, expectedReal, rel);
+      } catch (err) {
+        if (allowTransientSessionEnoent && err?.code === 'ENOENT' && rel.startsWith('sessions/')) continue;
+        throw err;
+      }
+      if (lst.isDirectory()) {
+        walk(srcPath, rel);
+      } else if (lst.isFile()) {
+        let data;
+        try {
+          data = fs.readFileSync(srcPath);
+        } catch (err) {
+          if (allowTransientSessionEnoent && err?.code === 'ENOENT' && rel.startsWith('sessions/')) continue;
+          throw err;
+        }
+        afterHashes.set(rel, sha256(data));
+      }
     }
   }
-  const coreAfter = new Map([...afterHashes.entries()].filter(([rel]) => isCoreRel(rel, new Set(ownerSessions))));
+
+  walk(srcRoot, '');
+
+  const ownerSet = new Set(ownerSessions);
+  const added = [];
+  const removed = [];
+  const changed = [];
+
+  const beforeKeys = [...beforeHashes.keys()].sort();
+  const afterKeys = [...afterHashes.keys()].sort();
+
+  for (const rel of afterKeys) {
+    if (!beforeHashes.has(rel)) {
+      added.push({ rel, afterSha: afterHashes.get(rel), isCore: isCoreRel(rel, ownerSet) });
+    }
+  }
+  for (const rel of beforeKeys) {
+    const beforeSha = beforeHashes.get(rel);
+    if (!afterHashes.has(rel)) {
+      removed.push({ rel, beforeSha, isCore: isCoreRel(rel, ownerSet) });
+    } else {
+      const afterSha = afterHashes.get(rel);
+      if (afterSha !== beforeSha) {
+        changed.push({ rel, beforeSha, afterSha, isCore: isCoreRel(rel, ownerSet) });
+      }
+    }
+  }
+
+  const coreBefore = new Map([...beforeHashes.entries()].filter(([rel]) => isCoreRel(rel, ownerSet)));
+  const coreAfter = new Map([...afterHashes.entries()].filter(([rel]) => isCoreRel(rel, ownerSet)));
+  const coreAdded = added.filter((d) => d.isCore);
+  const coreRemoved = removed.filter((d) => d.isCore);
+  const coreChanged = changed.filter((d) => d.isCore);
+
+  const beforeTreeSha256 = digestFileMap(beforeHashes);
+  const afterTreeSha256 = digestFileMap(afterHashes);
+  const beforeCoreSha256 = digestFileMap(coreBefore);
+  const afterCoreSha256 = digestFileMap(coreAfter);
+
+  const coreStateExactMatch = beforeCoreSha256 === afterCoreSha256
+    && coreAdded.length === 0
+    && coreRemoved.length === 0
+    && coreChanged.length === 0;
+  const fullTreeExactMatch = beforeTreeSha256 === afterTreeSha256
+    && added.length === 0
+    && removed.length === 0
+    && changed.length === 0;
+
   return {
-    treeSha256: digestFileMap(afterHashes),
-    coreSha256: digestFileMap(coreAfter),
+    beforeFileCount: beforeHashes.size,
+    afterFileCount: afterHashes.size,
+    beforeTreeSha256,
+    treeSha256: afterTreeSha256,
+    afterTreeSha256,
+    beforeCoreSha256,
+    coreSha256: afterCoreSha256,
+    afterCoreSha256,
+    coreStateExactMatch,
+    fullTreeExactMatch,
+    added,
+    removed,
+    missing: removed.map((r) => r.rel),
     changed,
-    missing,
+    coreAdded,
+    coreRemoved,
+    coreChanged,
   };
 }
 
-function runSelftestLinkGuard() {
+function sanitizeSessionName(name) {
+  if (typeof name !== 'string') return '<non-string>';
+  if (
+    /^[A-Za-z0-9._:-]{1,96}$/.test(name)
+    && !/[0-9a-f]{32,}/i.test(name)
+    && !/(?:token|secret|bearer|apikey|password)/i.test(name)
+  ) {
+    return name;
+  }
+  return `<redacted-session:${sha256(Buffer.from(name, 'utf8')).slice(0, 12)}>`;
+}
+
+// Strict fail-closed validation of `agent-browser session list --json`.
+// Never coerces missing/invalid `data.sessions` to `[]`; verifies exitCode===0, valid JSON,
+// `success===true`, `Array.isArray(parsed.data.sessions)`, non-empty string entries, and complete
+// absence of the entire `omo-ab-before-` prefix.
+function validateSessionListTeardown(listRes, { sessionId, prefix = SESSION_PREFIX } = {}) {
+  if (!listRes || typeof listRes !== 'object') {
+    throw new SessionGuardError('INVALID_RESULT', 'Missing agent-browser session list result');
+  }
+  if (listRes.status !== 0) {
+    throw new SessionGuardError(
+      'NON_ZERO_EXIT',
+      `agent-browser session list --json exited with status=${listRes.status}`,
+    );
+  }
+  const raw = typeof listRes.stdout === 'string' ? listRes.stdout.trim() : '';
+  if (!raw) {
+    throw new SessionGuardError('EMPTY_STDOUT', 'agent-browser session list --json returned empty stdout');
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    throw new SessionGuardError('INVALID_JSON', err?.message || 'JSON parse failed');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new SessionGuardError('INVALID_ROOT_SCHEMA', 'Expected JSON object from session list --json');
+  }
+  if (parsed.success !== true) {
+    throw new SessionGuardError('CLI_SUCCESS_FALSE', `Expected success===true, got ${JSON.stringify(parsed.success)}`);
+  }
+  if (!parsed.data || typeof parsed.data !== 'object' || Array.isArray(parsed.data)) {
+    throw new SessionGuardError('INVALID_DATA_SCHEMA', 'Expected parsed.data to be an object');
+  }
+  if (!Array.isArray(parsed.data.sessions)) {
+    throw new SessionGuardError('INVALID_SESSIONS_SCHEMA', 'Expected parsed.data.sessions to be an array');
+  }
+  const sessions = parsed.data.sessions;
+  for (let i = 0; i < sessions.length; i++) {
+    if (typeof sessions[i] !== 'string' || sessions[i].length === 0) {
+      throw new SessionGuardError('INVALID_SESSION_ENTRY', `Expected parsed.data.sessions[${i}] to be a non-empty string`);
+    }
+  }
+
+  const sanitizedResponse = {
+    exitCode: listRes.status,
+    success: true,
+    data: {
+      sessions: sessions.map((s) => sanitizeSessionName(s)),
+    },
+  };
+
+  const survivingPrefixSessions = sessions.filter((s) => s.startsWith(prefix));
+  const sessionPresent = typeof sessionId === 'string' && sessionId.length > 0 && sessions.includes(sessionId);
+  if (sessionPresent || survivingPrefixSessions.length > 0) {
+    const survivingSanitized = [...new Set([
+      ...(sessionPresent ? [sanitizeSessionName(sessionId)] : []),
+      ...survivingPrefixSessions.map((s) => sanitizeSessionName(s)),
+    ])];
+    throw new SessionGuardError(
+      'SURVIVING_BASELINE_SESSION',
+      `Found surviving baseline session(s) matching prefix "${prefix}": ${JSON.stringify(survivingSanitized)}`,
+    );
+  }
+
+  return {
+    ok: true,
+    sessionId: sessionId || null,
+    sessionPrefixChecked: prefix,
+    sessionAbsent: true,
+    prefixAbsent: true,
+    survivingPrefixSessions: [],
+    otherActiveSessionsCount: sessions.length,
+    sessionListResponse: sanitizedResponse,
+  };
+}
+
+function runSelftestLinkGuard({ print = true } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ab-linkguard-selftest-'));
   const results = {};
   try {
@@ -274,12 +460,214 @@ function runSelftestLinkGuard() {
     const ok = results.junctionTest.rejected && !results.junctionTest.canaryCopied
       && results.hardlinkTest.rejected && !results.hardlinkTest.hardlinkCopied;
     const out = { selftest: 'link-guard', ok, ...results };
-    console.log(JSON.stringify(out, null, 2));
-    if (!ok) process.exitCode = 1;
+    if (print) {
+      console.log(JSON.stringify(out, null, 2));
+      if (!ok) process.exitCode = 1;
+    }
+    return out;
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
     if (fs.existsSync(tmp)) throw new Error(`Selftest temp cleanup failed: ${tmp}`);
   }
+}
+
+function runSelftestSessionGuard({ print = true } = {}) {
+  const expectFail = (res, opts, expectedReason) => {
+    try {
+      validateSessionListTeardown(res, opts);
+      return { rejected: false, expectedReason, actualReason: null, message: 'Unexpectedly passed' };
+    } catch (err) {
+      const rejected = err?.code === 'SESSION_GUARD_FAILED' && err?.reason === expectedReason;
+      return {
+        rejected,
+        expectedReason,
+        actualCode: err?.code || null,
+        actualReason: err?.reason || null,
+        message: err?.message || String(err),
+      };
+    }
+  };
+
+  const cases = {
+    nonZeroExit: expectFail(
+      { status: 1, stdout: '{"success":true,"data":{"sessions":[]}}', stderr: 'daemon unavailable' },
+      { sessionId: 'omo-ab-before-current' },
+      'NON_ZERO_EXIT',
+    ),
+    invalidJson: expectFail(
+      { status: 0, stdout: 'not valid json', stderr: '' },
+      { sessionId: 'omo-ab-before-current' },
+      'INVALID_JSON',
+    ),
+    cliSuccessFalse: expectFail(
+      { status: 0, stdout: '{"success":false,"data":{"sessions":[]}}', stderr: '' },
+      { sessionId: 'omo-ab-before-current' },
+      'CLI_SUCCESS_FALSE',
+    ),
+    missingDataSessions: expectFail(
+      { status: 0, stdout: '{"success":true,"data":{}}', stderr: '' },
+      { sessionId: 'omo-ab-before-current' },
+      'INVALID_SESSIONS_SCHEMA',
+    ),
+    nonArrayDataSessions: expectFail(
+      { status: 0, stdout: '{"success":true,"data":{"sessions":"none"}}', stderr: '' },
+      { sessionId: 'omo-ab-before-current' },
+      'INVALID_SESSIONS_SCHEMA',
+    ),
+    nullDataObject: expectFail(
+      { status: 0, stdout: '{"success":true,"data":null}', stderr: '' },
+      { sessionId: 'omo-ab-before-current' },
+      'INVALID_DATA_SCHEMA',
+    ),
+    nonStringSessionEntry: expectFail(
+      { status: 0, stdout: '{"success":true,"data":{"sessions":[123]}}', stderr: '' },
+      { sessionId: 'omo-ab-before-current' },
+      'INVALID_SESSION_ENTRY',
+    ),
+    survivingStalePrefix: expectFail(
+      { status: 0, stdout: '{"success":true,"data":{"sessions":["unrelated-session","omo-ab-before-stale"]}}', stderr: '' },
+      { sessionId: 'omo-ab-before-current' },
+      'SURVIVING_BASELINE_SESSION',
+    ),
+  };
+
+  let validEmpty;
+  try {
+    const r = validateSessionListTeardown(
+      { status: 0, stdout: '{"success":true,"data":{"sessions":[]}}', stderr: '' },
+      { sessionId: 'omo-ab-before-current' },
+    );
+    validEmpty = {
+      passed: r.ok === true && r.sessionAbsent === true && r.prefixAbsent === true
+        && r.otherActiveSessionsCount === 0 && Array.isArray(r.sessionListResponse?.data?.sessions),
+      result: r,
+    };
+  } catch (err) {
+    validEmpty = { passed: false, message: err?.message || String(err) };
+  }
+
+  let validOtherOnly;
+  try {
+    const r = validateSessionListTeardown(
+      { status: 0, stdout: '{"success":true,"data":{"sessions":["unrelated-work"]}}', stderr: '' },
+      { sessionId: 'omo-ab-before-current' },
+    );
+    validOtherOnly = {
+      passed: r.ok === true && r.sessionAbsent === true && r.prefixAbsent === true
+        && r.otherActiveSessionsCount === 1
+        && r.sessionListResponse?.data?.sessions?.[0] === 'unrelated-work',
+      result: r,
+    };
+  } catch (err) {
+    validOtherOnly = { passed: false, message: err?.message || String(err) };
+  }
+
+  const ok = Object.values(cases).every((c) => c.rejected) && validEmpty.passed && validOtherOnly.passed;
+  const out = { selftest: 'session-guard', ok, failClosedCases: cases, positiveCases: { validEmpty, validOtherOnly } };
+  if (print) {
+    console.log(JSON.stringify(out, null, 2));
+    if (!ok) process.exitCode = 1;
+  }
+  return out;
+}
+
+function runSelftestLiveDiffGuard({ print = true } = {}) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ab-livediff-selftest-'));
+  try {
+    const src = path.join(tmp, 'src');
+    const dst = path.join(tmp, 'dst');
+    fs.mkdirSync(path.join(src, 'board-v1'), { recursive: true });
+    fs.mkdirSync(path.join(src, 'decisions'), { recursive: true });
+    fs.mkdirSync(path.join(src, 'sessions', 'owner-1'), { recursive: true });
+    fs.mkdirSync(path.join(src, 'sessions', 'other-1'), { recursive: true });
+    fs.writeFileSync(path.join(src, 'board-v1', 'registry.json'), JSON.stringify({ projects: [{ projectId: 'p1', ownerSessionId: 'owner-1' }] }));
+    fs.writeFileSync(path.join(src, 'decisions', 'd1.json'), '{"id":"d1"}');
+    fs.writeFileSync(path.join(src, 'sessions', 'owner-1', 'meta.json'), '{"sid":"owner-1"}');
+    fs.writeFileSync(path.join(src, 'sessions', 'other-1', 'meta.json'), '{"sid":"other-1"}');
+    fs.writeFileSync(path.join(src, 'published.json'), '{"seq":1}');
+
+    const snap = copyStateSafe(src, dst);
+
+    const exact = rehashLiveSnapshot(src, snap.fileHashes, snap.ownerSessions);
+    const exactOk = exact.coreStateExactMatch === true && exact.fullTreeExactMatch === true
+      && exact.added.length === 0 && exact.removed.length === 0 && exact.changed.length === 0;
+
+    // Non-core mutations: add new file, modify published.json, remove other-1/meta.json
+    fs.mkdirSync(path.join(src, 'sessions', 'other-2'), { recursive: true });
+    fs.writeFileSync(path.join(src, 'sessions', 'other-2', 'added.json'), '{"new":true}');
+    fs.writeFileSync(path.join(src, 'published.json'), '{"seq":2}');
+    fs.unlinkSync(path.join(src, 'sessions', 'other-1', 'meta.json'));
+
+    const nonCoreDiff = rehashLiveSnapshot(src, snap.fileHashes, snap.ownerSessions);
+    const nonCoreOk = nonCoreDiff.coreStateExactMatch === true
+      && nonCoreDiff.fullTreeExactMatch === false
+      && nonCoreDiff.added.some((d) => d.rel === 'sessions/other-2/added.json' && d.isCore === false)
+      && nonCoreDiff.changed.some((d) => d.rel === 'published.json' && d.isCore === false)
+      && nonCoreDiff.removed.some((d) => d.rel === 'sessions/other-1/meta.json' && d.isCore === false);
+
+    // Core file added: decisions/d2.json -> must break coreStateExactMatch as well as fullTreeExactMatch
+    fs.writeFileSync(path.join(src, 'decisions', 'd2.json'), '{"id":"d2"}');
+    const coreAddedDiff = rehashLiveSnapshot(src, snap.fileHashes, snap.ownerSessions);
+    const coreAddedOk = coreAddedDiff.coreStateExactMatch === false
+      && coreAddedDiff.fullTreeExactMatch === false
+      && coreAddedDiff.coreAdded.some((d) => d.rel === 'decisions/d2.json');
+
+    // Remove decisions/d2.json and modify core board-v1/registry.json -> must break coreStateExactMatch
+    fs.unlinkSync(path.join(src, 'decisions', 'd2.json'));
+    fs.writeFileSync(path.join(src, 'board-v1', 'registry.json'), JSON.stringify({ projects: [{ projectId: 'p1', ownerSessionId: 'owner-1', mutated: true }] }));
+    const coreChangedDiff = rehashLiveSnapshot(src, snap.fileHashes, snap.ownerSessions);
+    const coreChangedOk = coreChangedDiff.coreStateExactMatch === false
+      && coreChangedDiff.fullTreeExactMatch === false
+      && coreChangedDiff.coreChanged.some((d) => d.rel === 'board-v1/registry.json');
+
+    const ok = exactOk && nonCoreOk && coreAddedOk && coreChangedOk;
+    const out = {
+      selftest: 'live-diff-guard',
+      ok,
+      cases: {
+        exactMatch: { ok: exactOk, coreStateExactMatch: exact.coreStateExactMatch, fullTreeExactMatch: exact.fullTreeExactMatch },
+        nonCoreAddedRemovedChanged: {
+          ok: nonCoreOk,
+          coreStateExactMatch: nonCoreDiff.coreStateExactMatch,
+          fullTreeExactMatch: nonCoreDiff.fullTreeExactMatch,
+          added: nonCoreDiff.added.map((d) => d.rel),
+          removed: nonCoreDiff.removed.map((d) => d.rel),
+          changed: nonCoreDiff.changed.map((d) => d.rel),
+        },
+        coreFileAdded: {
+          ok: coreAddedOk,
+          coreStateExactMatch: coreAddedDiff.coreStateExactMatch,
+          fullTreeExactMatch: coreAddedDiff.fullTreeExactMatch,
+          coreAdded: coreAddedDiff.coreAdded.map((d) => d.rel),
+        },
+        coreFileChanged: {
+          ok: coreChangedOk,
+          coreStateExactMatch: coreChangedDiff.coreStateExactMatch,
+          fullTreeExactMatch: coreChangedDiff.fullTreeExactMatch,
+          coreChanged: coreChangedDiff.coreChanged.map((d) => d.rel),
+        },
+      },
+    };
+    if (print) {
+      console.log(JSON.stringify(out, null, 2));
+      if (!ok) process.exitCode = 1;
+    }
+    return out;
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    if (fs.existsSync(tmp)) throw new Error(`Selftest temp cleanup failed: ${tmp}`);
+  }
+}
+
+function runSelftestGuards() {
+  const linkGuard = runSelftestLinkGuard({ print: false });
+  const sessionGuard = runSelftestSessionGuard({ print: false });
+  const liveDiffGuard = runSelftestLiveDiffGuard({ print: false });
+  const ok = Boolean(linkGuard.ok && sessionGuard.ok && liveDiffGuard.ok);
+  const out = { selftest: 'guards', ok, linkGuard, sessionGuard, liveDiffGuard };
+  console.log(JSON.stringify(out, null, 2));
+  if (!ok) process.exitCode = 1;
+  return out;
 }
 
 function preflightToolchain() {
@@ -532,7 +920,8 @@ function scanDirectoryForSecrets(rootDir, secrets) {
   const patterns = [
     { kind: 'board-token-header', re: new RegExp(tokenHeaderName, 'i') },
     { kind: 'board-token-meta', re: new RegExp(tokenMetaName, 'i') },
-    { kind: 'bearer-token', re: /\bBearer\s+[A-Za-z0-9._-]{12,}/i },
+    { kind: 'bearer-token', re: /\bBearer\s+\S+/i },
+    { kind: 'sensitive-key-hex-token', re: /\b(?:token|secret|nonce|password|passwd|authorization|apikey|api_key|cookie|credential|private_key)["']?\s*[:=]\s*["']?[0-9a-f]{32,}\b/i },
     { kind: 'api-key', re: /\b(?:sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{20,})\b/ },
   ];
   for (const [label, val] of secrets) {
@@ -562,7 +951,7 @@ function scanDirectoryForSecrets(rootDir, secrets) {
   walk(rootDir);
   return {
     filesScanned,
-    checkedCategories: ['board-token-header', 'board-token-meta', 'ephemeral-token', 'ephemeral-nonce', 'bearer-token', 'api-key'],
+    checkedCategories: ['board-token-header', 'board-token-meta', 'ephemeral-token', 'ephemeral-nonce', 'bearer-token', 'sensitive-key-hex-token', 'api-key'],
     secretLeaks: findings.length,
     findings,
   };
@@ -760,6 +1149,14 @@ async function main() {
     runSelftestLinkGuard();
     return;
   }
+  if (args[0] === '--selftest-session-guard') {
+    runSelftestSessionGuard();
+    return;
+  }
+  if (args[0] === '--selftest-guards') {
+    runSelftestGuards();
+    return;
+  }
 
   // 1. Toolchain preflight & live-write guard verification
   const toolchain = preflightToolchain();
@@ -808,7 +1205,7 @@ async function main() {
   const tempProfilesHome = path.join(tempRoot, 'profiles-home');
   fs.mkdirSync(tempProfilesHome, { recursive: true });
 
-  const sessionId = `omo-ab-before-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
+  const sessionId = `${SESSION_PREFIX}${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
   const ephemeralToken = randomBytes(24).toString('hex');
   const seenNonces = new Set();
 
@@ -1239,13 +1636,8 @@ async function main() {
     // 6. Teardown browser session, server, and temp dir BEFORE after-checksum & manifest write
     await runAgentBrowser(['--session', sessionId, 'close']);
     sessionOpened = false;
-    const listRes = await runAgentBrowser(['session', 'list', '--json']);
-    const listParsed = JSON.parse(listRes.stdout.trim());
-    const remainingSessions = Array.isArray(listParsed?.data?.sessions) ? listParsed.data.sessions : [];
-    const sessionAbsent = !remainingSessions.includes(sessionId);
-    if (!sessionAbsent) {
-      throw new Error(`Teardown failed: session ${sessionId} still present in session list: ${JSON.stringify(remainingSessions)}`);
-    }
+    const listRes = await runAgentBrowser(['session', 'list', '--json'], { allowFail: true });
+    const sessionCheck = validateSessionListTeardown(listRes, { sessionId, prefix: SESSION_PREFIX });
 
     await server.close();
     const serverClosed = !server.address();
@@ -1259,22 +1651,45 @@ async function main() {
 
     teardown = {
       sessionId,
+      sessionPrefixChecked: sessionCheck.sessionPrefixChecked,
       sessionClosed: true,
-      sessionAbsent,
-      otherActiveSessionsCount: remainingSessions.length,
+      sessionAbsent: sessionCheck.sessionAbsent,
+      prefixAbsent: sessionCheck.prefixAbsent,
+      survivingPrefixSessions: sessionCheck.survivingPrefixSessions,
+      otherActiveSessionsCount: sessionCheck.otherActiveSessionsCount,
+      sessionListResponse: sessionCheck.sessionListResponse,
       serverClosed,
       tempDirRemoved,
     };
 
-    // 7. Re-hash live state to prove liveStateUntouched
-    liveCheckAfter = rehashLiveSnapshot(LIVE_STATE_DIR, copyStats.fileHashes, copyStats.ownerSessions);
-    const coreShaMatched = copyStats.coreSha256 === liveCheckAfter.coreSha256;
-    const fullTreeExactMatch = copyStats.treeSha256 === liveCheckAfter.treeSha256
-      && liveCheckAfter.changed.length === 0
-      && liveCheckAfter.missing.length === 0;
-    const liveStateUntouched = writeGuard.active && coreShaMatched;
-    if (!liveStateUntouched) {
-      throw new Error(`Live state core checksum mismatch! before=${copyStats.coreSha256} after=${liveCheckAfter.coreSha256}`);
+    // 7. Fresh full path-set enumeration of live state: distinguish coreStateExactMatch vs
+    // fullTreeExactMatch explicitly while proving refuse-live-writes.mjs + temp copy made zero live writes.
+    liveCheckAfter = rehashLiveSnapshot(LIVE_STATE_DIR, copyStats.fileHashes, copyStats.ownerSessions, {
+      allowTransientSessionEnoent: true,
+    });
+    const harnessZeroLiveWrites = Boolean(writeGuard.active);
+    const coreStateExactMatch = liveCheckAfter.coreStateExactMatch;
+    const fullTreeExactMatch = liveCheckAfter.fullTreeExactMatch;
+    const liveStateUntouchedByHarness = harnessZeroLiveWrites && coreStateExactMatch;
+    const liveStateUntouched = liveStateUntouchedByHarness;
+    const concurrentHostMutations = {
+      detected: !fullTreeExactMatch,
+      totalCount: liveCheckAfter.added.length + liveCheckAfter.removed.length + liveCheckAfter.changed.length,
+      addedCount: liveCheckAfter.added.length,
+      removedCount: liveCheckAfter.removed.length,
+      changedCount: liveCheckAfter.changed.length,
+      coreAddedCount: liveCheckAfter.coreAdded.length,
+      coreRemovedCount: liveCheckAfter.coreRemoved.length,
+      coreChangedCount: liveCheckAfter.coreChanged.length,
+      addedPaths: liveCheckAfter.added.slice(0, 50),
+      removedPaths: liveCheckAfter.removed.slice(0, 50),
+      changedPaths: liveCheckAfter.changed.slice(0, 50),
+    };
+    if (!liveStateUntouchedByHarness) {
+      throw new Error(
+        `Live state core verification failed! harnessZeroLiveWrites=${harnessZeroLiveWrites} `
+        + `coreStateExactMatch=${coreStateExactMatch} before=${copyStats.coreSha256} after=${liveCheckAfter.coreSha256}`,
+      );
     }
 
     // 8. Record test/icons.test.mjs baseline output (read-only; do NOT edit test/icons.test.mjs)
@@ -1354,21 +1769,29 @@ async function main() {
       liveStateCopy: {
         sourceDir: LIVE_STATE_DIR,
         refuseLiveWritesGuard: writeGuard,
+        harnessZeroLiveWrites,
+        isolatedTempCopyUsed: true,
         ntfsLinkGuard: 'lstatSync + realpathSync.native + nlink===1',
         excludedCategories: ['locks', 'server.json', 'server.want', 'roadmap-data', 'project-data', 'data.js', 'folded.js', 'index.html', 'bak-files'],
         dirsCopied: copyStats.dirsCopied,
         filesCopied: copyStats.filesCopied,
         bytesCopied: copyStats.bytesCopied,
         excludedCount: copyStats.excludedCount,
+        beforeFileCount: liveCheckAfter.beforeFileCount,
+        afterFileCount: liveCheckAfter.afterFileCount,
         beforeTreeSha256: copyStats.treeSha256,
         afterTreeSha256: liveCheckAfter.treeSha256,
         beforeCoreSha256: copyStats.coreSha256,
         afterCoreSha256: liveCheckAfter.coreSha256,
-        coreShaMatched,
+        coreStateExactMatch,
+        coreShaMatched: coreStateExactMatch,
         fullTreeExactMatch,
-        concurrentExternalDiffCount: liveCheckAfter.changed.length + liveCheckAfter.missing.length,
+        concurrentHostMutations,
+        concurrentExternalDiffCount: concurrentHostMutations.totalCount,
         concurrentExternalDiff: liveCheckAfter.changed.slice(0, 20),
+        liveStateUntouchedByHarness,
         liveStateUntouched,
+        liveStateUntouchedScope: 'harnessZeroLiveWrites && coreStateExactMatch (distinct from fullTreeExactMatch when concurrent host mutations occur)',
       },
       liveStateUntouched,
       captureMatrix: {
@@ -1407,11 +1830,24 @@ async function main() {
         liveStateUntouched,
         liveStateCopySummary: {
           filesCopied: copyStats.filesCopied,
+          beforeFileCount: liveCheckAfter.beforeFileCount,
+          afterFileCount: liveCheckAfter.afterFileCount,
           beforeCoreSha256: copyStats.coreSha256,
           afterCoreSha256: liveCheckAfter.coreSha256,
-          coreShaMatched,
+          harnessZeroLiveWrites,
+          coreStateExactMatch,
+          coreShaMatched: coreStateExactMatch,
           fullTreeExactMatch,
-          concurrentExternalDiffCount: liveCheckAfter.changed.length + liveCheckAfter.missing.length,
+          concurrentHostMutations: {
+            detected: concurrentHostMutations.detected,
+            totalCount: concurrentHostMutations.totalCount,
+            addedCount: concurrentHostMutations.addedCount,
+            removedCount: concurrentHostMutations.removedCount,
+            changedCount: concurrentHostMutations.changedCount,
+          },
+          concurrentExternalDiffCount: concurrentHostMutations.totalCount,
+          liveStateUntouchedByHarness,
+          liveStateUntouchedScope: 'harnessZeroLiveWrites && coreStateExactMatch (distinct from fullTreeExactMatch when concurrent host mutations occur)',
           refuseLiveWritesGuard: writeGuard,
         },
         captureSummary: manifest.captureMatrix,
