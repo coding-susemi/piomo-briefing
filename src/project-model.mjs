@@ -75,11 +75,14 @@ function collectProjectDecisions(sessions, extraDecisions, blockers) {
       && !records.some(({ d }) => isOpen(d) && d.blocks === true);
     for (const { d } of records) {
       if (!isOpen(d) || d.source !== 'question-timeout' || d.blocks === true) continue;
-      // An undated timeout cannot be proven older. Cards from one mirror request are siblings.
-      const at = parseTs(d.createdAt) ?? Infinity;
-      const newerDecision = records.some(({ d: other }) =>
-        (!str(d.requestId) || other.requestId !== d.requestId) && decisionTime(other) > at);
-      if (finished || briefAt > at || newerDecision) superseded.add(d);
+      const at = parseTs(d.createdAt);
+      if (!Number.isFinite(at)) continue;
+      const sameRequest = (other) => str(d.requestId) && other.requestId === d.requestId;
+      const newerDecision = records.some(({ d: other }) => !sameRequest(other) && decisionTime(other) > at);
+      // Completion alone cannot disambiguate a tied report or an open sibling question.
+      const terminalProof = finished && briefAt !== at && !records.some(({ d: other }) =>
+        other !== d && isOpen(other) && (sameRequest(other) || decisionTime(other) === at));
+      if (terminalProof || briefAt > at || newerDecision) superseded.add(d);
     }
   }
   const history = Array.from(byKey.values(), ({ d }) => d);

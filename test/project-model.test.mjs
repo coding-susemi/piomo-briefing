@@ -155,6 +155,17 @@ test('a later reliable brief, independent decision or unblocked completion each 
   }
 });
 
+for (const createdAt of [undefined, 'not-a-date', NaN, Infinity]) {
+  test(`done cannot supersede a timeout with createdAt ${createdAt}`, () => {
+    const decision = { ...timeout, createdAt };
+    if (createdAt === undefined) delete decision.createdAt;
+    const sessions = [{ ...lead, status: 'done', decisions: [decision] }];
+    const { rows: [row], details } = buildProjectModel(singleProject({ sessions }));
+    assert.deepEqual([row.counts.openDecisions, row.flags.needsAnswer, row.reason], [1, true, '#1995']);
+    assert.equal(details[pid(1)].decisions[0].supersededBy, undefined);
+  });
+}
+
 test('timeouts stay actionable without independent same-session proof and blocking decisions always win', () => {
   for (const [name, session, other, original = timeout] of [
     ['blocking', { status: 'done', ...reported }, newer, { ...timeout, blocks: true }],
@@ -163,6 +174,10 @@ test('timeouts stay actionable without independent same-session proof and blocki
     ['cross session', {}, { ...newer, sessionId: 'peer' }],
     ['invalid time', {}, { ...newer, createdAt: 'invalid' }],
     ['missing timeout time', reported, newer, { ...timeout, createdAt: null }],
+    ['invalid timeout time', reported, newer, { ...timeout, createdAt: 'not-a-date' }],
+    ['done with same request', { status: 'done' }, { ...newer, requestId: 'req-1' }],
+    ['done with equal decision', { status: 'done' }, { ...newer, createdAt: timeout.createdAt }],
+    ['done with equal brief', { status: 'done', lastBriefAt: timeout.createdAt }],
     ['read error', { ...reported, readError: 'EIO' }],
     ['automatic summary', { ...reported, autoSummary: true }],
     ['no report', { ...reported, chips: ['보고 없음'] }],
