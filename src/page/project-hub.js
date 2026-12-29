@@ -30,14 +30,19 @@
       <button type="submit">열기</button><small id="ph-hint">12자를 입력하세요</small>
       <span id="ph-result" role="status"></span></form>`;
   }
-  function elapsed(ms) {
-    if (!Number.isFinite(ms) || ms < 0) return '';
+  function elapsed(at, generatedAt, fallback) {
+    const millis = value => typeof value === 'string' ? Date.parse(value) : Number.isFinite(value) ? value : NaN;
+    const ms = at == null ? fallback : millis(generatedAt) - millis(at);
+    if (!Number.isFinite(ms)) return '미확인';
+    if (ms < 0) return '시각 확인 필요';
     const minutes = Math.floor(ms / 60000);
     return minutes < 1 ? '방금' : minutes < 60 ? `${minutes}분 전` :
       minutes < 1440 ? `${Math.floor(minutes / 60)}시간 전` : `${Math.floor(minutes / 1440)}일 전`;
   }
-  function header(p, rows, hybrid) {
+  function header(p, rows, { hybrid, generatedAt }) {
     const f = p.freshness;
+    const at = p.evidenceAt ?? p.lastActivityAt ?? f?.report?.lastActivityAt ?? f?.report?.at;
+    const age = elapsed(at, generatedAt ?? p.generatedAt ?? Date.now(), f?.report?.ageMs);
     const freshness = f?.clockSkew ? '시각 확인 필요'
       : f?.projection?.expired ? '집계 갱신 필요' : f?.report?.stale ? '보고 오래됨'
       : f?.report?.fresh && f.projection?.fresh ? '보고 최신' : '최신 여부 미확인';
@@ -53,8 +58,8 @@
       <div class="ph-line">${hybrid ? emblem : ''}<h1 tabindex="-1">${esc(p.name)}</h1></div>
       <div class="ph-line"><span class="${hybrid ? 'state' : 'ph-status'}" data-status="${esc(p.statusKey)}">${esc(p.status || '상태 미확인')}</span>
       <p>${hybrid && step ? esc(step) + ' · ' : '다음 행동 · '}${esc(p.nextAction || p.summary || p.reason || '미정')}</p></div>
-      <p class="ph-meta">담당자 ${esc(owner?.title || p.ownerSessionId || '미지정')} · 근거 ${time(p.evidenceAt)}
-      ${esc(elapsed(f?.report?.ageMs))} · ${freshness}${errors.length ? ' · 갱신 오류: ' + errors.join(' · ') : ''}</p>
+      <p class="ph-meta">담당자 ${esc(owner?.title || p.ownerSessionId || '미지정')} · 근거 ${time(at)}
+      ${age === freshness ? '' : esc(age) + ' · '}${freshness}${errors.length ? ' · 갱신 오류: ' + errors.join(' · ') : ''}</p>
       </div>${lookup()}</header>`;
   }
   function navigation(p, rows) {
@@ -156,11 +161,24 @@
     const image = version?.payload?.images?.[0];
     return image && { ...image, rev: version.rev, reportId: version.reportId };
   }
+  function matchesCapture(after, pin, record) {
+    // reportImage prefers an explicit asset path to the declared digest.
+    if (!after?.sha256 || (after.src && /^\/?assets\/([a-f0-9]{64})\./.exec(after.src)?.[1] !== after.sha256)) return false;
+    const image = record ? record.image : pin.image;
+    if (image?.sha256 !== after.sha256 || (pin.image && pin.image.sha256 !== after.sha256)) return false;
+    // A stored feedback record's revision tracks edits, not the report version.
+    const ids = [record?.reportId, record?.image?.reportId, pin.reportId, pin.image?.reportId];
+    const revisions = [record?.rev, record?.image?.rev, record?.image?.revision, pin.rev, pin.revision, pin.image?.rev, pin.image?.revision]
+      .filter(rev => rev != null);
+    return ids.every(id => id == null || id === after.reportId) &&
+      (after.rev == null || revisions.length > 0) && revisions.every(rev => rev === after.rev);
+  }
   function pinRow(pin, i, route) {
     const r = pin.receipt || {};
     const receipt = r.proven && r.acknowledgedAt ? '수신 확인됨' : r.failed ? '전송 실패'
       : r.dispatchedAt ? '전송됨' : r.acceptedAt ? '접수됨' : '접수 대기';
     const status = { queued: '접수', in_progress: '작업 중', review_requested: '검토 요청', resolved: '해결' };
+    if (!route) return `<li><span role="status">현재판 · 분리됨</span> ${esc(pin.text)} ${statusChip(status, pin.status)} ${receipt}</li>`;
     return `<li><button type="button" data-pin-id="${esc(pin.pinId)}" id="ph-pin-${i}" aria-pressed="false">
       핀 ${i + 1} · ${esc(pin.text)}</button>
       ${statusChip(status, pin.status)} ${receipt}
@@ -182,8 +200,14 @@
     const title = `<h2>${ctx.hybrid ? '결과물 비교' : '화면 비교'}</h2>`;
     if (!after) return title + '<p>비교할 화면이 없습니다.</p>';
     const diff = mismatches(before, after);
-    const pins = ctx.publicMode ? [] : list(supplied || ctx.feedback.flatMap(f =>
-      f.image?.sha256 && f.image.sha256 === after.sha256 && f.image.rev === after.rev ? list(f.pins) : []));
+    const pins = [], detached = [];
+    if (!ctx.publicMode && supplied) {
+      for (const pin of list(supplied)) (matchesCapture(after, pin) ? pins : detached).push(pin);
+    } else {
+      for (const record of ctx.feedback) {
+        for (const pin of list(record.pins)) if (matchesCapture(after, pin, record)) pins.push(pin);
+      }
+    }
     function frame(image, label) {
       if (!image) return '<p>이전 화면이 없습니다.</p>';
       const c = conditions(image);
@@ -202,7 +226,8 @@
       <button type="button" data-compare="after" aria-pressed="true">현재 보기</button>
       <button type="button" data-compare="zoom" aria-pressed="false">확대</button>
       <div class="ph-frames">${frame(before, '이전')}${frame(after, '현재')}</div>
-      <ol>${pins.map((pin, i) => pinRow(pin, i, `/p/${p.projectId}/r/${after.reportId}/v/${after.rev}`)).join('')}</ol>
+      <ol>${pins.map((pin, i) => pinRow(pin, i, `/p/${p.projectId}/r/${after.reportId}/v/${after.rev}`)).join('')}
+        ${detached.map(pin => pinRow(pin)).join('')}</ol>
       ${ctx.hybrid ? `<button type="button" class="primary" data-hub-go="feedback"${ctx.locked ? ' disabled' : ''}>수정본에 의견 남기기</button>` : ''}</div>`;
   }
   function results(p) {
@@ -221,7 +246,7 @@
     if (current?.image && (!current.projectId || current.projectId === p.projectId)) return current;
     const image = comparison(p, ctx).after;
     return image?.sha256 && list(p.feedback).find(f => !f.deletedAt && f.projectId === p.projectId &&
-      f.image?.sha256 === image.sha256 && f.image.rev === image.rev);
+      matchesCapture(image, {}, f));
   }
   function feedbackPanel(p, ctx) {
     if (ctx.publicMode) return '<p>공개 모드에서는 화면 피드백을 숨깁니다.</p>';
@@ -323,7 +348,7 @@
     const publicMode = ctx.publicMode || ui.publicMode;
     const locked = readOnly || publicMode || ui.live === false || ctx.writable === false;
     const feedback = publicMode ? [] : list(project.feedback).filter(f => !f.deletedAt && (!f.projectId || f.projectId === project.projectId));
-    const context = { ...ctx, hybrid, reportVersion: v, publicMode, locked, feedback };
+    const context = { ...ctx, hybrid, reportVersion: v, publicMode, locked, feedback, generatedAt: ctx.generatedAt ?? ui.generatedAt };
     const banner = historical(v) ? `<p class="ph-version" role="status">과거 리비전 r${esc(v.rev)} 읽기 전용
       <button type="button"${hybrid ? '' : ' data-act="rev-latest"'}${path(`/p/${project.projectId}/r/${v.reportId}/v/${v.latestRev}`)}>최신 r${esc(v.latestRev)}으로 이동</button></p>` : '';
     const names = tabs.map(row => row[hybrid ? 1 : 0]);
@@ -331,7 +356,7 @@
     const panels = [progress(project, hybrid), decisions(project, context), compare(project, context) + artifacts,
       hybrid ? feedbackPanel(project, context) : results(project), knowledge(project, context)];
     return `<div class="ph${hybrid ? ' project-home sheet' : ''}" data-hub="${esc(project.projectId)}"${locked ? ' data-readonly' : ''}>
-      ${hybrid ? '' : navigation(project, rows)}<div class="ph-main">${header(project, rows, hybrid)}${banner}
+      ${hybrid ? '' : navigation(project, rows)}<div class="ph-main">${header(project, rows, context)}${banner}
       <div class="${hybrid ? 'tabs' : 'stabs'} ph-tabs" role="tablist" aria-label="프로젝트 보기">${names.map((name, i) => `<button type="button"
         role="tab" id="ph-tab-${name}" data-hub-tab="${name}" aria-controls="ph-${name}" aria-selected="${active === name}"
         tabindex="${active === name ? 0 : -1}">${tabs[i][hybrid ? 3 : 2]}</button>`).join('')}</div>
