@@ -1,7 +1,7 @@
 // Bounded dual (.json + offline .js) paginated publication for project snapshots.
 import { createHash } from 'node:crypto';
-import { lstatSync, realpathSync, statSync } from 'node:fs';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { lstatSync, realpathSync } from 'node:fs';
+import { relative, resolve } from 'node:path';
 import { PROJECT_ID } from './board-ledger.mjs';
 import { readRoadmapFile } from './roadmap-files.mjs';
 import { TOO_BIG_CODE } from './store.mjs';
@@ -121,13 +121,47 @@ function parseProjectDescriptor(text) {
   }
 }
 
+// The configured store root is the trust boundary. Missing components are created
+// lazily by replace(); each existing component must be the exact child requested.
+function checkedProjectPath(root, rel) {
+  const unsafe = () => new ProjectPublicationError('UNSAFE_PATH', rel, 'unsafe project publication path');
+  if (typeof root !== 'string' || !root) throw unsafe();
+  if (!lstatSync(root, { throwIfNoEntry: false })) return null;
+  let parent = realpathSync.native(root);
+  const parts = rel.split('/');
+  for (const [i, name] of parts.entries()) {
+    const path = resolve(parent, name);
+    const entry = lstatSync(path, { throwIfNoEntry: false });
+    if (!entry) return null;
+    if (entry.isSymbolicLink() || !(i === parts.length - 1 ? entry.isFile() : entry.isDirectory())) throw unsafe();
+    const child = realpathSync.native(path);
+    if (relative(parent, child) !== name) throw unsafe();
+    parent = child;
+  }
+  return parent;
+}
+
+function projectFiles(store) {
+  if (store.root === undefined) return store; // In-memory stores have no filesystem paths.
+  return {
+    readText(rel, limits) {
+      checkedProjectPath(store.root, rel);
+      return store.readText(rel, limits);
+    },
+    replace(rel, data) {
+      checkedProjectPath(store.root, rel);
+      return store.replace(rel, data);
+    },
+  };
+}
+
 export function readProjectDescriptor(store) {
-  const text = store.readText(PROJECT_DESCRIPTOR_PATH, { maxBytes: PROJECT_INDEX_BYTES });
+  const text = projectFiles(store).readText(PROJECT_DESCRIPTOR_PATH, { maxBytes: PROJECT_INDEX_BYTES });
   return text === null ? null : parseProjectDescriptor(text);
 }
 
 export function readProjectPublicationError(store) {
-  const text = store.readText(PROJECT_ERROR_PATH, { maxBytes: 16384 });
+  const text = projectFiles(store).readText(PROJECT_ERROR_PATH, { maxBytes: 16384 });
   if (text === null) return null;
   try {
     const parsed = JSON.parse(text);
@@ -139,7 +173,7 @@ export function readProjectPublicationError(store) {
 }
 
 function readPriorRows(store, prior) {
-  if (!prior?.key) return [];
+  if (!/^[a-f0-9]{64}$/.test(prior?.key)) return [];
   try {
     const text = store.readText(`project-data/${prior.key}/index-0.json`, { maxBytes: PROJECT_INDEX_BYTES });
     const page = text === null ? null : JSON.parse(text);
@@ -169,7 +203,8 @@ function restoreDescriptorFile(store, rel, priorText, fallbackText, wasWritten) 
   }
 }
 
-export function publishProjects(vm, store, opts = {}) {
+export function publishProjects(vm, targetStore, opts = {}) {
+  const store = projectFiles(targetStore);
   const at = Number.isFinite(opts.now) ? opts.now
     : (Number.isFinite(vm?.generatedAt) ? vm.generatedAt : (Number.isFinite(vm?.projectModel?.generatedAt) ? vm.projectModel.generatedAt : null));
   let prior = null;
@@ -268,28 +303,14 @@ export function publishProjects(vm, store, opts = {}) {
   };
 }
 
-function isInsideDir(rootDir, targetPath) {
-  const rel = relative(rootDir, targetPath);
-  return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
-}
-
 export function readProjectArtifact(stateDir, pathname) {
   if (typeof stateDir !== 'string' || typeof pathname !== 'string' || !PROJECT_ARTIFACT_PATH.test(pathname)) return null;
   const maxBytes = pathname.includes('/detail-') ? PROJECT_DETAIL_BYTES : PROJECT_INDEX_BYTES;
-  const dataDir = resolve(stateDir, 'project-data');
-  const candidate = resolve(stateDir, pathname.slice(1));
-  if (!isInsideDir(dataDir, candidate)) return null;
   try {
-    const realDataDir = realpathSync(dataDir);
-    if (!statSync(realDataDir).isDirectory()) return null;
-    if (!lstatSync(candidate).isFile()) return null;
-    const realTarget = realpathSync(candidate);
-    if (!isInsideDir(realDataDir, realTarget)) return null;
-    const realRel = relative(realDataDir, realTarget).replace(/\\/g, '/');
-    if (!PROJECT_ARTIFACT_PATH.test(`/project-data/${realRel}`)) return null;
-    if (!statSync(realTarget).isFile()) return null;
-    return readRoadmapFile(realTarget, maxBytes);
+    const target = checkedProjectPath(stateDir, pathname.slice(1));
+    return target === null ? null : readRoadmapFile(target, maxBytes);
   } catch (err) {
+    if (err instanceof ProjectPublicationError && err.code === 'UNSAFE_PATH') return null;
     if (err instanceof Error && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return null;
     throw err;
   }

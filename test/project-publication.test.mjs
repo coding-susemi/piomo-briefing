@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
 import { buildProjectModel } from '../src/project-model.mjs';
@@ -369,6 +369,31 @@ test('mid-pair descriptor write failure rolls back BOTH latest.js and latest.jso
   assert.equal(readProjectPublicationError(rawStore)?.restoreFailed, true);
 });
 
+for (const level of ['project-data', 'key', 'artifact']) {
+  test(`same-key repair refuses a redirected ${level} and leaves the outside directory untouched`, (t) => {
+    const { dir } = tempDir(t, 'project-repair-');
+    const { dir: outside } = tempDir(t, 'project-canary-');
+    const store = openStore(dir);
+    const input = { gen: 10, projectModel: makeLargeModel(1, 0) };
+    const first = publishProjects(input, store);
+    assert.equal(first.ok, true);
+    const data = join(dir, 'project-data');
+    const key = join(data, first.key);
+    const target = { 'project-data': data, key, artifact: join(key, 'index-0.json') }[level];
+    renameSync(target, `${target}.original`);
+    const canary = join(outside, 'index-0.json');
+    writeFileSync(canary, 'untouched');
+    symlinkSync(outside, target, process.platform === 'win32' ? 'junction' : 'dir');
+
+    const rejected = publishProjects(input, store);
+    assert.equal(readFileSync(canary, 'utf8'), 'untouched');
+    assert.deepEqual(readdirSync(outside), ['index-0.json']);
+    assert.equal(rejected.ok, false);
+    assert.equal(rejected.error.code, 'UNSAFE_PATH');
+    assert.equal(readProjectArtifact(dir, `/project-data/${first.key}/index-0.json`), null);
+  });
+}
+
 test('readProjectArtifact rejects escaping symlinks/junctions and non-regular files', (t) => {
   const { dir: stateDir } = tempDir(t, 'project-art-state-');
   const { dir: outsideDir } = tempDir(t, 'project-art-outside-');
@@ -405,5 +430,12 @@ test('readProjectArtifact rejects escaping symlinks/junctions and non-regular fi
   }
   if (createdFileSymlink) {
     assert.equal(readProjectArtifact(stateDir, `/project-data/${fileSymHash}/index-0.json`), null);
+    const artifact = join(stateDir, 'project-data', pub.key, 'index-0.js');
+    unlinkSync(artifact);
+    symlinkSync(outsideFile, artifact, 'file');
+    const rejected = publishProjects({ gen: 10, projectModel: validModel }, store);
+    assert.equal(rejected.ok, false);
+    assert.equal(rejected.error.code, 'UNSAFE_PATH');
+    assert.equal(readFileSync(outsideFile, 'utf8'), '{"escaped":true}');
   }
 });
