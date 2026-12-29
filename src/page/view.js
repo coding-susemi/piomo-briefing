@@ -728,16 +728,104 @@
       }).join('') + '</div>';
   }
 
-  // kit: the card list's own building blocks for the conversation page (convo-view.js), the same functions with the same output
   function projectRows(vm, ui) {
     return arr(ui.projectRows || vm.projectModel?.rows || vm.projects);
   }
   function hasProjects(vm) {
     var flags = vm.flags || {};
     return flags.projectAggregation !== false && flags.projectHub !== false && flags.projectDeepLinks !== false &&
-      !!(vm.projectCatalogue || projectRows(vm, {}).length) && !!g.BriefProjectHub && !!g.BriefBoardRouter;
+      !!(vm.projectCatalogue || vm.projectPublicationError || projectRows(vm, {}).length) && !!g.BriefBoardRouter;
   }
-  var PROJECT_FILTERS = { needsAnswer: '답 필요', blocked: '막힘', review: '검토 대기', all: '전체' };
+  var PROJECT_FILTERS = { all: '전체', needsAnswer: '답 필요', blocked: '막힘', review: '검토 대기' };
+  var PROJECT_SIGNALS = { needs_answer: 's0', blocked: 's1', review_requested: 's2', in_progress: 's3', completed_archived: 's3' };
+  var PROJECT_ICONS = ['message-square', 'target', 'layout-grid', 'refresh-cw'];
+  // Concept A's landscape is static: even the seven trees are literal paths, never model markup.
+  var LANDSCAPE = `<svg class="landscape" aria-hidden="true" focusable="false" viewBox="0 0 500 130">
+    <circle cx="342" cy="49" r="34" fill="var(--mark)"/>
+    <path fill="var(--b-tint)" d="M45 114Q98 68 143 76T258 58T365 66Q435 8 486 95L492 117Z"/>
+    <path fill="var(--b-accent)" fill-opacity=".5" d="M20 117Q98 109 162 83T320 87T445 80Q466 85 497 117Z"/>
+    <path fill="var(--b-accent)" d="M4 118Q138 62 266 103Q336 111 400 82T494 118Z"/>
+    <path fill="var(--b-paper)" d="M136 119Q163 98 226 99T307 88Q318 104 230 104T176 119Z"/>
+    <g fill="var(--b-accent)">
+      <path transform="translate(75 102) scale(.62)" d="M0-54-9-30h4l-8 17h6L-17 1h34L7-13h6L5-30h4Z"/>
+      <path transform="translate(93 102) scale(.86)" d="M0-54-9-30h4l-8 17h6L-17 1h34L7-13h6L5-30h4Z"/>
+      <path transform="translate(104 102) scale(1.1)" d="M0-54-9-30h4l-8 17h6L-17 1h34L7-13h6L5-30h4Z"/>
+      <path transform="translate(387 89) scale(.62)" d="M0-54-9-30h4l-8 17h6L-17 1h34L7-13h6L5-30h4Z"/>
+      <path transform="translate(410 89) scale(.86)" d="M0-54-9-30h4l-8 17h6L-17 1h34L7-13h6L5-30h4Z"/>
+      <path transform="translate(426 89) scale(1.1)" d="M0-54-9-30h4l-8 17h6L-17 1h34L7-13h6L5-30h4Z"/>
+      <path transform="translate(464 89) scale(.62)" d="M0-54-9-30h4l-8 17h6L-17 1h34L7-13h6L5-30h4Z"/>
+    </g>
+    <path fill="var(--b-paper)" d="M256 68h42v23h-42z"/><path fill="var(--b-accent)" d="m249 70 15-16h30l11 16zm14 8h6v13h-6zm17 0h9v7h-9z"/>
+    <path d="M178 36q7-2 12 5 3-8 11-9m9-10q5 0 8 4 2-5 8-6" fill="none" stroke="var(--b-ink)" stroke-width="2"/>
+  </svg>`;
+
+  function projectCover(at) {
+    var ms = toMs(at);
+    var date = ms === null ? '날짜 미확인' : new Date(ms).toLocaleDateString('ko-KR', { dateStyle: 'full' });
+    return '<header class="cover"><div><h1 id="projects-heading" tabindex="-1">오늘의 작업실</h1>' +
+      '<small>' + esc(date) + ' · 마지막 갱신 ' + esc(hhmm(at)) + '</small></div>' + LANDSCAPE +
+      (g.BriefProjectHub?.lookup?.() || '') + '</header>';
+  }
+  function projectLink(row, classes, attrs) {
+    var route = g.BriefBoardRouter.parseBoardRoute('/p/' + str(row.projectId));
+    var path = route?.kind === 'project' ? esc(g.BriefBoardRouter.pathOf(route)) : '';
+    return '<a' + (path ? ' href="' + path + '"' : ' aria-disabled="true"') + ' class="' + classes + '"' +
+      attrs + (path ? ' data-board-path="' + path + '"' : '') + '>';
+  }
+  function projectPriority(rows, key, count) {
+    var row = rows.find(function (item) { return own(item.flags, key); });
+    if (!row) return '';
+    var answer = key === 'needsAnswer';
+    // The model orders reasons by severity. A project can need an answer AND be blocked.
+    var reason = !answer && row.flags.needsAnswer ? row.secondaryReasons?.[0] : row.reason;
+    return projectLink(row, answer ? 'priority s0' : 'priority s1', '') +
+      '<span class="state">' + (answer ? '내 답 필요' : '막힘') +
+      (count > 1 ? '<span class="priority-count">' + esc(count) + '건</span>' : '') + '</span>' +
+      '<span><b>' + esc(reason || row.nextAction || row.status) + '</b><small>' + esc(row.name) + '</small></span></a>';
+  }
+  function projectElapsed(at, generatedAt) {
+    var ms = toMs(at), now = toMs(generatedAt);
+    if (ms === null || now === null) return '미확인';
+    if (ms > now) return '시각 확인 필요';
+    var minutes = Math.floor((now - ms) / 60000);
+    if (minutes < 1) return '방금';
+    if (minutes < 60) return minutes + '분 전';
+    return minutes < 1440 ? Math.floor(minutes / 60) + '시간 전' : Math.floor(minutes / 1440) + '일 전';
+  }
+  function projectMeters(row, stages) {
+    // Stage denominators are independent. Never sum them or infer counts from a display string.
+    if (!stages.some(function (stage) { return stage.kind === 'counted'; })) {
+      return '<span class="meter">' + esc(row.progressDisplay || '미집계') + '</span>';
+    }
+    return stages.map(function (stage) {
+      var done = stage.doneConfirmed, total = stage.denominator;
+      var label = stages.length > 1 && stage.label ? esc(stage.label) + ' · ' : '';
+      if (stage.kind !== 'counted' || !Number.isInteger(total) || total < 1 || !Number.isInteger(done) || done < 0 || done > total) {
+        return '<span class="meter">' + label + esc(stage.display || '미집계') + '</span>';
+      }
+      return '<span class="meter"><span class="between"><span>' + label + '완료 ' + esc(done) + ' / ' + esc(total) +
+        '</span><b>' + esc(Math.round(done * 100 / total)) + '%</b></span><progress aria-label="' +
+        esc(stage.label || row.name) + ' 완료" value="' + esc(done) + '" max="' + esc(total) + '"></progress></span>';
+    }).join('');
+  }
+  function projectCard(row, emblem, context) {
+    var sid = row.ownerSessionId || row.assigneeSessionId;
+    var owner = context.byId.get(sid)?.title || sid || '미지정';
+    var reasons = [row.reason].concat(arr(row.secondaryReasons)).filter(function (v) {
+      return str(v) && v !== row.status && v !== row.nextAction;
+    });
+    var stages = arr(row.stageProgress);
+    var stage = stages.length === 1 ? stages[0].label : '';
+    return projectLink(row, 'panel project', ' data-project-row="' + esc(row.projectId) + '"') +
+      '<span class="between"><span class="project-title"><span class="emblem e' + esc(emblem) + '" aria-hidden="true">' +
+      ic(PROJECT_ICONS[emblem]) + '</span><b>' + esc(row.name) + '</b></span><span class="state ' +
+      (own(PROJECT_SIGNALS, row.statusKey) || '') + '">' + esc(row.status || '미확인') + '</span></span>' +
+      '<span class="project-action">' + (reasons.length ? '<span>' + esc(reasons.join(' · ')) + '</span>' : '') +
+      (row.nextAction || !reasons.length ? '<span>' + esc(row.nextAction || '다음 행동 미정') + '</span>' : '') + '</span>' +
+      projectMeters(row, stages) + '<small class="between">' + (stage ? '<span>' + esc(stage) + '</span>' : '') +
+      '<span>' + esc(owner) + ' · <span data-label="근거" title="' + esc(when(row.evidenceAt, context.generatedAt)) + '">' +
+      esc(projectElapsed(row.evidenceAt, context.generatedAt)) + '</span></span></small></a>';
+  }
   function projectHome(vm, ui) {
     var rows = projectRows(vm, ui).slice().sort(function (a, b) {
       return a.statusRank - b.statusRank || Number(!!b.flags?.blocked) - Number(!!a.flags?.blocked) ||
@@ -745,48 +833,34 @@
         (b.evidenceAt ?? -Infinity) - (a.evidenceAt ?? -Infinity);
     });
     var criterion = own(PROJECT_FILTERS, ui.projectFilter) ? ui.projectFilter : 'all';
-    var byId = new Map(arr(vm.sessions).map(function (s) { return [s.id, s]; }));
+    var context = { generatedAt: vm.generatedAt, byId: new Map(arr(vm.sessions).map(function (s) { return [s.id, s]; })) };
     function match(key, row) { return key === 'all' || !!own(row.flags, key); }
-    var visible = rows.filter(function (row) { return match(criterion, row); });
-    var counts = vm.projectCatalogue?.counts;
+    function count(key) {
+      var total = key === 'all' ? vm.projectCatalogue?.total : own(vm.projectCatalogue?.counts, key);
+      return num(total) ?? rows.filter(function (row) { return match(key, row); }).length;
+    }
+    var cards = [], approvals = 0;
+    rows.forEach(function (row, index) {
+      if (match(criterion, row)) cards.push(projectCard(row, index % PROJECT_ICONS.length, context));
+      else approvals += num(row.counts?.openDecisions) || 0;
+    });
+    var priorities = projectPriority(rows, 'needsAnswer', count('needsAnswer')) + projectPriority(rows, 'blocked', count('blocked'));
     var filters = Object.keys(PROJECT_FILTERS).map(function (key) {
-      var count = key === 'all' ? vm.projectCatalogue?.total : own(counts, key);
-      if (num(count) === null) count = rows.filter(function (row) { return match(key, row); }).length;
-      return '<button type="button" class="sh-chip" data-act="project-filter" data-key="' + key +
-        '" aria-pressed="' + (criterion === key) + '">' + PROJECT_FILTERS[key] + ' <b>' + count + '</b></button>';
+      return '<button type="button" class="sh-chip" data-act="project-filter" data-key="' + esc(key) +
+        '" aria-pressed="' + (criterion === key) + '">' + esc(PROJECT_FILTERS[key]) + ' <b>' + esc(count(key)) + '</b></button>';
     }).join('');
-    var approvals = rows.reduce(function (total, row) {
-      return total + (match(criterion, row) ? 0 : num(row.counts?.openDecisions) || 0);
-    }, 0);
-    var html = '<section class="ph project-home" aria-labelledby="projects-heading"><header class="ph-head">' +
-      '<div><h1 id="projects-heading" tabindex="-1">홈</h1><p class="ph-meta">프로젝트 ' + visible.length + '개 표시 · 마지막 갱신 ' +
-      hhmm(vm.generatedAt) + '</p></div>' + g.BriefProjectHub.lookup() + '</header>' +
+    var html = '<section class="ph project-home sheet" aria-labelledby="projects-heading">' + projectCover(vm.generatedAt) +
+      (priorities ? '<div class="pair priorities">' + priorities + '</div>' : '') +
       '<div class="project-filters" role="group" aria-label="프로젝트 필터">' + filters +
-      '<span class="ph-meta" role="status">' + (approvals ? '숨은 승인 대기 ' + approvals + '건' : '') + '</span></div>';
+      '<span class="ph-meta" role="status">' + (approvals ? '숨은 승인 대기 ' + esc(approvals) + '건' : '') + '</span></div>';
     if (vm.projectPublicationError) html += '<p role="alert">프로젝트 갱신에 실패했습니다. 마지막 저장본을 확인하세요.</p>';
     if (ui.loadingIndex) html += '<p role="status">나머지 프로젝트를 읽는 중입니다.</p>';
     if (ui.indexError) html += '<p role="alert">프로젝트 일부를 읽지 못했습니다. <button type="button" data-act="project-retry">다시 읽기</button></p>';
-    if (visible.length) {
-      html += '<table class="project-table" aria-label="프로젝트별 다음 행동"><thead><tr><th>상태</th><th>프로젝트</th>' +
-        '<th>대표 사유 / 다음 행동</th><th>담당자</th><th>근거 시각</th><th>단계 완료/전체</th></tr></thead><tbody>';
-      visible.forEach(function (row) {
-        var sid = row.ownerSessionId || row.assigneeSessionId, owner = byId.get(sid);
-        var reasons = [row.reason].concat(arr(row.secondaryReasons)).filter(function (v) {
-          return v && v !== row.status && v !== row.nextAction;
-        });
-        var path = g.BriefBoardRouter.parseBoardRoute('/p/' + row.projectId);
-        var link = path && path.kind === 'project' ? ' data-board-path="' + esc(g.BriefBoardRouter.pathOf(path)) + '"' : ' disabled';
-        html += '<tr data-project-row="' + esc(row.projectId) + '"><td><span class="ph-status" data-status="' + esc(row.statusKey) +
-          '">' + esc(row.status || '미확인') + '</span></td><th scope="row"><button type="button" id="open-' + safeId(row.projectId) +
-          '"' + link + '>' + esc(row.name) + '</button></th><td class="project-action">' +
-          (reasons.length ? '<span>' + esc(reasons.join(' · ')) + '</span>' : '') + '<strong>' + esc(row.nextAction || '다음 행동 미정') +
-          '</strong></td><td data-label="담당자">' + esc(owner?.title || sid || '미지정') + '</td><td data-label="근거">' +
-          (toMs(row.evidenceAt) == null ? '미확인' : when(row.evidenceAt, vm.generatedAt)) + '</td><td data-label="완료/전체">' +
-          esc(row.progressDisplay || '미집계') + '</td></tr>';
-      });
-      html += '</tbody></table>';
+    html += '<h2>내 프로젝트 <small>' + esc(cards.length) + '</small></h2>';
+    if (cards.length) {
+      html += '<div class="pair">' + cards.join('') + '</div>';
     } else if (!ui.loadingIndex && !ui.indexError && !vm.projectPublicationError) {
-      html += '<div class="project-empty"><p role="status">' + PROJECT_FILTERS[criterion] + ' 조건에 맞는 프로젝트가 없습니다.</p>' +
+      html += '<div class="project-empty"><p role="status">' + esc(PROJECT_FILTERS[criterion]) + ' 조건에 맞는 프로젝트가 없습니다.</p>' +
         '<button type="button" data-act="project-filter" data-key="all">필터 초기화</button></div>';
     }
     return html + triageTrigger(vm, ui) + '</section>';
