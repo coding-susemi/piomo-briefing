@@ -24,6 +24,67 @@ test('polish: rail starts with home, retains every destination on opt-in, and to
   assert.match(S.tabs(fixture, st), /class="sh-topen" data-sh="toggleSide"/);
 });
 
+test('hybrid: the same rail switches modes and only contextual destinations open the side panel', () => {
+  const e = env();
+  e.page.receive(fixture);
+  const S = e.ctx.BriefShell, root = e.app.querySelector('[data-shell]'), rail = e.byId.rail;
+  const st = { ...S.defaults(), projectBoard: true, view: 'home' };
+  assert.match(S.skeleton(st), /<nav id="rail" class="sh-rail sh-rail-hybrid"/);
+  for (const view of ['home', 'project', 'plans', 'memento']) {
+    S.sync(root, { ...st, view, peek: true });
+    assert.equal(root.classList.contains('sh-projects'), true);
+    assert.equal(rail.classList.contains('sh-rail-hybrid'), true);
+    assert.equal(root.getAttribute('data-side'), 'closed', view);
+    assert.equal(root.getAttribute('data-peek'), 'false', view);
+  }
+  for (const key of ['profiles', 'settings', 'conv', 'inbox', 'archive']) {
+    S.sync(root, S.reduce({ ...st, sideOpen: false }, { type: 'view', key }));
+    assert.equal(root.getAttribute('data-side'), 'open', key);
+  }
+  S.sync(root, S.defaults());
+  assert.equal(root.classList.contains('sh-projects'), false);
+  assert.equal(rail.classList.contains('sh-rail-hybrid'), false);
+  assert.equal(e.byId.rail, rail);
+});
+
+test('hybrid phone: Menu exposes global links, Escape returns focus and navigation closes it', () => {
+  const e = makeController({ protocol: 'file:', modules: ['icons', 'view', 'plan-view', 'board-router', 'convo-view', 'shell', 'annotate'] });
+  e.ctx.innerWidth = 390;
+  e.page.receive(fixture);
+  const pid = 'prj_00000001-1111-4111-8111-111111111111';
+  Object.assign(e.page.state.ui, { projectBoard: true, view: 'home', projectRows: [{ projectId: pid, name: '프로젝트 A' }] });
+  e.page.render();
+  const menu = () => e.byId.rail.querySelector('[data-sh="toggleMenu"]');
+  const item = key => e.byId.rail.querySelector(`[data-key="${key}"]`);
+  assert.ok(menu());
+  assert.equal(menu().getAttribute('aria-controls'), 'sh-global');
+  assert.equal(menu().getAttribute('aria-expanded'), 'false');
+  assert.equal(e.byId['sh-global'].contains(item('profiles')), false);
+  e.fire(menu(), 'click');
+  assert.equal(menu().getAttribute('aria-expanded'), 'true');
+  assert.equal(e.page.state.ui.menuOpen, true);
+  item('plans').focus();
+  e.fire(item('plans'), 'keydown', { key: 'Escape', isComposing: true });
+  assert.equal(e.page.state.ui.menuOpen, true);
+  assert.equal(e.fire(item('plans'), 'keydown', { key: 'Escape' }).defaultPrevented, true);
+  assert.equal(menu().getAttribute('aria-expanded'), 'false');
+  assert.equal(e.document.activeElement, menu());
+  e.fire(menu(), 'click');
+  const link = e.byId['sh-global'].querySelector('.sh-proj-link');
+  assert.equal(link.getAttribute('href'), '#/p/' + pid);
+  assert.equal(link.getAttribute('data-board-path'), '/p/' + pid);
+  assert.equal(!!e.fire(link, 'click').defaultPrevented, false, 'file navigation follows the hash');
+  assert.equal(e.page.state.ui.menuOpen, false);
+  e.fire(menu(), 'click');
+  e.fire(item('profiles'), 'click');
+  assert.equal(e.page.state.ui.menuOpen, false);
+  assert.equal(e.page.state.ui.view, 'profiles');
+  assert.equal(e.page.state.ui.peek, true);
+  assert.equal(item('profiles').getAttribute('aria-pressed'), 'true');
+  assert.equal(item('settings').getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(e.errors, []);
+});
+
 test('polish: favourites use the same star symbol, filled only when selected', () => {
   const S = shell(), sid = fixture.sessions[0].id;
   const off = S.side(fixture, S.defaults());
