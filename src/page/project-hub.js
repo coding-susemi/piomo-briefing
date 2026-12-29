@@ -161,20 +161,26 @@
     const image = version?.payload?.images?.[0];
     return image && { ...image, rev: version.rev, reportId: version.reportId };
   }
-  function matchesCapture(after, pin, record) {
+  function canonicalReport(projectId, reportId, rev) {
+    if (typeof projectId !== 'string' || typeof reportId !== 'string' || !Number.isSafeInteger(rev) || rev <= 0) return false;
+    const route = g.BriefBoardRouter?.parseBoardRoute(`/p/${projectId}/r/${reportId}/v/${rev}`);
+    return !!route && route.kind === 'report' && route.projectId === projectId && route.reportId === reportId && route.rev === rev;
+  }
+  function matchesCapture(after, pin, record, projectId) {
+    if (after?.bound === false) return false;
     // reportImage prefers an explicit asset path to the declared digest.
-    if (!after?.sha256 || (after.src && /^\/?assets\/([a-f0-9]{64})\./.exec(after.src)?.[1] !== after.sha256)) return false;
+    if (typeof after?.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(after.sha256) ||
+      (after.src && /^\/?assets\/([a-f0-9]{64})\./.exec(after.src)?.[1] !== after.sha256)) return false;
+    if (!canonicalReport(projectId, after.reportId, after.rev)) return false;
     const image = record ? record.image : pin.image;
     if (image?.sha256 !== after.sha256 || (pin.image && pin.image.sha256 !== after.sha256)) return false;
-    const reportId = typeof after.reportId === 'string' && after.reportId ? after.reportId : null;
-    if (!reportId) return false;
     const ids = [record?.reportId, record?.image?.reportId, pin.reportId, pin.image?.reportId];
     const presentIds = ids.filter(id => id != null);
     // A stored feedback record's revision tracks edits, not the report version.
     const revisions = [record?.rev, record?.image?.rev, record?.image?.revision, pin.rev, pin.revision, pin.image?.rev, pin.image?.revision]
       .filter(rev => rev != null);
-    return presentIds.length > 0 && presentIds.every(id => id === reportId) &&
-      (after.rev == null || revisions.length > 0) && revisions.every(rev => rev === after.rev);
+    return presentIds.length > 0 && presentIds.every(id => id === after.reportId) &&
+      revisions.length > 0 && revisions.every(rev => rev === after.rev);
   }
   function pinRow(pin, i, route) {
     const r = pin.receipt || {};
@@ -189,14 +195,29 @@
   }
   function comparison(p, ctx) {
     const pair = ctx.comparison || p.comparison;
-    const reportId = ctx.reportVersion?.reportId || pair?.after?.reportId;
-    const group = list(p.reports).find(r => reportId ? r.reportId === reportId : capture(r.revisions?.[0]));
+    const selectedId = ctx.reportVersion?.reportId;
+    const reportId = selectedId != null ? selectedId : pair?.after?.reportId;
+    const group = list(p.reports).find(r => reportId != null ? r.reportId === reportId : capture(r.revisions?.[0]));
     const versions = list(group?.revisions);
-    const frame = (image, fallback) => image ? { reportId: group?.reportId, ...image } : capture(fallback);
+    const frame = (image, fallback) => {
+      if (!image) return capture(fallback);
+      // Never let a supplied frame replace the selected reportId or invent report membership.
+      if (!group?.reportId || (image.reportId != null && image.reportId !== group.reportId)) {
+        return { ...image, reportId: null, rev: null, bound: false };
+      }
+      const version = image.rev != null ? versions.find(v => v.rev === image.rev) : fallback;
+      const ref = capture(version);
+      if (!ref || (ref.sha256 && image.sha256 !== ref.sha256) || (ref.src && image.src && image.src !== ref.src)) {
+        return { ...image, reportId: group.reportId, rev: version?.rev ?? image.rev, bound: false };
+      }
+      return { ...image, reportId: group.reportId, rev: version.rev, bound: true };
+    };
     const after = frame(pair?.after, versions[0]);
     const previous = historical(ctx.reportVersion) ? ctx.reportVersion : versions[1];
     const before = frame(pair?.before, previous);
-    return { after, before: before?.reportId === after?.reportId ? before : null, pins: pair?.pins };
+    const sameReport = after?.bound !== false && before?.bound !== false &&
+      !!after?.reportId && before?.reportId === after?.reportId;
+    return { after, before: sameReport ? before : null, pins: pair?.pins };
   }
   function compare(p, ctx) {
     const { before, after, pins: supplied } = comparison(p, ctx);
@@ -205,11 +226,11 @@
     const diff = mismatches(before, after);
     const pins = [], detached = [];
     if (!ctx.publicMode && supplied) {
-      for (const pin of list(supplied)) (matchesCapture(after, pin) ? pins : detached).push(pin);
+      for (const pin of list(supplied)) (matchesCapture(after, pin, undefined, p.projectId) ? pins : detached).push(pin);
     } else {
       for (const record of ctx.feedback) {
         if (!after.sha256 || record.image?.sha256 !== after.sha256) continue;
-        for (const pin of list(record.pins)) (matchesCapture(after, pin, record) ? pins : detached).push(pin);
+        for (const pin of list(record.pins)) (matchesCapture(after, pin, record, p.projectId) ? pins : detached).push(pin);
       }
     }
     function frame(image, label) {
@@ -250,7 +271,7 @@
     if (current?.image && (!current.projectId || current.projectId === p.projectId)) return current;
     const image = comparison(p, ctx).after;
     return image?.sha256 && list(p.feedback).find(f => !f.deletedAt && f.projectId === p.projectId &&
-      matchesCapture(image, {}, f));
+      matchesCapture(image, {}, f, p.projectId));
   }
   function feedbackPanel(p, ctx) {
     if (ctx.publicMode) return '<p>공개 모드에서는 화면 피드백을 숨깁니다.</p>';

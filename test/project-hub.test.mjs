@@ -284,14 +284,20 @@ test('comparison detaches supplied pins without matching capture identity and ne
 
 const [record] = compare.feedback;
 const unbound = { ...record.pins[0], image: record.image };
-for (const [reason, project, comparison] of [
+for (const [reason, project, comparison, extraCtx] of [
   ['supplied pin lacks a report ID', compare, { ...shots, pins: [unbound] }],
   ['stored feedback lacks a report ID', compare, undefined],
   ['current capture lacks a report ID', { ...compare, reports: [] }, { ...shots, pins: [unbound] }],
-  ['both report IDs are empty', compare, { after: { ...shots.after, reportId: '' }, pins: [{ ...unbound, reportId: '' }] }]
+  ['both report IDs are empty', compare, { after: { ...shots.after, reportId: '' }, pins: [{ ...unbound, reportId: '' }] }],
+  ['both report IDs are whitespace', compare, { after: { ...shots.after, reportId: '   ' }, pins: [{ ...unbound, reportId: '   ' }] }],
+  ['both report IDs are non-canonical', compare, { after: { ...shots.after, reportId: 'not-a-uuid' }, pins: [{ ...unbound, reportId: 'not-a-uuid' }] }],
+  ['capture and pin both omit revision', compare, { after: { ...shots.after, rev: null }, pins: [{ ...unbound, reportId: old.reportId, rev: null, revision: null, image: { sha256: shots.after.sha256 } }] }],
+  ['capture has non-positive revision', compare, { after: { ...shots.after, rev: 0 }, pins: [{ ...shots.pins[0], rev: 0, revision: 0 }] }],
+  ['supplied frame conflicts with selected reportVersion', compare, { after: { ...shots.after, reportId: board.reports[0].reportId }, pins: [{ ...shots.pins[0], reportId: board.reports[0].reportId }] }, { reportVersion: old }],
+  ['self-declared frame has no matching report group', { ...compare, reports: [] }, { after: { ...shots.after, reportId: old.reportId, rev: 2 }, pins: [{ ...shots.pins[0], reportId: old.reportId }] }]
 ]) {
   test(`comparison detaches matching image and revision when ${reason}`, () => {
-    const panel = mount(project, { hybrid: true, comparison }).query('.ph-compare');
+    const panel = mount(project, { hybrid: true, comparison, ...extraCtx }).query('.ph-compare');
     assert.equal(panel.querySelectorAll('.fb-pin').length, 0);
     assert.equal(panel.querySelector('ol [role="status"]')?.textContent, '현재판 · 분리됨');
     assert.equal(panel.querySelector('ol [data-board-path]'), null);
