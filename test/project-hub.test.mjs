@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { makeController } from './fixtures/controller-dom.mjs';
 import fixture from './fixtures/overhaul-6-projects.json' with { type: 'json' };
 import { buildProjectModel } from '../src/project-model.mjs';
+import { projectPublication } from '../src/project-publication.mjs';
 
 const file = name => readFileSync(new URL('../src/page/' + name, import.meta.url), 'utf8');
 const modules = ['icons', 'view', 'shell', 'plan-view', 'workers-view', 'blocks', 'convo-view', 'feedback-view',
@@ -14,7 +15,8 @@ const [board, , compare] = Object.values(model.details);
 const [old] = compare.reports[0].revisions.filter(v => v.readOnly);
 const conditions = { theme: 'dark', buildId: 'build-v2', fontScale: 1, dpr: 2, viewport: { width: 390, height: 844 } };
 const shots = { before: { ...conditions, rev: 1, ...old.payload.images[0] },
-  after: { ...conditions, rev: 2, ...compare.reports[0].revisions[0].payload.images[0] }, pins: fixture.feedback[0].pins };
+  after: { ...conditions, rev: 2, ...compare.reports[0].revisions[0].payload.images[0] },
+  pins: fixture.feedback[0].pins.map(pin => ({ ...pin, image: fixture.feedback[0].image, reportId: old.reportId })) };
 function mount(project = board, options = {}) {
   const env = makeController({ modules: options.hybrid ? [...modules, 'feedback-compose', 'lesson-inbox'] : modules, abort: true });
   const root = env.byId.main, ui = { live: true, ...options.ui };
@@ -93,6 +95,15 @@ test('hybrid header and roadmap retain local totals, drill-down and a conversati
   assert.ok(query('[data-stage] [data-plan]') && query('[data-key="plans"]'));
   assert.equal(query('[data-sh="open"]').textContent, '대화 열기');
   assert.equal(query('[data-assignee]').closest('details').open, false);
+});
+
+test('published Hub detail shows elapsed evidence time at the supplied generation, even without ageMs', () => {
+  const { artifacts, descriptor } = projectPublication({ ...model, generatedAt: board.evidenceAt + 300000 });
+  const [, json] = artifacts.find(([path]) => path.endsWith(`/detail-${board.projectId}.json`));
+  const [detail] = JSON.parse(json).items;
+  assert.equal(detail.freshness.report.ageMs, undefined);
+  const { query } = mount(detail, { hybrid: true, generatedAt: descriptor.generatedAt, ui: { generatedAt: board.evidenceAt } });
+  assert.match(query('.ph-meta').textContent, /\s5분 전 ·/);
 });
 
 test('both tab vocabularies restore every panel in standalone and hybrid modes', () => {
@@ -255,6 +266,20 @@ test('matched captures enable diff and zoom; incomplete and changed conditions s
     assert.doesNotMatch(changed, /data-compare="diff"/);
   }
   assert.doesNotMatch(hub.render(compare), /data-compare="diff"/);
+});
+
+test('comparison detaches supplied pins without matching capture identity and never links them to the current image', () => {
+  const [pin] = shots.pins;
+  const mismatches = [{ image: { ...pin.image, sha256: shots.before.sha256 } }, { image: { sha256: shots.after.sha256 } },
+    { image: undefined }, { revision: 1 }, { reportId: board.reports[0].reportId }];
+  const cases = mismatches.map(change => ({ ...shots, pins: [{ ...pin, ...change }] }));
+  cases.push({ ...shots, after: { ...shots.after, src: `/assets/${shots.before.sha256}.png` } });
+  for (const comparison of cases) {
+    const panel = mount(compare, { hybrid: true, comparison }).query('.ph-compare');
+    assert.equal(panel.querySelectorAll('.fb-pin').length, 0);
+    assert.match(panel.querySelector('[role="status"]').textContent, /분리됨/);
+    assert.equal(panel.querySelector('ol [data-board-path]'), null);
+  }
 });
 
 test('feedback marker, keyboard arrows, Enter and Space focus exact pins, exposing only proven receipt stages', () => {
