@@ -13,6 +13,8 @@ const railIcons = (e) => RAIL.map((key) => e.byId.rail.querySelector(`[data-sh="
 test('controller fixture: the default page modules start with icons.js, as the page does', () => {
   const e = makeController();
   assert.equal(typeof e.ctx.BriefIcons?.icon, 'function', 'icons.js ran before the other page modules');
+  assert.equal(typeof e.ctx.BriefIcons?.brand, 'function', 'brand helper is on the same icon module');
+  assert.equal(e.ctx.BriefIcons.brand('ic-brand'), '<svg class="ic ic-brand" aria-hidden="true" focusable="false"><use href="#brand-omo-cat"></use></svg>');
   e.page.receive(model());
   const icons = railIcons(e);
   assert.ok(icons.every((html) => /^<svg class="ic ic-rail[^"]*" aria-hidden="true" focusable="false"><use href="#i-[a-z-]+"><\/use><\/svg>$/.test(html)), icons.join('\n'));
