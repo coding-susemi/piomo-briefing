@@ -1,0 +1,111 @@
+/* The knowledge tab owns scrolling. Keep source and follow-up actions in the same row. */
+.lesson-inbox, .li-backlink {
+  color: var(--c-fg);
+  font: var(--fs-base)/var(--lh) var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+  min-width: 0;
+}
+.lesson-inbox {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-4);
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--c-main);
+}
+.lesson-inbox *, .li-backlink * { box-sizing: border-box; min-width: 0; }
+.lesson-inbox :is(h2, h3, p, ul, pre) { margin: 0; line-height: var(--lh); }
+.lesson-inbox h2 { font-size: var(--fs-xl); }
+.lesson-inbox h3 { font-size: var(--fs-base); }
+.lesson-inbox :is(h2, h3, strong) { font-weight: var(--fw-semibold); }
+.lesson-inbox ul { list-style: none; padding: 0; }
+.lesson-inbox p:empty { display: none; }
+.lesson-inbox :is(section, .li-row, .li-rec) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--sp-2);
+}
+.lesson-inbox .li-line, .li-backlink {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.lesson-inbox h2 { margin-inline-end: auto; }
+.lesson-inbox .li-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 21em), 1fr));
+  gap: var(--sp-3);
+}
+.lesson-inbox .li-rec {
+  padding: var(--sp-3);
+  border-radius: var(--r-md);
+  background: var(--c-sunk);
+  justify-items: start;
+}
+.lesson-inbox .li-row, .lesson-inbox .li-ledger {
+  border-top: var(--hair) solid var(--c-line-strong);
+  padding-block: var(--sp-3);
+}
+.lesson-inbox .li-meta, .lesson-inbox .li-state {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  color: var(--c-fg-2);
+}
+.lesson-inbox .li-state {
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-xs);
+  background: var(--c-gray-tint);
+  line-height: var(--lh);
+  white-space: normal;
+}
+.lesson-inbox [data-state="verified"] .li-state { color: var(--c-green); background: var(--c-green-tint); }
+.lesson-inbox [data-ledger="pass"] { color: var(--c-green); }
+.lesson-inbox :is([data-state="conflict"], [data-state="recheck_required"]) .li-state,
+.lesson-inbox .li-flagged { color: var(--c-amber-text); background: var(--c-amber-tint); }
+.lesson-inbox :is(.li-warn, [data-ledger="below"]), .li-backlink .li-warn { color: var(--c-amber-text); }
+.lesson-inbox [data-state="retracted"] .li-state, .lesson-inbox [role="alert"] {
+  color: var(--c-red-text);
+  background: var(--c-red-tint);
+}
+.lesson-inbox [role="alert"], .lesson-inbox .li-flagged { padding: var(--sp-2) var(--sp-3); border-radius: var(--r-md); }
+.lesson-inbox :is(pre, code) { font: var(--fs-sm)/var(--lh) var(--font-mono); white-space: pre-wrap; }
+.lesson-inbox pre { padding: var(--sp-2); border-radius: var(--r-md); background: var(--c-sunk); user-select: all; }
+.lesson-inbox :is(button, summary), .li-backlink .li-source {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-height: var(--ctl-h);
+  min-width: var(--sp-6);
+  padding: 0 var(--sp-2);
+  border: var(--hair) solid var(--ctl-edge);
+  border-radius: var(--r-md);
+  background: var(--c-main);
+  color: var(--c-fg);
+  font: var(--fw-medium) var(--fs-base)/var(--lh) var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.lesson-inbox summary { display: list-item; width: fit-content; white-space: normal; }
+.lesson-inbox details[open] summary { margin-bottom: var(--sp-2); }
+.lesson-inbox button.li-source, .li-backlink .li-source {
+  font-weight: var(--fw-semibold);
+  text-decoration: underline;
+  text-underline-offset: var(--sp-1);
+}
+.lesson-inbox :is(button:enabled, summary):hover, .li-backlink .li-source:hover { background: var(--fill-hover); }
+.lesson-inbox :is(button:enabled, summary):active, .li-backlink .li-source:active { background: var(--fill-press); }
+.lesson-inbox button:disabled { background: var(--fill-soft); color: var(--c-fg-3); cursor: default; }
+.lesson-inbox :focus-visible, .li-backlink :focus-visible {
+  outline: calc(var(--sp-1) / 2) solid var(--c-accent);
+  outline-offset: calc(var(--sp-1) / 2);
+}
+.lesson-inbox ::selection { color: var(--c-fg); background: var(--fill-sel); }
+@media (max-width: 599px), (pointer: coarse) {
+  .lesson-inbox :is(button, summary), .li-backlink .li-source {
+    min-height: var(--hit);
+    min-width: var(--hit);
+  }
+}
