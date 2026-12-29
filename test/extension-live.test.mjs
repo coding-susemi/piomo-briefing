@@ -488,7 +488,8 @@ test('plan_brief through the registered tool: revision, plan view model, open qu
   const r = await s.host.tool('plan_brief').execute('c', planInput(planPath), undefined, undefined, s.ctx);
   assert.match(text(r), /^계획 r1 저장/);
   const planId = planIdOf(rootAndSlugOf(planPath).root, 'demo');
-  assert.ok(existsSync(join(s.stateDir, 'plans', planId, 'rev-000001.json')));
+  assert.ok(r.details.planInstanceId);
+  assert.ok(existsSync(join(s.stateDir, 'board-v1', 'plans', r.details.planInstanceId, 'rev-000001.json')));
   const vm = readData(s.stateDir);
   const plan = vm.sessions[0].plan;
   assert.equal(plan.goal, '목표');
@@ -799,7 +800,7 @@ test('row 18: a plain /brief recomputes the plan status and chips before it publ
   await s.start();
   const planPath = demoPlanPath(s);
   writeFileSync(planPath, PLAN_TEXT);
-  await s.host.tool('plan_brief').execute('c', planInput(planPath), undefined, undefined, s.ctx);
+  const { planInstanceId } = (await s.host.tool('plan_brief').execute('c', planInput(planPath), undefined, undefined, s.ctx)).details;
   const planId = planIdOf(rootAndSlugOf(planPath).root, 'demo');
   const url = serverUrl(s.stateDir);
   const before = readData(s.stateDir);
@@ -825,7 +826,7 @@ test('row 18: a plain /brief recomputes the plan status and chips before it publ
     assert.ok(fileVm.sessions[0].plan.chips.includes(chip), `data.js: ${chip}`);
     assert.ok(served.sessions[0].plan.chips.includes(chip), `/data.json: ${chip}`);
   }
-  assert.deepEqual(nodeFs.readdirSync(join(s.stateDir, 'plans', planId)).filter((n) => /^rev-/.test(n)), ['rev-000001.json'], 'no new plan_brief');
+  assert.deepEqual(nodeFs.readdirSync(join(s.stateDir, 'board-v1', 'plans', planInstanceId)).filter((n) => /^rev-/.test(n)), ['rev-000001.json'], 'no new plan_brief');
   assert.equal(s.opened.at(-1), url, 'still opens the live address');
 });
 
@@ -835,9 +836,9 @@ test('row 18 paused: a plain /brief while the board is off recomputes nothing an
   await s.start();
   const planPath = demoPlanPath(s);
   writeFileSync(planPath, PLAN_TEXT);
-  await s.host.tool('plan_brief').execute('c', planInput(planPath), undefined, undefined, s.ctx);
+  const { planInstanceId } = (await s.host.tool('plan_brief').execute('c', planInput(planPath), undefined, undefined, s.ctx)).details;
   const planId = planIdOf(rootAndSlugOf(planPath).root, 'demo');
-  const statusFile = join(s.stateDir, 'plans', planId, 'status.json');
+  const statusFile = join(s.stateDir, 'board-v1', 'plans', planInstanceId, 'status.json');
   await s.command('brief', 'off');
   writeFileSync(planPath, PLAN_EDITED);
   clock.t += 61_000;

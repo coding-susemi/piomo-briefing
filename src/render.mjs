@@ -32,7 +32,8 @@ import { join, dirname, basename, win32, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import { isPidAlive, openStore, TOO_BIG_CODE } from './store.mjs';
-import { DEFAULT_BOARD_FLAGS, PROJECT_ID, UUID, readBoardFlags } from './board-ledger.mjs';
+import { BoardError, DEFAULT_BOARD_FLAGS, PLAN_INSTANCE_ID, PROJECT_ID, UUID, readBoardFlags } from './board-ledger.mjs';
+import { readProjectPlans, readProjectRegistry } from './project-registry.mjs';
 import { setError, hasErrors } from './errors.mjs';
 import { cardStatus, chips as truthChips, tabOf, recheckEvidence } from './truth.mjs';
 import { waitingItems } from './waiting.mjs';
@@ -378,6 +379,49 @@ function planChipsOf(ownerMeta, planId) {
   return { chips: arr(pc && pc.chips).filter((c) => typeof c === 'string'), checkedAt: pc && isNum(pc.checkedAt) ? pc.checkedAt : null };
 }
 
+const planPathKey = (rev) => (typeof rev?.normalizedFullPath === 'string'
+  ? createHash('sha256').update(rev.normalizedFullPath).digest('hex') : undefined);
+
+function compareBoardPlans(a, b) {
+  return ((b.rev.planSequence ?? 0) - (a.rev.planSequence ?? 0))
+    || ((b.rev.at ?? 0) - (a.rev.at ?? 0))
+    || (a.planInstanceId < b.planInstanceId ? 1 : a.planInstanceId > b.planInstanceId ? -1 : 0);
+}
+
+// Lock-free load of active project-scoped plans under board-v1/plans/<planInstanceId>/.
+// Honors flags.projectBindings rollback and excludes tombstoned projects; never throws on corrupt board-v1 data.
+function loadActiveBoardPlans(boardStore, flags, sessionProjectIds) {
+  const byProject = new Map();
+  if (!boardStore || !flags.projectBindings || !sessionProjectIds.size) return byProject;
+  let registry;
+  try {
+    registry = readProjectRegistry(boardStore);
+  } catch (err) {
+    if (err instanceof BoardError) return byProject;
+    throw err;
+  }
+  const activeProjectIds = registry.projects
+    .filter((p) => !p.deleted && sessionProjectIds.has(p.projectId))
+    .map((p) => p.projectId);
+  for (const projectId of activeProjectIds) {
+    let rawPlans;
+    try {
+      rawPlans = readProjectPlans(boardStore, projectId);
+    } catch (err) {
+      if (err instanceof BoardError) continue;
+      throw err;
+    }
+    const activeByPath = new Map();
+    for (const p of rawPlans) {
+      const k = p.rev.normalizedFullPath;
+      const prev = activeByPath.get(k);
+      if (!prev || compareBoardPlans(p, prev) < 0) activeByPath.set(k, p);
+    }
+    if (activeByPath.size) byProject.set(projectId, [...activeByPath.values()]);
+  }
+  return byProject;
+}
+
 function planModel(p, ownerMeta, decisionsOf, answers, closures) {
   const rev = p.rev;
   const status = isObj(p.status) ? p.status : null;
@@ -386,7 +430,7 @@ function planModel(p, ownerMeta, decisionsOf, answers, closures) {
   const questions = arr(plan.questions).filter(isObj).map((q) => {
     const out = { ...q };
     // the stored answer / the decision created for this question win over what the agent claims (open OR answered)
-    const mine = decisionsOf(p.planId, str(q.id));
+    const mine = decisionsOf(p, str(q.id));
     const live = mine.slice().reverse().find((d) => !closures.has(d.id));
     if (live) {
       const ans = answers.get(live.id);
@@ -950,14 +994,30 @@ export function buildViewModel(snapshot, now = Date.now(), opts = {}) {
       planDecisions.get(k).push(d);
     }
   }
-  const decisionsOfQuestion = (planId, qid) => (planDecisions.get(`${planId}|${qid}`) ?? []).slice().sort((a, b) => a.id - b.id);
+  const decisionsOfQuestion = (p, qid) => {
+    const list = planDecisions.get(`${p.planId}|${qid}`) ?? [];
+    const projectId = p.rev && typeof p.rev.projectId === 'string' && PROJECT_ID.test(p.rev.projectId) ? p.rev.projectId : undefined;
+    const expectedPathKey = projectId ? planPathKey(p.rev) : undefined;
+    return list.filter((d) => (projectId === undefined
+      ? d.projectId === undefined
+      : d.projectId === projectId && (expectedPathKey === undefined || d.pathKey === expectedPathKey)))
+      .sort((a, b) => a.id - b.id);
+  };
   const plansById = new Map();
   for (const p of arr(snap.plans)) if (isObj(p) && typeof p.planId === 'string') plansById.set(p.planId, p);
   const metaBySid = new Map(arr(snap.sessions).filter((e) => isObj(e) && typeof e.sid === 'string').map((e) => [e.sid, isObj(e.meta) ? e.meta : {}]));
+  const boardStore = stateDir ? openStore(stateDir, { fs: evidenceFs }) : null;
+  const flags = boardStore ? readBoardFlags(boardStore) : DEFAULT_BOARD_FLAGS;
+  const sessionProjectIds = new Set();
+  for (const m of metaBySid.values()) {
+    if (typeof m.projectId === 'string' && PROJECT_ID.test(m.projectId)) sessionProjectIds.add(m.projectId);
+  }
+  const boardPlansByProject = loadActiveBoardPlans(boardStore, flags, sessionProjectIds);
   const modelOf = new Map();
   const planModelOf = (p) => {
-    if (!modelOf.has(p.planId)) modelOf.set(p.planId, planModel(p, metaBySid.get(str(p.rev.ownerSessionId)), decisionsOfQuestion, answers, closures));
-    return modelOf.get(p.planId);
+    const cacheKey = p.planInstanceId ?? p.planId;
+    if (!modelOf.has(cacheKey)) modelOf.set(cacheKey, planModel(p, metaBySid.get(str(p.rev.ownerSessionId)), decisionsOfQuestion, answers, closures));
+    return modelOf.get(cacheKey);
   };
 
   const sessions = [];
@@ -1058,14 +1118,36 @@ export function buildViewModel(snapshot, now = Date.now(), opts = {}) {
     if (running) chipList.unshift(runningAlive ? '작업 중' : '응답 없음');
 
     // the plan this conversation summarised (newest revision), or the chips/skeleton of a plan file without a summary
-    const planIds = new Set([...arr(meta.planIds), ...Object.keys(isObj(meta.planChips) ? meta.planChips : {}), ...Object.keys(isObj(meta.planFiles) ? meta.planFiles : {})]);
+    const sessionProjectId = typeof meta.projectId === 'string' && PROJECT_ID.test(meta.projectId) ? meta.projectId : null;
+    const projectPlans = sessionProjectId ? (boardPlansByProject.get(sessionProjectId) ?? []) : [];
+    const planInstances = isObj(meta.planInstances) ? meta.planInstances : null;
+    const planIds = new Set([...arr(meta.planIds), ...Object.keys(isObj(meta.planChips) ? meta.planChips : {}), ...Object.keys(isObj(meta.planFiles) ? meta.planFiles : {}), ...Object.keys(planInstances ?? {})]);
+    for (const p of projectPlans) if (p.rev && str(p.rev.ownerSessionId) === sid) planIds.add(p.planId);
     for (const p of plansById.values()) if (p.rev && str(p.rev.ownerSessionId) === sid) planIds.add(p.planId);
     let ownPlan;
+    let ownPlanSeq = -1;
     for (const planId of planIds) {
+      const pinnedId = planInstances && typeof planInstances[planId] === 'string' && PLAN_INSTANCE_ID.test(planInstances[planId])
+        ? planInstances[planId] : null;
+      const boardMatches = projectPlans.filter((bp) => bp.planId === planId);
+      if (boardMatches.length > 0) {
+        const owned = boardMatches.filter((bp) => bp.rev && str(bp.rev.ownerSessionId) === sid);
+        if (owned.length > 0) {
+          const chosen = (pinnedId ? owned.find((bp) => bp.planInstanceId === pinnedId) : null)
+            ?? owned.slice().sort(compareBoardPlans)[0];
+          const m = planModelOf(chosen);
+          const seq = chosen.rev.planSequence ?? 0;
+          if (!ownPlan || (m.at ?? 0) > (ownPlan.at ?? 0) || ((m.at ?? 0) === (ownPlan.at ?? 0) && seq > ownPlanSeq)) {
+            ownPlan = m;
+            ownPlanSeq = seq;
+          }
+        }
+        continue;
+      }
       const p = plansById.get(planId);
       if (p && p.rev && str(p.rev.ownerSessionId) === sid) {
         const m = planModelOf(p);
-        if (!ownPlan || (m.at ?? 0) > (ownPlan.at ?? 0)) ownPlan = m;
+        if (!ownPlan || (m.at ?? 0) > (ownPlan.at ?? 0)) { ownPlan = m; ownPlanSeq = -1; }
         continue;
       }
       if (p && p.rev) continue; // summarised by another conversation: its chips are theirs
@@ -1128,20 +1210,23 @@ export function buildViewModel(snapshot, now = Date.now(), opts = {}) {
   // A conversation that runs someone else's plan (boulder work session_ids): a one-line link to the plan card, or the plan
   // itself when the owning conversation is not on the board.
   const onBoard = new Map(sessions.map((s) => [s.id, s]));
-  for (const p of plansById.values()) {
-    if (!p.rev || !isObj(p.status) || !isObj(p.status.work)) continue;
+  const attachRunners = (p, requiredProjectId) => {
+    if (!p.rev || !isObj(p.status) || !isObj(p.status.work)) return;
     const owner = str(p.rev.ownerSessionId);
     const runners = [];
     for (const raw of arr(p.status.work.sessionIds)) {
       const view = onBoard.get(bareSid(raw));
       if (!view || view.id === owner || view.plan || view.planLink || runners.includes(view)) continue;
+      if (requiredProjectId !== undefined && view.projectId !== requiredProjectId) continue;
       runners.push(view);
     }
-    if (!runners.length) continue;
+    if (!runners.length) return;
     const m = planModelOf(p);
+    const ownerView = onBoard.get(owner);
+    const ownerOnBoard = Boolean(ownerView) && (requiredProjectId === undefined || ownerView.projectId === requiredProjectId);
     // No owner on the board: ONE executing conversation carries the plan (most recent activity, then id), so every plan
     // address occurs once on the page; the others link to it.
-    const holder = onBoard.has(owner) ? null
+    const holder = ownerOnBoard ? null
       : runners.slice().sort((a, b) => (b.lastActivityAt - a.lastActivityAt) || (a.id < b.id ? -1 : 1))[0];
     if (holder) holder.plan = m;
     const target = holder ? holder.id : owner;
@@ -1149,7 +1234,11 @@ export function buildViewModel(snapshot, now = Date.now(), opts = {}) {
       if (view === holder) continue;
       view.planLink = { planId: m.planId, ownerId: target, source: { slug: str(m.source.slug) }, stage: m.stage, goal: str(m.goal) };
     }
+  };
+  for (const [projectId, projectPlans] of boardPlansByProject) {
+    for (const p of projectPlans) attachRunners(p, projectId);
   }
+  for (const p of plansById.values()) attachRunners(p, undefined);
 
   // attachments + blockSources once every plan (own or carried for a runner) is placed
   for (const view of sessions) {
@@ -1187,7 +1276,6 @@ export function buildViewModel(snapshot, now = Date.now(), opts = {}) {
   }
 
   const shown = new Set(ordered.map((s) => s.id));
-  const flags = stateDir ? readBoardFlags(openStore(stateDir, { fs: evidenceFs })) : DEFAULT_BOARD_FLAGS;
   // Old stores may already be exactly at the 2 MiB boundary. They have neither a board
   // registry identity nor an explicit flags record; leave their wire format byte-identical.
   const board = flags !== DEFAULT_BOARD_FLAGS || ordered.some(s => s.projectId || s.incarnationId);

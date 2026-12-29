@@ -6,7 +6,10 @@ import { tempDir } from './helpers/temp.mjs';
 import { openStore } from '../src/store.mjs';
 import { createPlanTool } from '../src/plan-tool.mjs';
 import { randomUUID } from 'node:crypto';
-import { createProject, readProjectPlans, writeProjectPlanStatus } from '../src/project-registry.mjs';
+import { createProject, readProjectPlans, tombstoneProject, writeProjectPlanStatus } from '../src/project-registry.mjs';
+import { withBoardLock } from '../src/board-ledger.mjs';
+import { applyBoardAnswer } from '../src/decide.mjs';
+import { buildViewModel } from '../src/render.mjs';
 
 function fixture(t) {
   const { dir } = tempDir(t, 'plan-collision-');
@@ -142,4 +145,60 @@ test('an explicit decision from a different question cannot redirect or close th
   const moved = { ...input.questions[0], id: 'Q2', decisionId: original.details.created[0] };
   await assert.rejects(tool.execute({ ...input, questions: [moved] }), { code: 'DECISION_MISMATCH' });
   assert.deepEqual(store.readSnapshot().closures, []);
+});
+
+test('buildViewModel loads board-v1/plans lock-free with per-project decision isolation and takeover precedence', async t => {
+  const { store, input, lead, project } = fixture(t);
+  const now = 1700000001000;
+  const aProj = project('a', 0);
+  const bProj = project('b', 1);
+  const first = await lead('a', aProj).execute({ ...input, goal: 'goal-a' });
+  const second = await lead('b', bProj).execute({ ...input, goal: 'goal-b' });
+  store.replace('sessions/a/meta.json', { ...store.readRecord('sessions/a/meta.json'), lastActivityAt: now });
+  store.replace('sessions/b/meta.json', { ...store.readRecord('sessions/b/meta.json'), lastActivityAt: now });
+  store.replace('sessions/unbound/meta.json', { sessionId: 'unbound', lastActivityAt: now });
+  assert.equal(applyBoardAnswer(store, { id: first.details.created[0], sessionId: 'a', option: 'B' }).ok, true);
+
+  const vm = withBoardLock(store, () => buildViewModel(store.readSnapshot(), now, { stateDir: store.root }));
+  const byId = new Map(vm.sessions.map(s => [s.id, s]));
+  assert.equal(byId.get('a').plan.goal, 'goal-a');
+  assert.equal(byId.get('a').plan.questions[0].state, 'answered');
+  assert.equal(byId.get('a').plan.questions[0].option, 'B');
+  assert.equal(byId.get('b').plan.goal, 'goal-b');
+  assert.equal(byId.get('b').plan.questions[0].state, 'open');
+  assert.equal(byId.get('b').plan.questions[0].decisionId, second.details.created[0]);
+  assert.equal(byId.get('unbound').plan, undefined);
+
+  store.replace('sessions/a/meta.json', { ...store.readRecord('sessions/a/meta.json'), hostPid: 2147480000 });
+  await lead('a2', aProj).execute({ ...input, goal: 'goal-a2' });
+  store.replace('sessions/a2/meta.json', { ...store.readRecord('sessions/a2/meta.json'), lastActivityAt: now + 10 });
+  const after = buildViewModel(store.readSnapshot(), now + 20, { stateDir: store.root });
+  const afterById = new Map(after.sessions.map(s => [s.id, s]));
+  assert.equal(afterById.get('a2').plan.goal, 'goal-a2');
+  assert.equal(afterById.get('a').plan, undefined);
+});
+
+test('buildViewModel honors projectBindings rollback and tombstones while preserving legacy plan fallback', async t => {
+  const { store, input, lead, project } = fixture(t);
+  const now = 1700000001000;
+  const projId = project('bound', 0);
+  await lead('bound', projId).execute({ ...input, goal: 'board-plan' });
+  await lead('legacy').execute({ ...input, goal: 'legacy-plan' });
+  store.replace('sessions/bound/meta.json', { ...store.readRecord('sessions/bound/meta.json'), lastActivityAt: now });
+  store.replace('sessions/legacy/meta.json', { ...store.readRecord('sessions/legacy/meta.json'), lastActivityAt: now });
+
+  const initial = new Map(buildViewModel(store.readSnapshot(), now, { stateDir: store.root }).sessions.map(s => [s.id, s]));
+  assert.equal(initial.get('bound').plan.goal, 'board-plan');
+  assert.equal(initial.get('legacy').plan.goal, 'legacy-plan');
+
+  store.replace('board-v1/flags.json', { projectBindings: false });
+  const rolledBack = new Map(buildViewModel(store.readSnapshot(), now, { stateDir: store.root }).sessions.map(s => [s.id, s]));
+  assert.equal(rolledBack.get('bound').plan, undefined);
+  assert.equal(rolledBack.get('legacy').plan.goal, 'legacy-plan');
+
+  store.replace('board-v1/flags.json', { projectBindings: true });
+  tombstoneProject(store, { projectId: projId, expectedRevision: 1, requestId: randomUUID() });
+  const tombstoned = new Map(buildViewModel(store.readSnapshot(), now, { stateDir: store.root }).sessions.map(s => [s.id, s]));
+  assert.equal(tombstoned.get('bound').plan, undefined);
+  assert.equal(tombstoned.get('legacy').plan.goal, 'legacy-plan');
 });

@@ -148,7 +148,7 @@ async function restoredTicket(t) {
   t.after(mounted.destroy);
   q('canvas').getContext = () => ({ drawImage() {} });
   const restore = q('[data-restore]');
-  restore.dataset = { restore: '' };
+  restore.setAttribute('data-restore', '');
   fire(restore, 'click');
   open.onsuccess();
   read.onsuccess();
