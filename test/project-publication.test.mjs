@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
 import { buildProjectModel } from '../src/project-model.mjs';
@@ -36,11 +36,35 @@ function makeLargeModel(count, rowPad = 6000) {
   return buildProjectModel({ now: NOW, registry: { projects }, sessions }, NOW);
 }
 
+test('t+5000 retains the 64-hex key and identical ageMs-free bytes; t+61000 rotates on projection expiry', () => {
+  const project = { projectId: pid(1), name: 'Clock', ownerSessionId: 'lead', lastActivityAt: NOW, projectionCheckedAt: NOW };
+  const snapshot = (now) => projectPublication({ gen: 10, projectModel: buildProjectModel({ registry: { projects: [project] } }, now) });
+  const first = snapshot(NOW);
+  const refreshed = snapshot(NOW + 5_000);
+  const expired = snapshot(NOW + 61_000);
+
+  assert.match(first.key, /^[a-f0-9]{64}$/);
+  assert.equal(refreshed.key, first.key);
+  assert.deepEqual(refreshed.artifacts, first.artifacts);
+  for (const [rel, text] of first.artifacts) assert.doesNotMatch(text, /"(ageMs|generatedAt)":/, rel);
+  assert.equal(JSON.parse(refreshed.descriptorJson).generatedAt, NOW + 5_000);
+  assert.equal(evalProjectScript(refreshed.descriptorScript).generatedAt, NOW + 5_000);
+  assert.equal(refreshed.model.projects[0].freshness.projection.expired, false);
+  assert.equal(expired.model.projects[0].freshness.projection.expired, true);
+  assert.notEqual(expired.key, first.key);
+});
+
 test('overhaul-6-projects publishes matching .json and window.__briefProject .js artifacts within byte budgets', (t) => {
   const { dir } = tempDir(t, 'project-pub-happy-');
   const store = openStore(dir);
-  const projectModel = buildProjectModel(FIXTURE, NOW);
+  const projectModel = buildProjectModel({ ...FIXTURE, decisions: FIXTURE.decisions.map((d) => ({ ...d, ageMs: 123 })) }, NOW);
+  const expected = structuredClone(projectModel);
   const res = publishProjects({ gen: 10, projectModel }, store, { now: NOW });
+  assert.deepEqual(projectModel, expected, 'publication must not change in-memory freshness');
+  for (const row of [...expected.rows, ...Object.values(expected.details)]) {
+    delete row.freshness.report.ageMs;
+    delete row.freshness.projection.ageMs;
+  }
 
   assert.equal(res.ok, true);
   assert.equal(res.retained, false);
@@ -60,7 +84,7 @@ test('overhaul-6-projects publishes matching .json and window.__briefProject .js
   const indexJson = JSON.parse(store.readText(`${indexRel}.json`));
   const indexJs = evalProjectScript(store.readText(`${indexRel}.js`));
   assert.deepEqual(indexJs, indexJson);
-  assert.deepEqual(indexJson.items.map((r) => r.projectId), projectModel.rows.map((r) => r.projectId));
+  assert.deepEqual(indexJson.items, expected.rows);
   assert.ok(Buffer.byteLength(store.readText(`${indexRel}.js`)) <= PROJECT_INDEX_BYTES);
 
   for (const row of projectModel.rows) {
@@ -69,12 +93,37 @@ test('overhaul-6-projects publishes matching .json and window.__briefProject .js
     const scriptText = store.readText(`${detailRel}.js`);
     assert.ok(Buffer.byteLength(scriptText) <= PROJECT_DETAIL_BYTES);
     assert.deepEqual(evalProjectScript(scriptText), JSON.parse(detailText));
-    assert.deepEqual(JSON.parse(detailText).items[0], projectModel.details[row.projectId]);
+    assert.deepEqual(JSON.parse(detailText).items[0], expected.details[row.projectId]);
     assert.equal(readProjectArtifact(dir, `/${detailRel}.json`), detailText);
     assert.equal(readProjectArtifact(dir, `/${detailRel}.js`), null);
   }
   assert.equal(readProjectArtifact(dir, `/project-data/${res.key}/../latest.json`), null);
   assert.equal(readProjectArtifact(dir, `/project-data/${'0'.repeat(64)}/index-0.json`), null);
+});
+
+test('same-key republish repairs corrupt, oversized and missing .js and .json artifacts byte for byte', (t) => {
+  const { dir } = tempDir(t, 'project-pub-reuse-');
+  const store = openStore(dir);
+  const input = { gen: 10, projectModel: makeLargeModel(4, 0) };
+  input.projectModel.details[pid(1)].name = '\ufffd';
+  const first = publishProjects(input, store);
+  assert.equal(first.ok, true);
+  const base = `project-data/${first.key}`;
+  const originals = projectPublication(input).artifacts;
+  store.replace(`${base}/index-0.json`, 'x'.repeat(PROJECT_INDEX_BYTES + 1));
+  store.replace(`${base}/index-0.js`, 'corrupt');
+  // A broken UTF-8 byte also decodes to U+FFFD, but must not pass as the original bytes.
+  const detailJs = `${base}/detail-${pid(1)}.js`;
+  const [before, after] = store.readText(detailJs).split(/\\ufffd|\ufffd/);
+  store.replace(detailJs, Buffer.concat([Buffer.from(before), Buffer.from([0xff]), Buffer.from(after)]));
+  store.replace(`${base}/detail-${pid(2)}.json`, 'corrupt');
+  unlinkSync(join(dir, base, `detail-${pid(3)}.js`));
+  unlinkSync(join(dir, base, `detail-${pid(4)}.json`));
+
+  const repaired = publishProjects(input, store);
+  assert.equal(repaired.ok, true);
+  assert.equal(repaired.key, first.key);
+  for (const [rel, text] of originals) assert.deepEqual(readFileSync(join(dir, rel)), Buffer.from(text), rel);
 });
 
 test('index payloads above 128 KiB paginate across bounded pages and preserve ranked row order', (t) => {

@@ -4,6 +4,7 @@ import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { PROJECT_ID } from './board-ledger.mjs';
 import { readRoadmapFile } from './roadmap-files.mjs';
+import { TOO_BIG_CODE } from './store.mjs';
 
 export const PROJECT_INDEX_BYTES = 128 * 1024;
 export const PROJECT_DETAIL_BYTES = 2 * 1024 * 1024;
@@ -12,8 +13,9 @@ export const PROJECT_DESCRIPTOR_SCRIPT = 'project-data/latest.js';
 export const PROJECT_ERROR_PATH = 'project-data/error.json';
 export const PROJECT_ARTIFACT_PATH = /^\/project-data\/[a-f0-9]{64}\/(?:index-\d+|detail-prj_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.json$/;
 
+// Escape literal U+FFFD so invalid UTF-8 decoded by readText can never equal canonical text.
 const json = (value) => JSON.stringify(value)
-  .replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+  .replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029').replace(/\ufffd/g, '\\ufffd');
 const script = (text) => `window.__briefProject&&window.__briefProject(${text});`;
 
 export class ProjectPublicationError extends Error {
@@ -59,18 +61,24 @@ function paginateRows(rows, context) {
   ));
 }
 
-function extractModel(vm) {
-  const source = vm?.projectModel ?? (vm?.projects && !Array.isArray(vm.projects) ? vm.projects : vm);
-  const rows = Array.isArray(source?.rows) ? source.rows : [];
-  const details = source?.details && typeof source.details === 'object' ? source.details : {};
-  return { source, rows, details };
+// Keep the timestamps and threshold transitions, not the elapsed time between refreshes.
+function snapshotItem(item) {
+  if (!item?.freshness) return item;
+  const freshness = { ...item.freshness };
+  for (const axis of ['report', 'projection']) {
+    if (freshness[axis]?.ageMs === undefined) continue;
+    const { ageMs: _ageMs, ...stable } = freshness[axis];
+    freshness[axis] = stable;
+  }
+  return { ...item, freshness };
 }
 
 export function projectPublication(vm) {
-  const { source, rows, details } = extractModel(vm);
+  const source = vm?.projectModel ?? (vm?.projects && !Array.isArray(vm.projects) ? vm.projects : vm);
+  const rows = Array.isArray(source?.rows) ? source.rows.map(snapshotItem) : [];
+  const details = rows.map((row) => snapshotItem(source.details?.[row.projectId]) ?? row);
   const gen = Number.isInteger(vm?.gen) ? vm.gen : null;
-  const orderedDetails = rows.map((row) => details[row.projectId] ?? row);
-  const key = createHash('sha256').update(json({ gen, rows, details: orderedDetails })).digest('hex');
+  const key = createHash('sha256').update(json({ gen, rows, details })).digest('hex');
   const context = { schema: 1, key, gen };
   const indexPages = paginateRows(rows, context);
   const artifacts = [];
@@ -79,9 +87,9 @@ export function projectPublication(vm) {
     artifacts.push([`${rel}.json`, text], [`${rel}.js`, script(text)]);
   };
   indexPages.forEach((text, page) => add('index', page, text));
-  for (const row of rows) {
-    const text = bounded({ ...context, kind: 'detail', id: row.projectId, items: [details[row.projectId] ?? row] }, PROJECT_DETAIL_BYTES, row.projectId);
-    add('detail', row.projectId, text);
+  for (const [i, { projectId }] of rows.entries()) {
+    const text = bounded({ ...context, kind: 'detail', id: projectId, items: [details[i]] }, PROJECT_DETAIL_BYTES, projectId);
+    add('detail', projectId, text);
   }
   const descriptor = {
     schema: 1, key, gen, kind: 'descriptor', id: 'latest',
@@ -188,7 +196,13 @@ export function publishProjects(vm, store, opts = {}) {
     pub = projectPublication(vm);
     for (const [rel, text] of pub.artifacts) {
       const cap = rel.includes('/detail-') ? PROJECT_DETAIL_BYTES : PROJECT_INDEX_BYTES;
-      if (store.readText(rel, { maxBytes: cap }) !== text) store.replace(rel, text);
+      try {
+        if (store.readText(rel, { maxBytes: cap }) === text) continue;
+      } catch (err) {
+        // Oversized artifacts cannot match bounded output. Never bypass other read failures.
+        if (!(err instanceof Error) || err.code !== TOO_BIG_CODE) throw err;
+      }
+      store.replace(rel, text);
     }
     descriptorAttempted = true;
     store.replace(PROJECT_DESCRIPTOR_SCRIPT, pub.descriptorScript);
