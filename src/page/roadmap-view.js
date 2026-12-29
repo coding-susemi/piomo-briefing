@@ -740,6 +740,12 @@
   g.BriefRoadmapView = { FILTERS: FILTERS, COLUMNS: COLUMNS, render: function (model, ui) {
     var paged = g.BriefRoadmapData ? g.BriefRoadmapData.view(model, ui) : model;
     var nav = g.BriefRoadmapData ? g.BriefRoadmapData.controls(paged) : '', body = render(paged, ui);
+    var projectId = (ui && ui.projectId) || (model && model.projectId);
+    if (typeof projectId === 'string' && g.BriefBoardRouter && g.BriefBoardRouter.parseBoardRoute('/p/' + projectId)?.kind === 'project') {
+      var path = g.BriefBoardRouter.pathOf({ kind: 'project', projectId: projectId });
+      body = '<button type="button" class="more ph-project-link" data-project-id="' + escapeHtml(projectId) +
+        '" data-board-path="' + escapeHtml(path) + '">프로젝트로 돌아가기</button>' + body;
+    }
     // Paging belongs inside the catalogue, after the search/topic tools; detail status follows its heading.
     var footer = body.indexOf('<footer class="rmi-footer">'), heading = body.indexOf('</h1>');
     if (nav && footer >= 0) return body.slice(0, footer) + nav + body.slice(footer);

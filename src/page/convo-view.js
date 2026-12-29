@@ -612,14 +612,17 @@
       (ps.open ? '' : ' disabled' + (ps.closed ? ' title="' + esc(CLOSED) + '"' : '')) + '>이걸로 고르기</button>';
   }
   // one image of a report: the picture, then the linked decision's option (text, consequence, 추천, 고른 안) and its control
-  function imageCell(s, d, im, block, ps, chosen) {
-    var src = str(im.src), opt = optionOf(d, im);
-    var o = opt ? obj(own(obj(d.options) || {}, opt)) : null;
-    var rec = !!o && recOf(d) === opt, mine = !!o && chosen === opt;
-    var w = dim(im.w), h = dim(im.h);
-    var img = ASSET_SRC.test(src)
+  function reportImage(im, versioned) {
+    var src = str(im.src), w = dim(im.w), h = dim(im.h);
+    return (ASSET_SRC.test(src) || (versioned && src[0] === '/' && ASSET_SRC.test(src.slice(1))))
       ? '<img src="' + esc(src) + '" alt="' + esc(im.alt) + '" loading="lazy" decoding="async"' + (w && h ? ' width="' + w + '" height="' + h + '"' : '') + '>'
       : '<span class="rimg-x">그림을 보여 줄 수 없음</span>';
+  }
+  function imageCell(s, d, im, block, ps, chosen, versioned) {
+    var opt = optionOf(d, im);
+    var o = opt ? obj(own(obj(d.options) || {}, opt)) : null;
+    var rec = !!o && recOf(d) === opt, mine = !!o && chosen === opt;
+    var img = reportImage(im, versioned);
     var body = o
       ? '<p class="nm">' + esc(opt) + ' · ' + esc(o.text) + (rec ? ' <span class="chip s-done">추천</span>' : '') +
         (mine ? ' <span class="chip cv-chosen">' + ic('check') + ' 고른 안</span>' : '') + '</p>' + (str(o.consequence) ? '<p class="nt">' + esc(o.consequence) + '</p>' : '')
@@ -636,7 +639,7 @@
     var status = str(r.status) || '참고';
     var images = arr(r.images).filter(function (im) { return !!obj(im); });
     var opts = images.map(function (im) { return optionOf(d, im); });
-    var pins = okId && images.some(function (im) { return ASSET_SRC.test(str(im.src)); });
+    var pins = !U.readOnly && okId && images.some(function (im) { return ASSET_SRC.test(str(im.src)); });
     // the decision's state under the header, unless the option cell it was sent from shows it
     var line = ps && ps.line && !(ps.sent && opts.indexOf(ps.sent) >= 0) ? ps.line : '';
     // 보류 for the linked open decision, with its confirm row in place
@@ -652,11 +655,11 @@
       (pins ? '<p class="rep-hint">' + ic('map-pin') + ' ' + esc(PIN_HINT) + '</p>' : '') + '</div></div>';
     var cells = [];
     arr(r.images).forEach(function (im, n) {
-      if (obj(im)) cells.push(imageCell(s, d, im, okId ? 'rep/' + rid + '/img/' + n : '', ps, chosen));
+      if (obj(im)) cells.push(imageCell(s, d, im, okId ? 'rep/' + rid + '/img/' + n : '', ps, chosen, U.versioned));
     });
     if (cells.length) html += '<div class="rgrid">' + cells.join('') + '</div>';
     var B = g.BriefBlocks;
-    if (B) html += B.render(r, { session: s, checked: U.checked, linked: d,
+    if (B) html += B.render(r, { session: U.readOnly ? null : s, checked: U.checked, linked: d,
       decision: function (id) { return findDecision(s, id); }, pick: function (x) { return pickOf(x, U); } });
     return html + '</section>';
   }
@@ -710,7 +713,13 @@
     var s = obj(session) || {};
     var u = obj(ui) || {};
     var now = toMs(obj(ctx) ? ctx.now : null);
-    var U = { live: u.live === true, answers: obj(u.answers) || {}, expanded: obj(u.expanded) || {}, focus: obj(u.focus), wallNow: num(u.wallNow),
+    var version = ctx && obj(ctx.reportVersion), pin = ctx && str(ctx.focusPinId);
+    var readOnly = version && (version.readOnly === true || version.rev < version.latestRev);
+    if (version && obj(version.payload)) {
+      s = Object.assign({}, s, { reports: [Object.assign({ at: version.at }, version.payload)], folded: null });
+    }
+    var U = { live: !readOnly && u.live === true, readOnly: readOnly, versioned: !!version,
+      answers: obj(u.answers) || {}, expanded: obj(u.expanded) || {}, focus: obj(u.focus), wallNow: num(u.wallNow),
       decision: ctx && typeof ctx.decision === 'function' ? ctx.decision : null, checked: ctx && typeof ctx.checked === 'function' ? ctx.checked : null };
     var sid = str(s.id), sub = subOf(u, sid), panelId = 'cvp-' + safeId(sid);
     var counts = countsOf(s);
@@ -721,11 +730,14 @@
     var windowLive = ctx && typeof ctx.windowLive === 'string' ? ctx.windowLive : '';
     var prev = windowLive ? '<p class="cv-prevline">이전 대화 보는 중 · <button type="button" class="cv-prevgo" data-sh="open" data-sid="' +
       esc(windowLive) + '">지금 대화로</button></p>' : '';
-    return '<div class="cv-page" data-sid="' + esc(sid) + '" data-sub="' + sub + '">' + prev + header(s, U, now) + subTabs(s, sub, counts, panelId) +
-      '<div class="ann-tray" data-ann-tray="' + esc(sid) + '"></div>' +
+    var banner = readOnly ? '<p class="ph-version" role="status">과거 리비전 r' + esc(version.rev) +
+      ' 읽기 전용 <button type="button" data-act="rev-latest">최신 r' + esc(version.latestRev) + '으로 이동</button></p>' : '';
+    return '<div class="cv-page" data-sid="' + esc(sid) + '" data-sub="' + sub + '">' + prev + banner + header(s, U, now) + subTabs(s, sub, counts, panelId) +
+      (readOnly ? '' : '<div class="ann-tray" data-ann-tray="' + esc(sid) + '"></div>') +
       '<section class="cv-panel" id="' + panelId + '" role="tabpanel" data-sub="' + sub + '" aria-label="' + name + '"' +
-      (obj(s.folded) ? ' tabindex="-1" data-fold-focus' : '') + '>' + body + '</section></div>';
+      (pin ? ' data-pin-focus="' + esc(pin) + '"' : '') + (obj(s.folded) || pin ? ' tabindex="-1"' : '') +
+      (obj(s.folded) ? ' data-fold-focus' : '') + '>' + body + '</section></div>';
   }
 
-  g.BriefConvo = { render: render, SUBS: SUBS };
+  g.BriefConvo = { render: render, SUBS: SUBS, reportImage: reportImage };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
