@@ -33,6 +33,7 @@
   align-items: center;
   gap: var(--sp-2);
 }
+.li-backlink { margin-top: var(--sp-2); }
 .lesson-inbox h2 { margin-inline-end: auto; }
 .lesson-inbox .li-strip {
   display: grid;
@@ -73,7 +74,7 @@
 .lesson-inbox [role="alert"], .lesson-inbox .li-flagged { padding: var(--sp-2) var(--sp-3); border-radius: var(--r-md); }
 .lesson-inbox :is(pre, code) { font: var(--fs-sm)/var(--lh) var(--font-mono); white-space: pre-wrap; }
 .lesson-inbox pre { padding: var(--sp-2); border-radius: var(--r-md); background: var(--c-sunk); user-select: all; }
-.lesson-inbox :is(button, summary), .li-backlink .li-source {
+.lesson-inbox button, .lesson-inbox summary, .li-backlink .li-source {
   display: inline-flex;
   justify-content: center;
   align-items: center;
@@ -104,7 +105,8 @@
 }
 .lesson-inbox ::selection { color: var(--c-fg); background: var(--fill-sel); }
 @media (max-width: 599px), (pointer: coarse) {
-  .lesson-inbox :is(button, summary), .li-backlink .li-source {
+  .cv-page:has([data-pin-focus]) .focusbtn { line-height: var(--lh); }
+  .lesson-inbox button, .lesson-inbox summary, .li-backlink .li-source {
     min-height: var(--hit);
     min-width: var(--hit);
   }

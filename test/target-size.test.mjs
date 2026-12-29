@@ -206,6 +206,7 @@ test('target-size cascade gate: page.css and convo.css interactive disclosure/ac
 test('VL-chat, Project Hub and assignee actions inherit desktop and touch hit floors in source order', () => {
   const files = {
     'project-hub.css': ['.ph button', '.ph input', '.ph summary', '.ph-version button', '.ph-project-link'],
+    'lesson-inbox.css': ['.lesson-inbox button', '.lesson-inbox summary', '.li-backlink .li-source'],
     'feedback.css': ['.fb button', '.fb textarea', '.fb label'],
     'assignee-panel.css': ['.ap-tab', '.ap-btn', '.ap-open', '.ap-send', '.ap-new', '.ap-reopen',
       '.ap-ask-kit .ans-opt', '.ap-ask-kit .ans-write', '.ap-ask-kit .ans-go', '.ap-ask-kit .ans-cancel'],
