@@ -1077,6 +1077,7 @@ export function buildViewModel(snapshot, now = Date.now(), opts = {}) {
       };
       if (d.fields !== undefined) out.fields = d.fields;
       if (typeof d.decisionRef === 'string' && UUID.test(d.decisionRef)) out.decisionRef = d.decisionRef;
+      if (typeof d.requestId === 'string' && d.requestId) out.requestId = d.requestId;
       if (ans && ans.values !== undefined) out.answer.values = ans.values;
       // C-HOLD 4: held = {at}, emitted only for a held decision (absent = null), so open decisions spend no bytes on it
       if (closures.get(d.id)?.reason === 'held') out.held = { at: isNum(closures.get(d.id).at) ? closures.get(d.id).at : null };
@@ -1332,6 +1333,7 @@ export const PAGE_JS = Object.freeze(['icons.js', 'view.js', 'plan-view.js', 'ro
 // with the upstream LICENSE (ISC; MIT for the icons derived from Feather). pageHtml inlines them once as a hidden sprite of
 // <symbol id="i-<name>"> that keeps only the shapes' geometry: stroke, size and colour are page.css's (.ic).
 const ICON_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'icons', 'lucide');
+const BRAND_ICON = join(ICON_DIR, '..', 'omo-cat.svg');
 const LUCIDE_COMMIT = '1ef60af944de207e0d5176905a0759ba12e6ee8d';
 const PAGE_ICONS = ['app-window', 'archive', 'arrow-left', 'arrow-right', 'bell', 'bell-off', 'check', 'chevron-down', 'chevron-right',
   'circle-check', 'circle-question-mark', 'clock', 'copy', 'file-text', 'folder', 'house', 'inbox', 'info', 'layout-grid', 'lightbulb', 'list-todo',
@@ -1342,12 +1344,22 @@ const ICON_SHAPES = {
   polyline: ['points'], polygon: ['points'], ellipse: ['cx', 'cy', 'rx', 'ry'],
 };
 
-// One vendored file -> <symbol>: its shape elements with their geometry only; anything else is refused, never inlined.
-function iconSymbol(name, svg) {
-  const bad = (why) => new Error(`icon ${name}: ${why}`);
+const BRAND_ATTRS = new Set(['xmlns', 'width', 'height', 'viewBox']);
+
+// One geometry-only 24x24 svg -> <symbol>: its shape elements with their geometry only; anything else is refused,
+// never inlined. strictRoot also limits the root <svg> attributes (the brand file carries only xmlns/size/viewBox).
+function shapeSymbol(id, label, svg, strictRoot) {
+  const bad = (why) => new Error(`${label}: ${why}`);
   const open = /^\s*<svg\b([^>]*)>/.exec(svg);
   const end = svg.lastIndexOf('</svg>');
   if (!open || end < open[0].length || !/\sviewBox="0 0 24 24"/.test(open[1])) throw bad('not a 24x24 Lucide svg');
+  if (strictRoot) {
+    const left = open[1].replace(/\s+([a-zA-Z0-9-]+)="([^"]*)"/g, (m, k, v) => {
+      if (!BRAND_ATTRS.has(k)) throw bad(`${k}="${v}" on <svg>`);
+      return '';
+    });
+    if (left.trim()) throw bad('unparsed <svg>');
+  }
   const shapes = [];
   const rest = svg.slice(open[0].length, end).replace(/<([a-z]+)\b([^>]*?)\s*\/>/g, (m, tag, attrs) => {
     if (!Object.hasOwn(ICON_SHAPES, tag)) throw bad(`<${tag}> is not a shape`);
@@ -1362,7 +1374,10 @@ function iconSymbol(name, svg) {
     return '';
   });
   if (rest.trim() || !shapes.length) throw bad('unexpected content');
-  return `<symbol id="i-${name}" viewBox="0 0 24 24">${shapes.join('')}</symbol>`;
+  return `<symbol id="${id}" viewBox="0 0 24 24">${shapes.join('')}</symbol>`;
+}
+function iconSymbol(name, svg) {
+  return shapeSymbol(`i-${name}`, `icon ${name}`, svg, false);
 }
 
 // The licence notice (licences, pin, copyright lines, where the full text is) and the hidden sprite, the first things in <body>.
@@ -1376,6 +1391,22 @@ function iconSprite(fs) {
     '<svg id="icon-sprite" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true" focusable="false">' +
     PAGE_ICONS.map((n) => iconSymbol(n, file(n + '.svg'))).join('') + '</svg>\n';
 }
+
+// The brand mark is separate from the Lucide sprite and its licence notice: one geometry-only 24x24 cat symbol.
+function brandSprite(fs) {
+  return '<svg id="brand-sprite" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true" focusable="false">' +
+    shapeSymbol('brand-omo-cat', 'brand omo-cat', fs.readFileSync(BRAND_ICON, 'utf8'), true) + '</svg>\n';
+}
+
+// Static percent-encoded SVG favicon: a #5143bd rounded tile with the #ffffff OmO Cat mark. The xmlns is percent-encoded
+// too, so the href has no literal http:// or https:// and no <style>; it stays inside the strict img-src 'self' data:.
+const FAVICON_HREF = "data:image/svg+xml;charset=utf-8," +
+  "%3Csvg%20xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20viewBox='0%200%2024%2024'%3E" +
+  "%3Crect%20width='24'%20height='24'%20rx='6'%20fill='%235143bd'/%3E" +
+  "%3Cpath%20fill='%23ffffff'%20d='M4.5%2010.2%20L4%203.2%20L9.4%207.4%20C11.1%206.6%2012.9%206.6%2014.6%207.4%20L20%203.2%20L19.5%2010.2%20C20%2011.4%2020%2012.6%2019.7%2013.8%20C18.7%2017.8%2015.7%2021%2012%2021%20C8.3%2021%205.3%2017.8%204.3%2013.8%20C4%2012.6%204%2011.4%204.5%2010.2%20Z'/%3E" +
+  "%3Ccircle%20fill='%235143bd'%20cx='9.2'%20cy='13.3'%20r='1.05'/%3E" +
+  "%3Ccircle%20fill='%235143bd'%20cx='14.8'%20cy='13.3'%20r='1.05'/%3E" +
+  "%3C/svg%3E";
 
 /**
  * The whole board page (all scripts, styles and icons inline, first paint from `vm`). mode 'file' = STATE/index.html,
@@ -1392,11 +1423,11 @@ export function pageHtml(vm, generation, { mode = 'file', token, nonce, fs = nod
   const nonceAttr = mode === 'server' && typeof nonce === 'string' && /^[A-Za-z0-9+/]{22}==$/.test(nonce) ? ` nonce="${nonce}"` : '';
   return '<!doctype html>\n<html lang="ko"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width, initial-scale=1">' +
-    '<link rel="icon" href="data:,">' + // inline icon: the board server has no /favicon.ico and its 404 would be a console error on every load
+    '<link rel="icon" type="image/svg+xml" href="' + FAVICON_HREF + '">' + // inline SVG icon: the board server has no /favicon.ico and its 404 would be a console error on every load
     (Number.isInteger(generation) ? `<meta name="omo-briefing-generation" content="${generation}">` : '') +
     `<meta name="omo-briefing-mode" content="${mode === 'server' ? 'server' : 'file'}">` +
     (mode === 'server' && typeof token === 'string' && token !== '' ? `<meta name="omo-board-token" content="${attrEscape(token)}">` : '') +
-    '<title>OMO 상황판</title>\n<style' + nonceAttr + '>\n' + css + '\n</style></head>\n<body>\n' + iconSprite(fs) + '<div id="app"></div>\n' +
+    '<title>OMO 상황판</title>\n<style' + nonceAttr + '>\n' + css + '\n</style></head>\n<body>\n' + iconSprite(fs) + brandSprite(fs) + '<div id="app"></div>\n' +
     PAGE_JS.map((n) => '<script' + nonceAttr + '>\n' + inlineJs(read(n)) + '\n</script>\n').join('') +
     // Runs after page.js's own DOMContentLoaded start(): first paint uses the inline data,
     // data.js re-injection then only raises the badge for a larger seq.

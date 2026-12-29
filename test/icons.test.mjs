@@ -19,6 +19,7 @@ const TEMPLATES = MODULES.filter((m) => m !== 'icons').concat('page');
 
 const PAGE = pageHtml(FIXTURE, 7, { mode: 'file' });
 const SPRITE = /<svg id="icon-sprite"[^>]*>([\s\S]*?)<\/svg>\n/.exec(PAGE);
+const BRAND = /<svg id="brand-sprite"[^>]*>([\s\S]*?)<\/svg>\n/.exec(PAGE);
 const SYMBOLS = SPRITE ? [...SPRITE[1].matchAll(/<symbol id="i-([a-z0-9-]+)" viewBox="0 0 24 24">/g)].map((m) => m[1]) : [];
 const VENDORED = fs.readdirSync(path.join(ROOT, ICON_DIR)).filter((f) => f.endsWith('.svg')).map((f) => f.slice(0, -4)).sort();
 const uses = (html) => [...html.matchAll(/<use href="#i-([^"]*)"><\/use>/g)].map((m) => m[1]);
@@ -76,6 +77,8 @@ test('icons.js: icon() is a decorative <use> of the sprite with page.css classes
   const g = loadPage();
   assert.equal(g.BriefIcons.icon('x'), '<svg class="ic" aria-hidden="true" focusable="false"><use href="#i-x"></use></svg>');
   assert.equal(g.BriefIcons.icon('star', 'ic-md ic-fill'), '<svg class="ic ic-md ic-fill" aria-hidden="true" focusable="false"><use href="#i-star"></use></svg>');
+  assert.equal(g.BriefIcons.brand(), '<svg class="ic" aria-hidden="true" focusable="false"><use href="#brand-omo-cat"></use></svg>');
+  assert.equal(g.BriefIcons.brand('ic-brand'), '<svg class="ic ic-brand" aria-hidden="true" focusable="false"><use href="#brand-omo-cat"></use></svg>');
   assert.equal(g.BriefIcons.timed('전달됨 \u23F111:58 <b>&'), '전달됨 ' + g.BriefIcons.icon('clock', 'ic-xs') + '11:58 &lt;b&gt;&amp;');
 });
 
@@ -95,6 +98,41 @@ test('sprite: a vendored file that is not a plain Lucide shape set is refused, n
   const hostile = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M1 1h2" onload="alert(1)" /></svg>\n';
   const swap = { ...fs, readFileSync: (p, ...a) => (String(p).endsWith(path.join('lucide', 'house.svg')) ? hostile : fs.readFileSync(p, ...a)) };
   assert.throws(() => pageHtml(FIXTURE, 7, { mode: 'file', fs: swap }), /icon house: onload=/);
+});
+
+test('brand sprite: separate #brand-sprite after #icon-sprite, geometry-only OmO Cat symbol, CSP-safe encoded favicon', () => {
+  assert.ok(BRAND, 'the page carries the brand sprite');
+  assert.equal((PAGE.match(/<svg id="brand-sprite"/g) || []).length, 1);
+  const tag = /<svg id="brand-sprite"[^>]*>/.exec(PAGE)[0];
+  for (const want of ['width="0"', 'height="0"', 'position:absolute', 'aria-hidden="true"', 'focusable="false"']) assert.ok(tag.includes(want), want);
+  const brandAt = PAGE.indexOf('<svg id="brand-sprite"');
+  assert.ok(PAGE.indexOf('<svg id="icon-sprite"') < brandAt && brandAt < PAGE.indexOf('<div id="app">'));
+  assert.ok(PAGE.includes('</svg>\n<svg id="brand-sprite"'), 'brand sprite directly follows the Lucide sprite');
+  assert.equal((BRAND[1].match(/<symbol id="brand-omo-cat" viewBox="0 0 24 24">/g) || []).length, 1);
+  const tags = new Set([...BRAND[1].matchAll(/<\/?([a-zA-Z]+)/g)].map((m) => m[1]));
+  for (const t of tags) assert.ok(['symbol', 'path', 'circle', 'rect', 'line', 'polyline', 'polygon', 'ellipse'].includes(t), `<${t}> in the brand sprite`);
+  assert.doesNotMatch(BRAND[1], /\s(?:on[a-z]+|style|class|stroke[a-z-]*|fill|href|xlink:href)=/, 'geometry only: colours come from CSS');
+  assert.match(BRAND[1], /<path d="M[^"]*"/, 'one pointed-ear rounded-head outline');
+  assert.equal((BRAND[1].match(/<circle /g) || []).length, 2, 'two minimal eyes');
+  assert.ok(!BRAND[1].includes('omo-cat.svg'), 'only the sanitized symbol is inlined');
+  const fav = /<link[^>]+rel="icon"[^>]*>/.exec(PAGE)[0];
+  assert.ok(fav.includes('type="image/svg+xml"') && fav.includes("href=\"data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'"));
+  assert.doesNotMatch(fav, /https?:\/\/|<style/i);
+});
+
+test('brand sprite: an unsafe or unencoded omo-cat.svg is refused, never inlined', () => {
+  const brandPath = path.join(ROOT, 'assets', 'icons', 'omo-cat.svg');
+  const hostile = [
+    ['shape onload', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M1 1h2" onload="alert(1)"/></svg>'],
+    ['root onload', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" onload="alert(1)"><path d="M1 1h2"/></svg>'],
+    ['unencoded http://', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M1 1 http://evil"/></svg>'],
+    ['script element', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><script>alert(1)</script></svg>'],
+    ['style attribute', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="1" y="1" width="2" height="2" style="fill:red"/></svg>'],
+  ];
+  for (const [label, evil] of hostile) {
+    const swap = { ...fs, readFileSync: (p, ...a) => (path.resolve(String(p)) === brandPath ? evil : fs.readFileSync(p, ...a)) };
+    assert.throws(() => pageHtml(FIXTURE, 7, { mode: 'file', fs: swap }), /brand omo-cat: /, label);
+  }
 });
 
 test('licence: assets/icons/lucide/LICENSE is the upstream ISC + MIT text; the one Lucide comment of the page names both licences, the pin, the copyright lines and that file', () => {

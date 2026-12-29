@@ -102,6 +102,20 @@ test('question flags are present only when true; live board calls and built-in m
   assert.equal('openQuestion' in card, false, 'closed mirrors have no question or builtin flag bytes');
 });
 
+test('decision requestId is preserved in buildFull() only when a non-empty string', (t) => {
+  const store = openStore(tempRoot(t));
+  meta(store, 'owner', { lastActivityAt: NOW, title: '주인' });
+  decision(store, { id: 51, sessionId: 'owner', question: 'q51', createdAt: NOW - 2 * MIN, requestId: 'req-1' });
+  decision(store, { id: 52, sessionId: 'owner', question: 'q52', createdAt: NOW - MIN });
+  decision(store, { id: 53, sessionId: 'owner', question: 'q53', createdAt: NOW, requestId: '' });
+  const full = buildViewModel(store.readSnapshot(), NOW, { full: true });
+  const decs = full.sessions.find((s) => s.id === 'owner').decisions;
+  assert.equal(decs.find((d) => d.id === 51).requestId, 'req-1');
+  assert.equal('requestId' in decs.find((d) => d.id === 52), false);
+  assert.equal('requestId' in decs.find((d) => d.id === 53), false);
+  assert.equal(JSON.parse(JSON.stringify(full)).sessions.find((s) => s.id === 'owner').decisions.find((d) => d.id === 51).requestId, 'req-1');
+});
+
 test('C-HOLD view model: held = {at} only on held decisions, heldCount only when > 0; held ones leave waiting and the open count', (t) => {
   const store = openStore(tempRoot(t));
   meta(store, 'owner', { lastActivityAt: NOW, title: '주인' });
@@ -482,9 +496,17 @@ describe('renderPage', () => {
     const html = fs.readFileSync(join(store.root, 'index.html'), 'utf8');
     assert.match(html, /BriefView/); // view.js inlined
     assert.match(html, /__briefData/); // page.js inlined
-    // no external requests; the one <link> is the inline data: icon that keeps the board server's 404 for /favicon.ico out of the console
-    assert.doesNotMatch(html, /<script[^>]+src=|<link(?![^>]+href="data:,")[^>]+href=|https?:\/\//);
+    // no external requests; the one <link> is the static inline SVG favicon that keeps the board server's 404 for /favicon.ico out of the console
+    assert.doesNotMatch(html, /<script[^>]+src=|<link(?![^>]+href="data:image\/svg\+xml;charset=utf-8,)[^>]+href=|https?:\/\//);
     assert.equal((html.match(/<link[^>]+href=/g) ?? []).length, 1);
+    const favicon = /<link[^>]+rel="icon"[^>]*>/.exec(html)[0];
+    assert.match(favicon, /type="image\/svg\+xml"/);
+    assert.ok(favicon.includes("data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'"), 'xmlns is percent-encoded');
+    assert.doesNotMatch(favicon, /https?:\/\/|<style/i, 'no literal URL or style element inside the favicon URI');
+    assert.ok(html.includes('<svg id="brand-sprite"'), 'brand sprite is separate from #icon-sprite');
+    assert.ok(html.includes('<symbol id="brand-omo-cat" viewBox="0 0 24 24">'), 'OmO Cat symbol');
+    const brandAt = html.indexOf('</svg>\n<svg id="brand-sprite"');
+    assert.ok(brandAt > html.indexOf('<svg id="icon-sprite"') && brandAt < html.indexOf('<div id="app">'), '#brand-sprite directly follows #icon-sprite');
   });
 
   test('seq is max(published.json, data.js) + 1: an older valid manifest never rolls the board back', (t) => {
