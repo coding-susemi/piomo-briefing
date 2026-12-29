@@ -933,3 +933,113 @@ test('tokens.css raises desktop (min-width: 600px) --fs-2xs and --fs-xs to 12px 
   assert.match(desktop.inside, /--fs-xs:\s*12px/);
 });
 
+
+function loadProjectView() {
+  const ctx = vm.createContext({ URL, URLSearchParams, Date, Math, Number, String, Array, Object, Map, Set, JSON, RegExp });
+  ctx.window = ctx;
+  ctx.location = { protocol: 'http:', pathname: '/', search: '', hash: '' };
+  const routerSrc = fs.readFileSync(path.join(ROOT, 'src/page/board-router.js'), 'utf8');
+  vm.runInContext(ICONS_SRC, ctx, { filename: 'icons.js' });
+  vm.runInContext(routerSrc, ctx, { filename: 'board-router.js' });
+  vm.runInContext(VIEW_SRC, ctx, { filename: 'view.js' });
+  return ctx.BriefView;
+}
+
+test('projectHome Concept A: bounded payload renders cover SVG, priority banners, 4 cards with meters/elapsed, zero legacy table or arrow symbols', () => {
+  const view = loadProjectView();
+  const now = Date.parse('2026-12-29T12:00:00Z');
+  const rows = [
+    {
+      projectId: 'proj-alpha', name: '알파 보드', status: '답변 대기', statusKey: 'needs_answer', statusRank: 1,
+      flags: { needsAnswer: true, blocked: false, review: false },
+      reason: '시안 선택 필요', secondaryReasons: [], nextAction: 'A/B 중 선택',
+      ownerSessionId: 's1', evidenceAt: now - 5 * 60000,
+      stageProgress: [{ kind: 'counted', label: '구현', doneConfirmed: 3, denominator: 4 }],
+      counts: { openDecisions: 1 },
+    },
+    {
+      projectId: 'proj-beta', name: '베타 파이프', status: '막힘', statusKey: 'blocked', statusRank: 2,
+      flags: { needsAnswer: false, blocked: true, review: false },
+      reason: 'CI 실패', secondaryReasons: [], nextAction: '로그 확인',
+      ownerSessionId: 's2', evidenceAt: now - 120 * 60000,
+      stageProgress: [{ kind: 'uncounted', label: '검토', display: '계획 미작성' }],
+      progressDisplay: '계획 미작성', counts: { openDecisions: 0 },
+    },
+    {
+      projectId: 'proj-gamma', name: '감마 UI', status: '막힘', statusKey: 'blocked', statusRank: 2,
+      flags: { needsAnswer: false, blocked: true, review: false },
+      reason: '빌드 오류', secondaryReasons: [], nextAction: '수정 재시도',
+      ownerSessionId: 's1', evidenceAt: now - 20 * 60000,
+      stageProgress: [{ kind: 'counted', label: 'UI', doneConfirmed: 1, denominator: 2 }],
+      counts: { openDecisions: 0 },
+    },
+    {
+      projectId: 'proj-delta', name: '델타 문서', status: '진행 중', statusKey: 'in_progress', statusRank: 3,
+      flags: { needsAnswer: false, blocked: false, review: false },
+      reason: '', secondaryReasons: [], nextAction: '문서 정리',
+      ownerSessionId: 's2', evidenceAt: now,
+      stageProgress: [], progressDisplay: '미집계', counts: { openDecisions: 0 },
+    },
+  ];
+  const vmData = {
+    generatedAt: now,
+    flags: { projectAggregation: true, projectHub: true },
+    sessions: [{ id: 's1', title: '담당-원' }, { id: 's2', title: '담당-투' }],
+    projectCatalogue: { total: 4, counts: { needsAnswer: 1, blocked: 2, review: 0 } },
+    projectModel: { rows },
+  };
+  const html = view.renderOverview(vmData, { view: 'home', projectFilter: 'all' });
+  assert.match(html, /class="ph project-home sheet"/);
+  assert.match(html, /<header class="cover">[\s\S]*<h1 id="projects-heading" tabindex="-1">오늘의 작업실<\/h1>/);
+  assert.match(html, /<svg class="landscape" aria-hidden="true" focusable="false"/);
+  assert.doesNotMatch(html, /\bstyle=/i);
+  assert.doesNotMatch(html, /project-table/);
+  assert.doesNotMatch(html, /[✓↗]/);
+  assert.match(html, /class="pair priorities"/);
+  assert.match(html, /class="priority s0"/);
+  assert.match(html, /class="priority s1"/);
+  assert.match(html, /<span class="priority-count">2건<\/span>/);
+  assert.equal(count(html, /class="panel project"/g), 4);
+  assert.match(html, /완료 3 \/ 4/);
+  assert.match(html, /<b>75%<\/b>/);
+  assert.match(html, /<progress aria-label="구현 완료" value="3" max="4"><\/progress>/);
+  assert.match(html, /계획 미작성/);
+  assert.match(html, /미집계/);
+  assert.match(html, /담당-원/);
+  assert.match(html, /5분 전/);
+  assert.match(html, /2시간 전/);
+  assert.match(html, /방금/);
+});
+
+test('projectHome Concept A: collapses priorities when 0 urgent, renders alert/empty filter reset, and escapes hostile HTML', () => {
+  const view = loadProjectView();
+  const now = Date.parse('2026-12-29T12:00:00Z');
+  const hostile = '<img src=x onerror=alert(1)>';
+  const vmData = {
+    generatedAt: now,
+    projectPublicationError: true,
+    flags: { projectAggregation: true, projectHub: true },
+    sessions: [{ id: 's1', title: hostile }],
+    projectCatalogue: { total: 1, counts: { needsAnswer: 0, blocked: 0, review: 0 } },
+    projectModel: {
+      rows: [{
+        projectId: 'p1" onclick="alert(1)', name: hostile, status: hostile, statusKey: 'in_progress', statusRank: 3,
+        flags: { needsAnswer: false, blocked: false, review: false },
+        reason: hostile, secondaryReasons: [], nextAction: hostile,
+        ownerSessionId: 's1', evidenceAt: now - 60000, stageProgress: [], progressDisplay: hostile,
+        counts: { openDecisions: 2 },
+      }],
+    },
+  };
+  const errHtml = view.renderOverview(vmData, { view: 'home', projectFilter: 'all' });
+  assert.doesNotMatch(errHtml, /pair priorities/);
+  assert.match(errHtml, /role="alert"/);
+  assert.doesNotMatch(errHtml, /<img src=x onerror=/i);
+  assert.doesNotMatch(errHtml, /onclick="alert/i);
+  assert.match(errHtml, /&lt;img src=x onerror=alert\(1\)&gt;/);
+
+  const emptyHtml = view.renderOverview({ ...vmData, projectPublicationError: false }, { view: 'home', projectFilter: 'review' });
+  assert.match(emptyHtml, /검토 대기 조건에 맞는 프로젝트가 없습니다\./);
+  assert.match(emptyHtml, /숨은 승인 대기 2건/);
+  assert.match(emptyHtml, /필터 초기화/);
+});
