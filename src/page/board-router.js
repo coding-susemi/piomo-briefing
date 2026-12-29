@@ -101,6 +101,7 @@
   function error(code) {
     const message = code === unavailable ? '데스크톱 상황판에서 조회 ID를 입력하세요.'
       : code === 'BAD_LOOKUP' ? '조회 ID 12자를 입력하세요.'
+      : code === 'STALE_SNAPSHOT' ? '상황판이 갱신되었습니다. 다시 열어 주세요.'
       : '열 수 없습니다. 조회 ID를 확인하세요.';
     return { ok: false, code, message };
   }
@@ -129,10 +130,11 @@
   function select(ui, arrival) {
     const { route, projectId, sid, decision } = arrival;
     const tab = route.decisionRef ? 'dec' : 'rep';
+    const hubTab = route.pinId ? 'feedback' : route.decisionRef ? 'decisions' : route.reportId ? 'compare' : 'roadmap';
     const expanded = ui.expanded = { ...ui.expanded };
     expanded[`project:${projectId}`] = true;
     Object.assign(ui, { projectId, sourceSessionId: sid, reportVersion: null, routeError: null,
-      focusPinId: null, decisionRef: null, storedOfficeView: false, peek: false, view: sid ? 'conv' : 'project' });
+      focusPinId: null, decisionRef: null, storedOfficeView: false, peek: false, view: 'project', hubTab });
     if (!sid) { ui.active = null; return; }
     const key = ui.members?.[sid]?.key || sid;
     expanded[`session:${sid}`] = true;
@@ -151,9 +153,10 @@
 
   function create(options = {}) {
     const { state = { ui: {}, model: {} }, main, render } = options;
-    let navEpoch = 0, controller, rollback, indexController;
+    let navEpoch = 0, activeEpoch, controller, rollback, indexController;
     function cancel() {
       navEpoch++;
+      activeEpoch = undefined;
       rollback?.();
       controller?.abort();
       controller = g.AbortController && new g.AbortController();
@@ -165,7 +168,7 @@
       const ui = state.ui, focus = g.document?.activeElement;
       return { filter: ui.filter, projectFilter: ui.projectFilter, scrollTop: main?.scrollTop ?? ui.scrollTop,
         focus: focus?.id || ui.focusId, tab: ui.sub?.[ui.sourceSessionId], hubTab: ui.hubTab,
-        rev: ui.reportVersion?.rev, pinId: ui.focusPinId };
+        projectId: ui.projectId, rev: ui.reportVersion?.rev, pinId: ui.focusPinId };
     }
     function remember() {
       const saved = context();
@@ -204,7 +207,8 @@
         : await localArtifact({ key, kind, id }, signal);
       if (!body || typeof body !== 'object') return error(404);
       if (body.ok === false) return body;
-      if (body.schema !== 1 || body.gen !== generation || body.key !== key || body.kind !== kind ||
+      if (body.gen !== generation) return error('STALE_SNAPSHOT');
+      if (body.schema !== 1 || body.key !== key || body.kind !== kind ||
           body.id !== id || !Array.isArray(body.items) || (kind === 'detail' && body.items[0]?.projectId !== id)) return ignored;
       return body;
     }
@@ -214,10 +218,12 @@
       indexController = new g.AbortController();
       const { signal } = indexController;
       const rows = next.projects.slice();
+      let failure;
       state.ui.loadingIndex = true;
       for (let i = 1; i < desc.indexPages; ++i) {
         const page = await artifact('index', String(i), signal);
         if (signal.aborted || model() !== next) return;
+        if (page.ok === false) { failure = page; break; }
         if (!page.items?.length || rows.length + page.items.length > desc.total) break;
         rows.push(...page.items);
       }
@@ -225,6 +231,7 @@
       if (rows.length === desc.total) state.ui.projectRows = rows;
       else state.ui.indexError = true;
       render?.();
+      return failure;
     }
     function focusTarget(arrival, saved) {
       const { route, decision } = arrival;
@@ -243,10 +250,10 @@
       try { route = typeof raw === 'string' ? parseBoardRoute(raw) : parseBoardRoute(formatBoardRoute(raw)); }
       catch { route = null; }
       cancel();
-      const epoch = navEpoch, generation = gen(), key = snapshot();
-      const current = () => epoch === navEpoch && generation === gen() && key === snapshot();
+      const epoch = navEpoch, generation = gen();
+      const stillOwnsNavigation = () => epoch === navEpoch && generation === gen() && !controller?.signal?.aborted;
       function fail(code) {
-        if (!current()) return ignored;
+        if (!stillOwnsNavigation()) return ignored;
         state.ui.routeError = error(code);
         options.onError?.(state.ui.routeError);
         return state.ui.routeError;
@@ -254,98 +261,128 @@
       const allowed = value => !options.canRead || options.canRead(value) === true;
       if (!route) return fail('BAD_ROUTE');
       if (!allowed(route)) return fail(403);
-      if (route.kind === 'lookup') {
-        const lookup = await request(`/board/resolve/${route.lookupId}.json`);
-        if (!current()) return ignored;
-        if (!lookup.ok) return fail(lookup.code);
-        const resolved = parseBoardRoute(lookup.path);
-        if (lookup.lookupId !== route.lookupId || !resolved || resolved.kind === 'lookup' ||
-          formatBoardRoute(resolved) !== lookup.path) return fail(404);
-        if (!allowed(resolved)) return fail(403);
-        route = resolved;
-      }
-      const previous = pushEntry ? remember() : context();
-      if (route.kind === 'office') {
-        if (options.onOffice) options.onOffice();
-        else Object.assign(state.ui, { view: 'office', routeError: null });
-        if (pushEntry) push(route);
-        render?.();
-        return { ok: true, route };
-      }
-      let found = target(model(), route);
-      if (!found.project && /^[0-9a-f]{64}$/.test(key) && model().projectCatalogue) {
-        if (!route.projectId) await indexReady;
-        if (!current()) return ignored;
-        const rows = route.projectId ? [route] : state.ui.projectRows || model().projects || [];
-        for (const { projectId } of rows) {
-          if (!allowed({ ...route, projectId })) continue;
-          const detail = await artifact('detail', projectId, controller?.signal);
-          if (!current() || detail.ignored) return ignored;
-          if (detail.ok === false) return fail(detail.code);
-          found = target({ details: { [projectId]: detail.items[0] } }, route);
-          if (found.project) break;
+      activeEpoch = epoch;
+      try {
+        if (route.kind === 'lookup') {
+          const lookup = await request(`/board/resolve/${route.lookupId}.json`);
+          if (!stillOwnsNavigation()) return ignored;
+          if (!lookup.ok) return fail(lookup.code);
+          const resolved = parseBoardRoute(lookup.path);
+          if (lookup.lookupId !== route.lookupId || !resolved || resolved.kind === 'lookup' ||
+            formatBoardRoute(resolved) !== lookup.path) return fail(404);
+          if (!allowed(resolved)) return fail(403);
+          route = resolved;
         }
-      }
-      const projectId = route.projectId || found.project?.projectId;
-      if (!projectId || (route.decisionRef && !found.decision) || (route.kind === 'project' && !found.project)) return fail(404);
-      if (!route.projectId && !allowed({ ...route, projectId })) return fail(403);
-      const arrival = { ...found, route, projectId };
-      let version = found.version;
-      if (route.kind === 'report') {
-        const { reportId, rev } = route;
-        const ticket = { gen: generation, snapshotKey: key, navEpoch: epoch, reportId, rev };
-        if (options.loadDetail || http()) {
-          if (found.sid) {
-            const initial = { ...state.ui };
-            select(state.ui, arrival);
-            const pending = { ...state.ui };
-            rollback = () => {
-              for (const k in pending) if (state.ui[k] === pending[k] && pending[k] !== initial[k]) state.ui[k] = initial[k];
-              rollback = null;
-            };
+        const previous = pushEntry ? remember() : context();
+        if (route.kind === 'office') {
+          if (options.onOffice) options.onOffice();
+          else Object.assign(state.ui, { view: 'office', routeError: null });
+          if (pushEntry) push(route);
+          render?.();
+          return { ok: true, route };
+        }
+        // Only snapshot-bound reads repeat. A newer click or generation always wins.
+        resolve: for (let attempt = 0; attempt < 2; attempt++) {
+          if (attempt && !allowed(route)) return fail(403);
+          const key = snapshot();
+          const sameSnapshot = () => key === snapshot();
+          let found = target(model(), route);
+          if (!found.project && /^[0-9a-f]{64}$/.test(key) && model().projectCatalogue) {
+            if (!route.projectId) {
+              const failure = await indexReady;
+              if (!stillOwnsNavigation()) return ignored;
+              if (!sameSnapshot()) continue resolve;
+              if (failure?.ignored) return ignored;
+              if (failure) return fail(failure.code);
+            }
+            const rows = route.projectId ? [route] : state.ui.projectRows || model().projects || [];
+            for (const { projectId } of rows) {
+              if (!allowed({ ...route, projectId })) continue;
+              const detail = await artifact('detail', projectId, controller?.signal);
+              if (!stillOwnsNavigation()) return ignored;
+              if (!sameSnapshot()) continue resolve;
+              if (detail.ignored) return ignored;
+              if (detail.ok === false) return fail(detail.code);
+              found = target({ details: { [projectId]: detail.items[0] } }, route);
+              if (found.project) break;
+            }
           }
-          let reply;
-          try {
-            reply = options.loadDetail ? await options.loadDetail({ ...ticket, projectId, sourceSessionId: found.sid, signal: controller?.signal })
-              : await request(`/board/report/${reportId}/v/${rev}.json`);
-          } catch { return fail(unavailable); }
-          finally { if (navEpoch === epoch) rollback?.(); }
-          if (!current()) return ignored;
-          if (reply?.ok === false) return fail([403, 404, 410].includes(reply.code) ? reply.code : unavailable);
-          // HTTP envelopes carry report identity; the other three tokens are bound by this
-          // request's closure. Folded-data providers must echo all five, including the epoch.
-          if (!reply || typeof reply !== 'object' ||
-            Object.keys(ticket).some(k => (options.loadDetail || k in reply) && reply[k] !== ticket[k])) return ignored;
-          if (reply.projectId !== projectId || reply.reportId !== reportId || reply.rev !== rev ||
-            (found.sid && reply.sourceSessionId !== found.sid)) return ignored;
-          version = reply;
-          arrival.sid = reply.sourceSessionId;
+          const projectId = route.projectId || found.project?.projectId;
+          if (!projectId || (route.decisionRef && !found.decision) || (route.kind === 'project' && !found.project)) return fail(404);
+          if (!route.projectId && !allowed({ ...route, projectId })) return fail(403);
+          const sameProject = (saved?.projectId ?? state.ui.projectId) === projectId;
+          const arrival = { ...found, route, projectId, saved: sameProject ? saved : null };
+          if (route.kind === 'report' && (options.loadDetail || http())) {
+            const { reportId, rev } = route;
+            const ticket = { gen: generation, snapshotKey: key, navEpoch: epoch, reportId, rev };
+            if (options.loadDetail && found.sid) {
+              const initial = { ...state.ui };
+              select(state.ui, arrival);
+              const pending = { ...state.ui };
+              rollback = () => {
+                for (const k in pending) if (state.ui[k] === pending[k] && pending[k] !== initial[k]) state.ui[k] = initial[k];
+                rollback = null;
+              };
+            }
+            let reply;
+            try {
+              reply = options.loadDetail ? await options.loadDetail({ ...ticket, projectId, sourceSessionId: found.sid, signal: controller?.signal })
+                : await request(`/board/report/${reportId}/v/${rev}.json`);
+            } catch { reply = error(unavailable); }
+            finally { if (navEpoch === epoch) rollback?.(); }
+            if (!stillOwnsNavigation()) return ignored;
+            if (!sameSnapshot()) continue resolve;
+            if (reply?.ok === false) return fail([403, 404, 410].includes(reply.code) ? reply.code : unavailable);
+            // HTTP envelopes carry report identity; the other three tokens are bound by this
+            // request's closure. Folded-data providers must echo all five, including the epoch.
+            if (!reply || typeof reply !== 'object') return ignored;
+            if ('gen' in reply && reply.gen !== generation) {
+              const failure = fail('STALE_SNAPSHOT');
+              // A folded provider's invalid ticket is still discarded by its caller.
+              return options.loadDetail ? ignored : failure;
+            }
+            if (Object.keys(ticket).some(k => (options.loadDetail || k in reply) && reply[k] !== ticket[k])) return ignored;
+            if (reply.projectId !== projectId || reply.reportId !== reportId || reply.rev !== rev ||
+              (found.sid && reply.sourceSessionId !== found.sid)) return ignored;
+            arrival.version = reply;
+            arrival.sid = reply.sourceSessionId;
+          }
+          if (route.kind === 'report' && !arrival.version) return fail(404);
+          if (route.kind !== 'project' && !arrival.sid) return fail(404);
+          if (route.pinId && !(arrival.version && hasPin(arrival.version, route.pinId))) {
+            const f = found.feedback;
+            if (!f || (route.rev && f.image?.rev != null && route.rev !== f.image.rev)) return fail(404);
+            if (f.deletedAt != null || (f.expiresAt != null && f.expiresAt <= (state.now?.() ?? Date.now()))) return fail(410);
+          }
+          return publish(arrival, previous, pushEntry);
         }
-        if (!version || !arrival.sid) return fail(404);
+        return fail('STALE_SNAPSHOT');
+      } finally {
+        if (activeEpoch === epoch) activeEpoch = undefined;
       }
-      if (!current()) return ignored;
-      if (route.kind !== 'project' && !arrival.sid) return fail(404);
-      if (route.pinId && !(version && hasPin(version, route.pinId))) {
-        const f = found.feedback;
-        if (!f || (route.rev && f.image?.rev != null && route.rev !== f.image.rev)) return fail(404);
-        if (f.deletedAt != null || (f.expiresAt != null && f.expiresAt <= (state.now?.() ?? Date.now()))) return fail(410);
-      }
+    }
+    function publish(arrival, previous, pushEntry) {
+      const { route, projectId, project, version, saved } = arrival;
       const ui = state.ui;
+      const priorVersion = ui.projectId === projectId ? ui.reportVersion : null;
       select(ui, arrival);
-      ui.projectDetail = found.project;
-      if (!http() && found.project && model().projectCatalogue) {
+      ui.projectDetail = project;
+      if (!http() && project && model().projectCatalogue) {
         // Keep one local detail outside the serialized, capped first-paint payload.
-        Object.defineProperty(model(), 'details', { configurable: true, value: { [projectId]: found.project } });
+        Object.defineProperty(model(), 'details', { configurable: true, value: { [projectId]: project } });
       }
       ui.returnContext = previous;
-      if (saved?.hubTab) ui.hubTab = saved.hubTab;
+      if (saved?.hubTab != null) ui.hubTab = saved.hubTab;
       if (saved?.tab && arrival.sid) ui.sub[arrival.sid] = saved.tab;
       ui.filter = saved?.filter ?? 'all';
       ui.projectFilter = saved?.projectFilter ?? previous.projectFilter ?? 'all';
       ui.focusPinId = route.pinId || saved?.pinId || null;
       ui.decisionRef = route.decisionRef || null;
-      if (version) ui.reportVersion = { ...version, readOnly: version.readOnly === true || version.rev < version.latestRev };
-      const result = { ok: true, route, projectId, project: found.project, sourceSessionId: arrival.sid, reportVersion: ui.reportVersion };
+      if (version) {
+        ui.reportVersion = { ...version, readOnly: version.readOnly === true || version.rev < version.latestRev };
+        updateHead(project, priorVersion);
+      }
+      const result = { ok: true, route, projectId, project, sourceSessionId: arrival.sid, reportVersion: ui.reportVersion };
       if (pushEntry) push(route);
       render?.();
       focusTarget(arrival, saved);
@@ -369,13 +406,14 @@
       if (!changed && previous.details && !next.details && next.projectCatalogue && !http()) {
         Object.defineProperty(next, 'details', { configurable: true, value: previous.details });
       }
+      if (activeEpoch === navEpoch) return;
       const id = state.ui.projectId;
       const detail = id && target(next, { kind: 'project', projectId: id }).project;
       if (detail) state.ui.projectDetail = detail;
       if (changed && id && !detail && next.projectCatalogue && options.enabled?.()) {
-        const epoch = navEpoch, key = snapshot();
+        const epoch = navEpoch, key = snapshot(), generation = gen();
         artifact('detail', id, controller?.signal).then(body => {
-          if (epoch !== navEpoch || key !== snapshot() || state.ui.projectId !== id) return;
+          if (epoch !== navEpoch || key !== snapshot() || generation !== gen() || state.ui.projectId !== id) return;
           if (body.items) {
             state.ui.projectDetail = body.items[0];
             updateHead(body.items[0]);
@@ -385,14 +423,15 @@
       }
       updateHead(detail);
     }
-    function updateHead(project) {
+    function updateHead(project, priorVersion) {
       const version = state.ui.reportVersion;
       if (!version) return;
       const group = project?.reports?.find(r => r.reportId === version.reportId);
-      if (!group) return;
       // A bounded snapshot may retain only the head. Never replace the pinned revision or regress the head.
       let latestRev = version.latestRev ?? version.rev;
-      for (const row of [group, ...group.revisions]) {
+      const heads = group ? [group, ...group.revisions] : [];
+      if (priorVersion?.reportId === version.reportId) heads.push(priorVersion);
+      for (const row of heads) {
         const head = row.latestRev ?? row.rev;
         if (Number.isSafeInteger(head) && head > latestRev) latestRev = head;
       }
