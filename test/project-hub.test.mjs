@@ -284,9 +284,21 @@ test('comparison detaches supplied pins without matching capture identity and ne
 
 const [record] = compare.feedback;
 const unbound = { ...record.pins[0], image: record.image };
+const duplicateReport = {
+  ...compare,
+  reports: [
+    compare.reports[0],
+    {
+      ...compare.reports[0],
+      reportId: board.reports[0].reportId,
+      revisions: compare.reports[0].revisions.map(v => ({ ...v, reportId: board.reports[0].reportId }))
+    }
+  ]
+};
 for (const [reason, project, comparison, extraCtx] of [
   ['supplied pin lacks a report ID', compare, { ...shots, pins: [unbound] }],
-  ['stored feedback lacks a report ID', compare, undefined],
+  ['stored feedback lacks a report ID and matches multiple report revisions', duplicateReport, undefined],
+  ['stored feedback lacks a report ID and session mismatches report owner', { ...compare, feedback: [{ ...record, sessionId: 'other-session' }] }, undefined],
   ['current capture lacks a report ID', { ...compare, reports: [] }, { ...shots, pins: [unbound] }],
   ['both report IDs are empty', compare, { after: { ...shots.after, reportId: '' }, pins: [{ ...unbound, reportId: '' }] }],
   ['both report IDs are whitespace', compare, { after: { ...shots.after, reportId: '   ' }, pins: [{ ...unbound, reportId: '   ' }] }],
