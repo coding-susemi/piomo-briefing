@@ -1,8 +1,6 @@
-/* omo-briefing design tokens: the first stylesheet of the page (src/render.mjs PAGE_CSS), so every later sheet can name
- * them. Values are the approved look (board-ui-polish todo 1 mockup); colour literals live only in this file and the
- * other sheets reach them through their own variables (page.css --bg/--fg/..., shell.css --sel/--tx/..., convo.css --cv-*).
- * Follow the system until the user chooses a scheme in Settings. Both schemes use the same light-dark() roles.
- * Type: system UI fonts only, 14px / 1.5, weights 400 / 500 / 600. */
+/* First in PAGE_CSS: Concept A workspace geometry and Concept B colours (docs/DESIGN.md).
+ * Follow the system until Settings selects a scheme. The existing page, shell and conversation
+ * aliases inherit the same light-dark() roles as the workspace. */
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
 :root {
@@ -34,13 +32,20 @@
   --sp-8: 32px;
   --sp-12: 48px;
 
-  /* radii: 4 badges, 8 rows and buttons, 10 rail items, cards and inputs, 12 panels and popovers; hairline borders */
+  /* radii: badges, compact controls, rows, inputs, popovers */
   --r-xs: 4px;
+  --r-sm: 6px;
   --r-md: 8px;
   --r-lg: 10px;
   --r-xl: 12px;
   --r-full: 999px;
   --hair: .5px;
+
+  /* Concept A workspace */
+  --curve: 16px;
+  --pad: 24px;
+  --body: 0.9375rem;
+  --small: 0.875rem;
 
   /* motion */
   --dur: .15s;
@@ -58,66 +63,91 @@
   --ic-rail: 20px;
   --ic-empty: 48px;
 
-  /* neutral ladder: one grey family */
-  --gray-0: #ffffff;
-  --gray-50: #f6f6f7;
-  --gray-75: #f1f1f3;
-  --gray-100: #ececef;
-  --gray-1000: #0f0f11;
-  --gray-950: #141416;
-  --gray-900: #19191c;
-  --gray-850: #202024;
-  --gray-800: #28282d;
+  /* Canvas redaction reads --ink directly into fillStyle. Keep both values opaque and theme-independent. */
   --ink: #1a1c1f;
   --paper: #e6e6e9;
 
-  /* surfaces (light | dark): sidebar darkest, rail one step up, main two steps up, then cards and popovers */
-  --c-side: light-dark(var(--gray-50), var(--gray-1000));
-  --c-rail: light-dark(var(--gray-100), var(--gray-950));
-  --c-main: light-dark(var(--gray-0), var(--gray-900));
-  --c-elev: light-dark(var(--gray-0), var(--gray-850));
-  --c-pop: light-dark(var(--gray-0), var(--gray-800));
-  --c-sunk: light-dark(var(--gray-75), var(--gray-950));
+  /* Concept B: --b-edge separates surfaces; --b-line identifies controls. */
+  --b-paper: light-dark(#f6f7fc, #101117);
+  --b-side: light-dark(#edeff7, #15161e);
+  --b-card: light-dark(#fff, #1c1e29);
+  --b-ink: light-dark(#1d2034, #f4f5fe);
+  --b-dim: light-dark(#575e77, #b2b7cc);
+  --b-edge: light-dark(#d7dbe8, #323544);
+  --b-accent: light-dark(#5143bd, #bbb3ff);
+  --b-on: light-dark(#fff, #1a153f);
+  --b-tint: light-dark(#e3e3fc, #302e50);
+  --b-hover: light-dark(#e8eaf2, #252838);
+  --b-line: light-dark(#6b7188, #878da4);
 
-  /* text: 100 / 74 / 70 (66 dark) % of the foreground; no level below 4.5:1 on tints and selected fills */
-  --c-fg: light-dark(var(--ink), var(--paper));
-  --c-fg-2: light-dark(rgb(26 28 31 / 74%), rgb(230 230 233 / 74%));
-  --c-fg-3: light-dark(rgb(26 28 31 / 70%), rgb(230 230 233 / 66%));
-  --c-fg-4: var(--c-fg-3);
-  --c-icon-2: light-dark(rgb(26 28 31 / 50%), rgb(230 230 233 / 50%)); /* M2: decorative unselected icons, >= 3:1 on the rail */
+  /* Status pairs s0..s3: answer, blocked, review, progress/completion. */
+  --action: light-dark(#874307, #ffcd86);
+  --warm: light-dark(#fbefda, #423628);
+  --stop: light-dark(#9a3931, #ffaba0);
+  --rose: light-dark(#fbe7e2, #472f2d);
+  --review: light-dark(#655296, #c7b7ff);
+  --lilac: light-dark(#ede9fc, #3a3457);
+  --aqua: light-dark(#18775e, #8adde0);
+  --sea: light-dark(#dff2e9, #214549);
 
-  /* hairlines and fills */
-  --c-line: light-dark(rgb(0 0 0 / 9%), rgb(255 255 255 / 8%));
-  --c-line-strong: light-dark(rgb(0 0 0 / 14%), rgb(255 255 255 / 16%));
-  --c-line-soft: light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 4%));
-  --c-line-card: light-dark(rgb(0 0 0 / 30%), rgb(255 255 255 / 24%));
-  --c-band: light-dark(rgb(26 28 31 / 7%), rgb(230 230 233 / 9%));
-  --fill-soft: light-dark(rgb(26 28 31 / 5%), rgb(230 230 233 / 5%));
-  --fill-hover: light-dark(rgb(26 28 31 / 8%), rgb(230 230 233 / 8%));
-  --fill-sel: light-dark(rgb(26 28 31 / 12%), rgb(230 230 233 / 12%));
-  --fill-press: light-dark(rgb(26 28 31 / 15%), rgb(230 230 233 / 15%));
-  --fill-press-on: light-dark(rgb(26 28 31 / 4%), rgb(230 230 233 / 4%));
-  --ctl-edge: light-dark(rgb(26 28 31 / 56%), rgb(230 230 233 / 46%));
-  --press-edge: light-dark(rgb(26 28 31 / 40%), rgb(230 230 233 / 40%));
+  /* Emblems e0..e3: purple/lilac, aqua/sea, amber/sand, blue/ice. */
+  --purple: light-dark(#6653af, #c7bafa);
+  --amber: light-dark(#9c531a, #ffc886);
+  --sand: light-dark(#f8e8d6, #513d2d);
+  --blue: light-dark(#315da0, #afcdff);
+  --ice: light-dark(#e3edfc, #293e5b);
 
-  /* accent: focus rings and links only */
-  --c-accent: light-dark(#1f6fd1, #5aa9ff);
-  --c-accent-tint: light-dark(rgb(31 111 209 / 10%), rgb(90 169 255 / 14%));
+  /* Image frame and pins stay the same over arbitrary screenshot colours. */
+  --image: #191c31;
+  --white: #fff;
+  --mark: #ffcc65;
+  --markInk: #202135;
 
-  /* status: the text/edge colour and its quiet tint */
-  --c-teal: light-dark(#0c7476, #5cc2c4);
-  --c-teal-tint: light-dark(rgb(12 116 118 / 10%), rgb(92 194 196 / 13%));
-  --c-green: light-dark(#155c33, #6ccb93);
-  --c-green-tint: light-dark(rgb(29 122 69 / 10%), rgb(108 203 147 / 13%));
-  --c-amber: light-dark(#8a5d00, #e3b955);
-  --c-amber-tint: light-dark(rgb(196 140 0 / 10%), rgb(227 185 85 / 10%));
-  --c-amber-line: light-dark(rgb(176 120 0 / 24%), rgb(227 185 85 / 22%));
-  --c-amber-text: light-dark(#634100, #e8c06a); /* amber text on a tint that sits on a selected row or tab */
-  --c-red: light-dark(#b3372e, #ef8379);
-  --c-red-text: light-dark(#9b2c25, #ff9f96); /* error text over selected editor fills */
-  --c-red-tint: light-dark(rgb(179 55 46 / 9%), rgb(239 131 121 / 13%));
-  --c-gray: light-dark(#5c6068, #a9adb5);
-  --c-gray-tint: light-dark(rgb(26 28 31 / 6%), rgb(230 230 233 / 8%));
+  /* Shared surface and text roles */
+  --c-side: var(--b-side);
+  --c-rail: var(--b-side);
+  --c-main: var(--b-paper);
+  --c-elev: var(--b-card);
+  --c-pop: var(--b-card);
+  --c-sunk: var(--b-paper);
+  --c-fg: var(--b-ink);
+  --c-fg-2: var(--b-dim);
+  --c-fg-3: var(--b-dim);
+  --c-fg-4: var(--b-dim);
+  --c-icon-2: var(--b-dim);
+
+  /* Separators, controls and interaction states */
+  --c-line: var(--b-edge);
+  --c-line-strong: var(--b-line);
+  --c-line-soft: color-mix(in srgb, var(--b-edge) 60%, transparent);
+  --c-line-card: var(--b-line);
+  --c-band: var(--b-hover);
+  --fill-soft: color-mix(in srgb, var(--b-ink) 5%, transparent);
+  --fill-hover: var(--b-hover);
+  --fill-sel: var(--b-tint);
+  --fill-press: color-mix(in srgb, var(--b-tint) 96%, var(--b-accent));
+  --fill-press-on: color-mix(in srgb, var(--b-accent) 4%, transparent);
+  --ctl-edge: var(--b-line);
+  --press-edge: var(--b-line);
+  --c-accent: var(--b-accent);
+  --c-accent-tint: var(--b-tint);
+  --c-primary: var(--b-accent);
+  --c-on-primary: var(--b-on);
+
+  /* Legacy status labels keep their paired fill, even inside a selected row. */
+  --c-teal: var(--aqua);
+  --c-teal-tint: var(--sea);
+  --c-green: var(--aqua);
+  --c-green-tint: var(--sea);
+  --c-amber: var(--action);
+  --c-amber-tint: var(--warm);
+  --c-amber-line: color-mix(in srgb, var(--action) 35%, var(--warm));
+  --c-amber-text: var(--action);
+  --c-red: var(--stop);
+  --c-red-text: var(--stop);
+  --c-red-tint: var(--rose);
+  --c-gray: var(--b-dim);
+  --c-gray-tint: var(--b-hover);
 
   /* primary-agent colours (fixed by the plan; profiles-view.css reads these) */
   --agent-sisyphus: #00ced1;
@@ -125,13 +155,9 @@
   --agent-prometheus: #a78bfa;
   --agent-atlas: #10b981;
 
-  /* primary button: foreground on background (no saturated fill) */
-  --c-primary: var(--c-fg);
-  --c-on-primary: var(--c-main);
-
   /* shadows */
-  --c-shadow: light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 40%));
-  --c-shadow-strong: light-dark(rgb(0 0 0 / 14%), rgb(0 0 0 / 55%));
+  --c-shadow: light-dark(color-mix(in srgb, var(--b-ink) 6%, transparent), rgb(0 0 0 / 40%));
+  --c-shadow-strong: light-dark(color-mix(in srgb, var(--b-ink) 14%, transparent), rgb(0 0 0 / 55%));
   --shadow-card: 0 1px 2px var(--c-shadow);
   --shadow-pop: 0 6px 16px -4px var(--c-shadow-strong), 0 0 0 var(--hair) var(--c-line-strong);
 
@@ -161,18 +187,36 @@
   --tabhue-10-bg: light-dark(hsl(300 40% 45% / 13%), hsl(300 40% 65% / 18%));
   --tabhue-11-bg: light-dark(hsl(330 45% 48% / 13%), hsl(330 50% 68% / 18%));
   /* scoped roadmap kanban status colours (DESIGN.md) */
-  --rm-ready: light-dark(#0c7476, #5cc2c4);
-  --rm-ready-tint: light-dark(rgb(12 116 118 / 10%), rgb(92 194 196 / 13%));
-  --rm-running: light-dark(#1f6fd1, #5aa9ff);
-  --rm-running-tint: light-dark(rgb(31 111 209 / 10%), rgb(90 169 255 / 14%));
-  --rm-decision: light-dark(#8a5d00, #e3b955);
-  --rm-decision-tint: light-dark(rgb(196 140 0 / 10%), rgb(227 185 85 / 10%));
-  --rm-blocked: light-dark(#b3372e, #ef8379);
-  --rm-blocked-tint: light-dark(rgb(179 55 46 / 9%), rgb(239 131 121 / 13%));
-  --rm-done: light-dark(#155c33, #6ccb93);
-  --rm-done-tint: light-dark(rgb(29 122 69 / 10%), rgb(108 203 147 / 13%));
-  --rm-lane-bg: light-dark(var(--gray-100), var(--gray-850));
+  --rm-ready: var(--blue);
+  --rm-ready-tint: var(--ice);
+  --rm-running: var(--b-accent);
+  --rm-running-tint: var(--b-tint);
+  --rm-decision: var(--action);
+  --rm-decision-tint: var(--warm);
+  --rm-blocked: var(--stop);
+  --rm-blocked-tint: var(--rose);
+  --rm-done: var(--aqua);
+  --rm-done-tint: var(--sea);
+  --rm-lane-bg: var(--b-side);
+}
 
+/* shell.css also calls the legacy rail's background --rail. Only that rail needs a colour. */
+html:root { --rail: 248px; }
+.sh-rail:not(.sh-rail-hybrid) { --rail: var(--c-rail); }
+@media (max-width: 1180px) {
+  html:root { --rail: 210px; --pad: 18px; }
+}
+
+/* Text edits retain the underlying profile surface; native select popups stay opaque. */
+.pf :is(input[type="text"], textarea) {
+  --fill-hover: color-mix(in srgb, var(--b-hover) 90%, transparent);
+}
+
+/* feedback-view.js supplies the exact ratio and pin positions inline once the image is ready. */
+.fb {
+  --ratio: 16 / 9;
+  --x: 50%;
+  --y: 50%;
 }
 
 /* type: nothing heavier than 600 (the browser's own bold is 700) */
@@ -190,6 +234,8 @@ button, input, select, textarea { font-family: inherit; }
     --fs-md: 17px;
     --fs-lg: 18px;
     --fs-xl: 22px;
+    --body: var(--fs-base);
+    --small: var(--fs-sm);
     --rail-btn: 44px;
   }
 }
