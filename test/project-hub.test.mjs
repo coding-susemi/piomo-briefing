@@ -16,7 +16,7 @@ const conditions = { theme: 'dark', buildId: 'build-v2', fontScale: 1, dpr: 2, v
 const shots = { before: { ...conditions, rev: 1, ...old.payload.images[0] },
   after: { ...conditions, rev: 2, ...compare.reports[0].revisions[0].payload.images[0] }, pins: fixture.feedback[0].pins };
 function mount(project = board, options = {}) {
-  const env = makeController({ modules });
+  const env = makeController({ modules: options.hybrid ? [...modules, 'feedback-compose', 'lesson-inbox'] : modules, abort: true });
   const root = env.byId.main, ui = { live: true, ...options.ui };
   const ctx = { ui, project, rows: model.rows, ...options };
   const hub = env.ctx.BriefProjectHub;
@@ -78,6 +78,147 @@ test('five tab relationships and roving tab focus keep one active panel and surv
   assert.equal(ui.hubTab, 'decisions');
   assert.equal(query('#ph-decisions').hidden, false);
   assert.match(hub.render(board, ui), /data-hub-tab="decisions"[^>]+aria-selected="true"/);
+});
+
+test('hybrid header and roadmap retain local totals, drill-down and a conversation escape without a second sidebar', () => {
+  const { root, query } = mount(board, { hybrid: true });
+  assert.equal(query('.ph-nav'), null);
+  assert.equal(query('.detail h1[tabindex="-1"]').textContent, board.name);
+  assert.ok(query('.detail .emblem.e0') && query('.detail [data-lookup]'));
+  assert.match(query('.detail').textContent, /보고 최신 · 갱신 오류: 계획 집계 불가/);
+  assert.deepEqual(root.querySelectorAll('.phase').map(el => el.textContent.trim().slice(0, 2)), ['01', '02', '03', '04']);
+  const [meter] = root.querySelectorAll('#ph-roadmap progress');
+  assert.equal(root.querySelectorAll('#ph-roadmap progress').length, 1);
+  assert.deepEqual([meter.getAttribute('value'), meter.getAttribute('max')], ['2', '3']);
+  assert.ok(query('[data-stage] [data-plan]') && query('[data-key="plans"]'));
+  assert.equal(query('[data-sh="open"]').textContent, '대화 열기');
+  assert.equal(query('[data-assignee]').closest('details').open, false);
+});
+
+test('both tab vocabularies restore every panel in standalone and hybrid modes', () => {
+  const { root, hub } = mount();
+  for (const [standalone, hybrid] of [['progress', 'roadmap'], ['decisions', 'decisions'], ['compare', 'compare'],
+    ['results', 'feedback'], ['knowledge', 'memento']]) {
+    for (const hubTab of [standalone, hybrid]) {
+      for (const [ctx, id] of [[undefined, standalone], [{ hybrid: true }, hybrid]]) {
+        root.innerHTML = hub.render(compare, { hubTab }, ctx);
+        assert.equal(root.querySelector('[aria-selected="true"]').dataset.hubTab, id);
+        assert.equal(root.querySelector('#ph-' + id).hasAttribute('hidden'), false);
+      }
+    }
+  }
+});
+
+test('hybrid keyboard cycling, comparison and Memento handoffs keep a single focused tab and visible panel', () => {
+  const changes = [];
+  const { root, query, ui, fire, document } = mount(compare, { hybrid: true, onTab: tab => changes.push(tab) });
+  const buttons = root.querySelectorAll('.tabs [role="tab"]');
+  assert.deepEqual(buttons.map(t => t.textContent), ['로드맵', '진척·결정', '결과물 비교', '핀 피드백', '메멘토']);
+  function check(index) {
+    assert.equal(document.activeElement, buttons[index]);
+    assert.equal(ui.hubTab, buttons[index].dataset.hubTab);
+    assert.equal(changes.at(-1), ui.hubTab);
+    for (const [i, item] of buttons.entries()) {
+      assert.equal(item.getAttribute('aria-selected'), String(i === index));
+      assert.equal(item.getAttribute('tabindex'), i === index ? '0' : '-1');
+      assert.equal(query('#' + item.getAttribute('aria-controls')).hidden, i !== index);
+    }
+  }
+  buttons.forEach((button, index) => { fire(button, 'click'); check(index); });
+  for (const [key, index] of [['ArrowRight', 0], ['ArrowLeft', 4], ['Home', 0], ['End', 4], ['ArrowRight', 0]]) {
+    assert.equal(fire(document.activeElement, 'keydown', { key }).defaultPrevented, true);
+    check(index);
+  }
+  fire(buttons[2], 'click');
+  for (const [action, index] of [['수정본에 의견 남기기', 3], ['메멘토 보기', 4]]) {
+    fire(root.querySelectorAll('button').find(el => el.textContent === action), 'click');
+    check(index);
+  }
+  assert.ok(query('#ph-feedback [data-hub-feedback]') && query('#ph-memento [data-lesson-inbox]'));
+});
+
+test('verified Memento sources use actual pin order, project scope and a single delegated route', () => {
+  const paths = [], linkPath = `${compare.route}/r/${old.reportId}/v/2/pin/${shots.pins[1].pinId}`;
+  const card = { projectId: compare.projectId, state: 'verified', symptomKey: '여백', linkPath };
+  const lessons = { items: [card, { ...card, projectId: board.projectId }, { ...card, state: 'candidate' },
+    { ...card, linkStatus: 'invalidated' }, { ...card, linkPath: linkPath.replace(compare.route, board.route) }] };
+  const { root, fire } = mount(compare, { hybrid: true, lessons, delegateRoutes: false, router: { navigate: p => paths.push(p) } });
+  const links = root.querySelectorAll('[data-hub-backlinks] [data-board-path]');
+  assert.equal(links.length, 1);
+  assert.equal(links[0].textContent, '원본 r2 · 핀 2');
+  root.parentElement.addEventListener('click', e => paths.push(e.target.dataset.boardPath));
+  fire(links[0], 'click');
+  assert.deepEqual(paths, [linkPath]);
+});
+
+test('hybrid decisions prefer the newest open question, tag the actual report head, and never write history', () => {
+  const p = structuredClone(board), [d] = p.decisions;
+  const head = p.reports[0].revisions[0];
+  head.payload.blocks = [{ kind: 'compare', decision: d.id }];
+  p.decisions.push({ ...d, id: d.id + 1, decisionRef: shots.pins[0].pinId, question: '새 요청', createdAt: d.createdAt + 1 },
+    { ...d, answered: true }, { ...d, held: { at: 1 }, closed: true }, { ...d, supersededBy: 'timeout_superseded' });
+  const { root, query } = mount(p, { hybrid: true });
+  const articles = root.querySelectorAll('#ph-decisions article');
+  assert.equal(articles[0].querySelector('h3').textContent, '새 요청');
+  assert.equal(articles[0].querySelector('.primary').dataset.endpoint, '/answer');
+  const choice = articles[1].querySelector('.control');
+  assert.deepEqual([choice.dataset.endpoint, choice.dataset.reportId, choice.dataset.expectedReportRev],
+    ['/board/decision', head.reportId, String(head.rev)]);
+  assert.match(query('#ph-decisions').textContent, /막힘[\s\S]*답변 완료[\s\S]*보류[\s\S]*만료·대체됨/);
+  for (const history of articles.slice(2)) assert.equal(history.querySelector('[data-hub-decision]'), null);
+  const past = mount(p, { hybrid: true, reportVersion: p.reports[0].revisions[1] });
+  assert.ok(past.root.querySelectorAll('[data-hub-decision]').every(b => b.hasAttribute('disabled')));
+  assert.equal(past.query('.ph-version button').dataset.boardPath, `${p.route}/r/${head.reportId}/v/${head.rev}`);
+});
+
+test('hybrid compares one report at a time and keeps a historical feedback target read only', () => {
+  const pair = { ...shots, before: { ...shots.before, reportId: board.reports[0].reportId } };
+  const { query } = mount(compare, { hybrid: true, comparison: pair });
+  assert.equal(query('.ph-compare').querySelectorAll('img').length, 1);
+  assert.equal(query('[data-compare="diff"]'), null);
+  const past = mount(compare, { hybrid: true, reportVersion: old });
+  assert.match(past.query('.ph-version').textContent, /읽기 전용[\s\S]*최신 r2으로 이동/);
+  assert.ok(past.query('[data-hub-go="feedback"]').hasAttribute('disabled'));
+  assert.equal(past.query('[data-feedback-compose]'), null);
+  assert.equal(past.query('.ph-compare').querySelectorAll('img').length, 2);
+});
+
+test('live feedback mounts the real composer, keeps detached pins on their original, and sends the exact revision', async t => {
+  const record = compare.feedback[0];
+  const current = { ...record, feedbackId: shots.pins[1].pinId, image: { ...record.image, sha256: 'a'.repeat(64) } };
+  const { hub, query, root, fetches, fire } = mount(compare, { hybrid: true, ui: { hubTab: 'feedback' }, current });
+  // The fixture DOM only parses quoted attribute values; the live receipt uses [role=status].
+  const receipt = query('[data-feedback-view]'), select = receipt.querySelector.bind(receipt);
+  receipt.querySelector = selector => select(selector.replace('[role=status]', '[role="status"]'));
+  const panel = hub.mountFeedback(root, { project: compare, writable: true, token: 'test-only', live: true, current });
+  t.after(() => panel.destroy());
+  assert.ok(query('[data-feedback-compose] [data-review]') && query('[data-send]').disabled);
+  assert.equal(fetches[0].url, `/feedback/${record.feedbackId}.json`);
+  fetches[0].resolve({ ok: true, json: async () => record });
+  await panel.ready;
+  assert.match(query('.fb-view').textContent, /현재판 · 분리됨/);
+  const figures = root.querySelectorAll('.fb-view figure');
+  assert.deepEqual(figures.map(f => f.querySelectorAll('.fb-pin').length), [2, 0]);
+  fire(query('[data-action="resolve"]'), 'click');
+  const action = fetches.at(-1);
+  assert.equal(action.url, '/feedback/action');
+  assert.deepEqual(JSON.parse(action.opts.body), { feedbackId: record.feedbackId, pinId: record.pins[0].pinId,
+    action: 'resolve', expectedRevision: record.revision, projectId: compare.projectId });
+});
+
+test('hostile hybrid content stays text across the header, phases, choices, captures, pin notes and backlinks', () => {
+  const bad = '"><img src=x onerror="bad"><script>bad()</script>';
+  const p = structuredClone(compare);
+  p.name = p.nextAction = p.stageProgress[0].label = p.feedback[0].pins[0].text = bad;
+  p.decisions = [{ ...board.decisions[0], question: bad, options: { A: { text: bad } }, requestId: bad }];
+  const lessons = { items: [{ projectId: p.projectId, state: 'verified', claim: bad,
+    linkPath: `${p.route}/r/${old.reportId}/v/2/pin/${shots.pins[0].pinId}` }] };
+  const { root, query, html } = mount(p, { hybrid: true, lessons, comparison: { ...shots, after: { ...shots.after, theme: bad } } });
+  for (const selector of ['.detail', '.phase', '[data-hub-decision]', '.ph-frames', '[data-hub-feedback]', '[data-hub-backlinks]']) {
+    assert.ok(query(selector).textContent.includes(bad), selector);
+  }
+  assert.equal(root.querySelectorAll('script, [onerror], [style]').length, 0);
+  assert.doesNotMatch(html, /[✓↗]/);
 });
 
 test('mobile projects disclosure reaches all six projects and delegates exact canonical links', () => {
