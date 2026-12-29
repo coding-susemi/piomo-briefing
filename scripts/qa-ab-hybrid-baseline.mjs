@@ -333,18 +333,37 @@ function sanitizeSessionName(name) {
   return `<redacted-session:${sha256(Buffer.from(name, 'utf8')).slice(0, 12)}>`;
 }
 
+const SESSION_ENTRY_FORBIDDEN_RE = /[\s\u0000-\u001f\u007f-\u009f]/;
+const FATAL_STDERR_RE = /\b(?:fatal|panic|error|exception|unhandled|traceback|segfault|abort(?:ed)?|crash(?:ed)?|failed|failure|cannot\s+connect|connection\s+refused|daemon\s+(?:died|exited|unavailable|stopped)|econnrefused|econnreset|enoent|eperm|eacces|etimedout|err_[a-z0-9_]+|sig(?:kill|segv|abrt|bus))\b/i;
+
 // Strict fail-closed validation of `agent-browser session list --json`.
-// Never coerces missing/invalid `data.sessions` to `[]`; verifies exitCode===0, valid JSON,
-// `success===true`, `Array.isArray(parsed.data.sessions)`, non-empty string entries, and complete
-// absence of the entire `omo-ab-before-` prefix.
+// Never coerces missing/invalid `data.sessions` to `[]`; verifies exitCode===0, no fatal stderr,
+// valid JSON, `success===true`, `Array.isArray(parsed.data.sessions)`, well-formed non-blank
+// string entries (no leading/trailing/internal whitespace or control chars), and case-insensitive
+// complete absence of the entire `omo-ab-before-` prefix.
 function validateSessionListTeardown(listRes, { sessionId, prefix = SESSION_PREFIX } = {}) {
   if (!listRes || typeof listRes !== 'object') {
     throw new SessionGuardError('INVALID_RESULT', 'Missing agent-browser session list result');
   }
+  const stderrRaw = typeof listRes.stderr === 'string'
+    ? listRes.stderr
+    : Buffer.isBuffer(listRes.stderr)
+      ? listRes.stderr.toString('utf8')
+      : '';
+  const stderrBytes = Buffer.byteLength(stderrRaw, 'utf8');
+  const stderrNonEmpty = stderrBytes > 0;
+  const stderrTrimmed = stderrRaw.trim();
+
   if (listRes.status !== 0) {
     throw new SessionGuardError(
       'NON_ZERO_EXIT',
-      `agent-browser session list --json exited with status=${listRes.status}`,
+      `agent-browser session list --json exited with status=${listRes.status} (stderrNonEmpty=${stderrNonEmpty}, stderrBytes=${stderrBytes})`,
+    );
+  }
+  if (stderrTrimmed.length > 0 && FATAL_STDERR_RE.test(stderrRaw)) {
+    throw new SessionGuardError(
+      'NON_EMPTY_ERROR_STDERR',
+      `agent-browser session list --json emitted fatal error output on stderr (stderrNonEmpty=${stderrNonEmpty}, stderrBytes=${stderrBytes})`,
     );
   }
   const raw = typeof listRes.stdout === 'string' ? listRes.stdout.trim() : '';
@@ -371,24 +390,42 @@ function validateSessionListTeardown(listRes, { sessionId, prefix = SESSION_PREF
   }
   const sessions = parsed.data.sessions;
   for (let i = 0; i < sessions.length; i++) {
-    if (typeof sessions[i] !== 'string' || sessions[i].length === 0) {
+    const entry = sessions[i];
+    if (typeof entry !== 'string' || entry.length === 0) {
       throw new SessionGuardError('INVALID_SESSION_ENTRY', `Expected parsed.data.sessions[${i}] to be a non-empty string`);
+    }
+    if (entry.trim().length === 0) {
+      throw new SessionGuardError('INVALID_SESSION_ENTRY', `Expected parsed.data.sessions[${i}] to be a non-blank string`);
+    }
+    if (entry !== entry.trim() || SESSION_ENTRY_FORBIDDEN_RE.test(entry)) {
+      throw new SessionGuardError(
+        'INVALID_SESSION_ENTRY',
+        `Malformed session entry at parsed.data.sessions[${i}] (whitespace or control characters rejected)`,
+      );
     }
   }
 
   const sanitizedResponse = {
     exitCode: listRes.status,
     success: true,
+    stderrNonEmpty,
+    stderrBytes,
     data: {
       sessions: sessions.map((s) => sanitizeSessionName(s)),
     },
   };
 
-  const survivingPrefixSessions = sessions.filter((s) => s.startsWith(prefix));
-  const sessionPresent = typeof sessionId === 'string' && sessionId.length > 0 && sessions.includes(sessionId);
-  if (sessionPresent || survivingPrefixSessions.length > 0) {
+  const prefixLower = typeof prefix === 'string' ? prefix.toLowerCase() : '';
+  const sessionIdLower = typeof sessionId === 'string' && sessionId.length > 0 ? sessionId.toLowerCase() : '';
+  const survivingPrefixSessions = prefixLower
+    ? sessions.filter((s) => s.toLowerCase().startsWith(prefixLower))
+    : [];
+  const survivingExactSessions = sessionIdLower
+    ? sessions.filter((s) => s.toLowerCase() === sessionIdLower)
+    : [];
+  if (survivingExactSessions.length > 0 || survivingPrefixSessions.length > 0) {
     const survivingSanitized = [...new Set([
-      ...(sessionPresent ? [sanitizeSessionName(sessionId)] : []),
+      ...survivingExactSessions.map((s) => sanitizeSessionName(s)),
       ...survivingPrefixSessions.map((s) => sanitizeSessionName(s)),
     ])];
     throw new SessionGuardError(
@@ -405,6 +442,8 @@ function validateSessionListTeardown(listRes, { sessionId, prefix = SESSION_PREF
     prefixAbsent: true,
     survivingPrefixSessions: [],
     otherActiveSessionsCount: sessions.length,
+    stderrNonEmpty,
+    stderrBytes,
     sessionListResponse: sanitizedResponse,
   };
 }
@@ -524,10 +563,50 @@ function runSelftestSessionGuard({ print = true } = {}) {
       { sessionId: 'omo-ab-before-current' },
       'INVALID_SESSION_ENTRY',
     ),
+    whitespaceOnlySessionEntry: expectFail(
+      { status: 0, stdout: '{"success":true,"data":{"sessions":["   "]}}', stderr: '' },
+      { sessionId: 'omo-ab-before-current' },
+      'INVALID_SESSION_ENTRY',
+    ),
+    whitespacePaddedPrefixSessionEntry: expectFail(
+      { status: 0, stdout: '{"success":true,"data":{"sessions":[" omo-ab-before-stale "]}}', stderr: '' },
+      { sessionId: 'omo-ab-before-current' },
+      'INVALID_SESSION_ENTRY',
+    ),
+    whitespacePaddedValidSessionEntry: expectFail(
+      { status: 0, stdout: '{"success":true,"data":{"sessions":[" valid "]}}', stderr: '' },
+      { sessionId: 'omo-ab-before-current' },
+      'INVALID_SESSION_ENTRY',
+    ),
+    controlCharSessionEntry: expectFail(
+      { status: 0, stdout: '{"success":true,"data":{"sessions":["a\\nb"]}}', stderr: '' },
+      { sessionId: 'omo-ab-before-current' },
+      'INVALID_SESSION_ENTRY',
+    ),
+    nulControlCharSessionEntry: expectFail(
+      { status: 0, stdout: '{"success":true,"data":{"sessions":["a\\u0000b"]}}', stderr: '' },
+      { sessionId: 'omo-ab-before-current' },
+      'INVALID_SESSION_ENTRY',
+    ),
+    internalSpaceSessionEntry: expectFail(
+      { status: 0, stdout: '{"success":true,"data":{"sessions":["a b"]}}', stderr: '' },
+      { sessionId: 'omo-ab-before-current' },
+      'INVALID_SESSION_ENTRY',
+    ),
     survivingStalePrefix: expectFail(
       { status: 0, stdout: '{"success":true,"data":{"sessions":["unrelated-session","omo-ab-before-stale"]}}', stderr: '' },
       { sessionId: 'omo-ab-before-current' },
       'SURVIVING_BASELINE_SESSION',
+    ),
+    caseVariantSurvivingPrefix: expectFail(
+      { status: 0, stdout: '{"success":true,"data":{"sessions":["OMO-AB-BEFORE-stale"]}}', stderr: '' },
+      { sessionId: 'omo-ab-before-current' },
+      'SURVIVING_BASELINE_SESSION',
+    ),
+    fatalStderr: expectFail(
+      { status: 0, stdout: '{"success":true,"data":{"sessions":[]}}', stderr: 'Error: daemon crashed' },
+      { sessionId: 'omo-ab-before-current' },
+      'NON_EMPTY_ERROR_STDERR',
     ),
   };
 
@@ -539,11 +618,31 @@ function runSelftestSessionGuard({ print = true } = {}) {
     );
     validEmpty = {
       passed: r.ok === true && r.sessionAbsent === true && r.prefixAbsent === true
-        && r.otherActiveSessionsCount === 0 && Array.isArray(r.sessionListResponse?.data?.sessions),
+        && r.otherActiveSessionsCount === 0
+        && r.stderrNonEmpty === false && r.stderrBytes === 0
+        && r.sessionListResponse?.stderrNonEmpty === false && r.sessionListResponse?.stderrBytes === 0
+        && Array.isArray(r.sessionListResponse?.data?.sessions),
       result: r,
     };
   } catch (err) {
     validEmpty = { passed: false, message: err?.message || String(err) };
+  }
+
+  let validWhitespaceStderr;
+  try {
+    const r = validateSessionListTeardown(
+      { status: 0, stdout: '{"success":true,"data":{"sessions":[]}}', stderr: '   \n' },
+      { sessionId: 'omo-ab-before-current' },
+    );
+    validWhitespaceStderr = {
+      passed: r.ok === true && r.sessionAbsent === true && r.prefixAbsent === true
+        && r.otherActiveSessionsCount === 0
+        && r.stderrNonEmpty === true && r.stderrBytes === 4
+        && r.sessionListResponse?.stderrNonEmpty === true && r.sessionListResponse?.stderrBytes === 4,
+      result: r,
+    };
+  } catch (err) {
+    validWhitespaceStderr = { passed: false, message: err?.message || String(err) };
   }
 
   let validOtherOnly;
@@ -555,6 +654,8 @@ function runSelftestSessionGuard({ print = true } = {}) {
     validOtherOnly = {
       passed: r.ok === true && r.sessionAbsent === true && r.prefixAbsent === true
         && r.otherActiveSessionsCount === 1
+        && r.stderrNonEmpty === false && r.stderrBytes === 0
+        && r.sessionListResponse?.stderrNonEmpty === false && r.sessionListResponse?.stderrBytes === 0
         && r.sessionListResponse?.data?.sessions?.[0] === 'unrelated-work',
       result: r,
     };
@@ -562,8 +663,15 @@ function runSelftestSessionGuard({ print = true } = {}) {
     validOtherOnly = { passed: false, message: err?.message || String(err) };
   }
 
-  const ok = Object.values(cases).every((c) => c.rejected) && validEmpty.passed && validOtherOnly.passed;
-  const out = { selftest: 'session-guard', ok, failClosedCases: cases, positiveCases: { validEmpty, validOtherOnly } };
+  const ok = Object.values(cases).every((c) => c.rejected)
+    && !/daemon crashed/i.test(cases.fatalStderr.message || '')
+    && validEmpty.passed && validWhitespaceStderr.passed && validOtherOnly.passed;
+  const out = {
+    selftest: 'session-guard',
+    ok,
+    failClosedCases: cases,
+    positiveCases: { validEmpty, validWhitespaceStderr, validOtherOnly },
+  };
   if (print) {
     console.log(JSON.stringify(out, null, 2));
     if (!ok) process.exitCode = 1;
@@ -1657,6 +1765,8 @@ async function main() {
       prefixAbsent: sessionCheck.prefixAbsent,
       survivingPrefixSessions: sessionCheck.survivingPrefixSessions,
       otherActiveSessionsCount: sessionCheck.otherActiveSessionsCount,
+      stderrNonEmpty: sessionCheck.stderrNonEmpty,
+      stderrBytes: sessionCheck.stderrBytes,
       sessionListResponse: sessionCheck.sessionListResponse,
       serverClosed,
       tempDirRemoved,
