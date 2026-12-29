@@ -999,6 +999,7 @@ test('rail with officeHidden=false: home first, then every destination, a spacer
   const S = load().BriefShell;
   const st = base(S);
   const html = S.rail({ ...fixture(), flags: { officeHidden: false } }, st);
+  assert.deepEqual(all(html, /data-key="([^"]+)"/g), ['home', 'conv', 'inbox', 'plans', 'office', 'memento', 'archive', 'profiles', 'settings']);
   assert.equal(all(marks(html), /class="sh-ri"[^>]*>([^<]*)</g).join(' '),
     '[house] [message-square] [inbox] [list-todo] [layout-grid] [lightbulb] [archive] [users] [settings]');
   assert.equal((html.match(/class="ic ic-rail"/g) || []).length, 8, 'rail-sized icons');
@@ -1013,6 +1014,61 @@ test('rail with officeHidden=false: home first, then every destination, a spacer
   assert.match(html, /<span class="sh-n" aria-hidden="true">4<\/span>/);
   assert.match(html, /class="sh-rb on" data-sh="view" data-key="conv"/);
   assert.equal((html.match(/<button /g) || []).length, 9, 'every destination, no rail toggle or second panel');
+});
+
+test('hybrid rail: pinned Profiles, direct project links, and only the applied profile in the footer', () => {
+  const { BriefShell: S } = load({ location: { protocol: 'https:' } },
+    ['src/page/icons.js', 'src/page/view.js', 'src/page/board-router.js', 'src/page/shell.js']);
+  const rows = [1, 2, 3, 4].map(i => ({ projectId: `prj_0000000${i}-1111-4111-8111-111111111111`, name: `P${i} ${HOSTILE}` }));
+  const model = { ...fixture(), projectModel: { rows } };
+  const st = { ...base(S), projectBoard: true, view: 'project', projectId: rows[1].projectId,
+    profilesState: { shown: 'draft', view: { activeProfile: { key: 'live' },
+      profiles: [{ key: 'live', name: '실제 ' + HOSTILE }, { key: 'draft', name: '미리보기' }] } } };
+  const html = S.rail(model, st);
+  const [primary, global] = html.split('id="sh-global"');
+  assert.deepEqual(all(primary, /data-sh="view" data-key="([^"]+)"/g), ['home', 'profiles']);
+  assert.match(primary, /#brand-omo-cat[\s\S]*PiOMO[\s\S]*<small>상황판<\/small>/);
+  assert.match(primary, /data-sh="theme"/);
+  assert.doesNotMatch(html, /data-key="office"|data-sh="toggleOffice"|미리보기|<img | style=/);
+  for (const label of ['전체 로드맵', '메멘토', '설정', '대화', '수신함', '보관함', '프로젝트', '실제 ' + esc(HOSTILE)]) {
+    assert.ok(global.includes(label), label);
+  }
+  assert.deepEqual(all(global, /data-board-path="([^"]+)"/g), rows.map(r => '/p/' + r.projectId));
+  assert.deepEqual(all(global, /class="emblem (e\d)"/g), ['e0', 'e1', 'e2', 'e3']);
+  assert.deepEqual(all(global, /<a href="([^"]+)"[^>]*aria-current="page"/g), ['/p/' + st.projectId]);
+  assert.ok(global.includes(esc(rows[0].name)));
+  const settings = S.side(model, { ...st, view: 'settings' });
+  assert.doesNotMatch(settings, /data-key="profiles"|프로필·에이전트/);
+  assert.match(settings, /data-sh="toggleOffice"/);
+  assert.match(S.rail(model, S.reduce(st, { type: 'toggleOffice' })), /data-key="office"/);
+  for (const view of ['home', 'project']) {
+    const tabs = S.tabs(model, { ...st, view });
+    assert.match(tabs, /aria-label="화면 모드"/);
+    assert.doesNotMatch(tabs, /data-tab=|sh-topen/);
+  }
+});
+
+test('hybrid preferences: only ab-hybrid-v1 survives storage, and a corrupt v2 record keeps Profiles safe to reach', () => {
+  const store = { getItem(key) { return this[key] ?? null; }, setItem(key, value) { this[key] = value; } };
+  const S = load({ localStorage: store }).BriefShell;
+  const restore = () => S.reduce(null, { type: 'load', json: S.restore() });
+  for (const uiGen of [undefined, null, 'legacy', 'ab-hybrid-v1']) {
+    store[S.KEY_V2] = JSON.stringify({ uiGen, menuOpen: true });
+    const st = restore();
+    assert.equal(st.uiGen, uiGen === 'ab-hybrid-v1' ? uiGen : undefined);
+    assert.equal(st.menuOpen, false);
+    S.persist(undefined, { ...st, menuOpen: true });
+    const written = JSON.parse(S.restore());
+    assert.equal('menuOpen' in written, false);
+    assert.equal('uiGen' in written, uiGen === 'ab-hybrid-v1');
+    assert.equal(written.uiGen, st.uiGen);
+  }
+  store[S.KEY_V2] = '{"showOffice":true,';
+  const recovered = restore();
+  assert.deepEqual([recovered.prefsError, recovered.officeHidden, recovered.showOffice], ['corrupt', true, false]);
+  const rail = S.rail(fixture(), { ...recovered, projectBoard: true });
+  assert.deepEqual(all(rail, /data-sh="view" data-key="([^"]+)"/g).slice(0, 2), ['home', 'profiles']);
+  assert.doesNotMatch(rail, /data-key="office"/);
 });
 
 test('hidden Office uses Home without overwriting the saved destination on unrelated writes', () => {
@@ -1430,10 +1486,13 @@ test('sideFrame is rendered once from state alone; sync keeps its title, chips, 
   const sk = S.skeleton(st);
   assert.deepEqual(all(sk, / id="([^"]+)"/g), ['rail', 'edge', 'side', 'sh-q', 'tabs', 'main']);
   assert.equal((sk.match(/<aside/g) || []).length, 1, 'one sidebar column, no second panel');
-  assert.match(sk, /^<div class="sh-shell" data-shell data-side="open" data-peek="false" data-view="conv" style="--sw:300px">/);
+  assert.match(sk, /^<div class="sh-shell" data-shell data-side="open" data-peek="false" data-view="conv">/);
+  assert.doesNotMatch(sk, / style=/, 'width is applied by sync, not inline markup');
 
   const root = new El({ class: 'sh-shell' });
   root.ownerDocument = { activeElement: null };
+  S.sync(root, st);
+  assert.equal(root.style.props['--sw'], '300px', 'the initial restored width is applied before rendering the regions');
   const title = new El({ 'data-sh-part': 'title' }, root);
   const input = new El({ 'data-sh': 'search', value: 'stale' }, root);
   const rz = new El({ 'data-sh': 'rz' }, root);

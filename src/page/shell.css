@@ -79,6 +79,54 @@
 .sh-rb:hover .sh-tip, .sh-rb:focus-visible .sh-tip { display: block; }
 .sh-rsp { flex: 1; }
 
+/* Project Board: one persistent workspace rail. The same width positions a contextual peek. */
+.sh-projects { --sh-rail-w: var(--rail); }
+.sh-rail-hybrid {
+  align-items: stretch; gap: var(--sp-1); padding: var(--sp-4); border-right: 1px solid var(--b-edge);
+  background: var(--b-side); color: var(--b-ink); font-size: var(--body);
+}
+.sh-brand {
+  display: flex; flex: none; align-items: center; gap: var(--sp-2); min-height: var(--hit); margin-bottom: var(--sp-2);
+  white-space: nowrap; font-size: var(--fs-xl);
+}
+.sh-brand .ic-brand { width: var(--sp-8); height: var(--sp-8); color: var(--b-accent); }
+.sh-brand small, .sh-profile small, .sh-project-list h2 { font-size: var(--small); color: var(--b-dim); }
+.sh-rail-hybrid :is(button, .sh-proj-link) {
+  display: flex; flex: none; align-items: center; gap: var(--sp-3); min-width: var(--hit); min-height: var(--hit);
+  width: 100%; height: auto; padding: var(--sp-2) var(--sp-3); border: 0; border-radius: var(--r-md);
+  font: inherit; text-align: left; line-height: var(--lh); color: inherit; background: none; text-decoration: none; cursor: pointer;
+}
+.sh-rail-hybrid .sh-rb::before { content: none; }
+.sh-rail-hybrid .sh-n { position: static; order: 1; margin-left: auto; background: var(--warm); box-shadow: none; }
+.sh-rail-hybrid .sh-mode { border: 1px solid var(--b-line); gap: var(--sp-1); }
+.sh-rail-hybrid .sh-menu { display: none; }
+#sh-global { display: flex; flex: 1; flex-direction: column; gap: var(--sp-3); overflow-y: auto; scrollbar-width: thin; }
+.sh-destinations { display: grid; flex: none; }
+.sh-project-list, .sh-profile { border-top: 1px solid var(--b-edge); padding-top: var(--sp-3); }
+.sh-project-list { min-height: calc(2 * var(--hit)); overflow-y: auto; scrollbar-width: thin; }
+.sh-project-list h2 { margin: 0 var(--sp-3) var(--sp-1); }
+.sh-rail-hybrid .sh-proj-link { padding-inline: var(--sp-2); font-size: var(--small); overflow-wrap: anywhere; }
+.sh-proj-link .emblem {
+  display: inline-grid; place-items: center; flex: none; width: var(--ctl-h); height: var(--ctl-h); border-radius: var(--r-md);
+}
+.sh-proj-link .e0 { color: var(--purple); background: var(--lilac); }
+.sh-proj-link .e1 { color: var(--aqua); background: var(--sea); }
+.sh-proj-link .e2 { color: var(--amber); background: var(--sand); }
+.sh-proj-link .e3 { color: var(--blue); background: var(--ice); }
+.sh-profile { display: grid; flex: none; gap: var(--sp-1); margin-top: auto; padding-inline: var(--sp-3); overflow-wrap: anywhere; }
+.sh-rail-hybrid :is(button, .sh-proj-link):hover { background: var(--b-hover); }
+.sh-rail-hybrid :is(.sh-rb.on, [aria-current="page"], [aria-expanded="true"]) {
+  color: var(--b-accent); background: var(--b-tint); box-shadow: none; font-weight: var(--fw-semibold);
+}
+.sh-rail-hybrid :is(button, .sh-proj-link):active { background: var(--press); }
+.sh-rail-hybrid :is(button, .sh-proj-link):focus-visible { outline: 2px solid var(--b-accent); outline-offset: 2px; }
+#sh-global :focus-visible { outline-offset: -2px; }
+.sh-projects:is([data-view="home"], [data-view="project"]) .sh-tabs,
+.sh-projects:is([data-view="home"], [data-view="project"], [data-view="plans"], [data-view="memento"]) :is(.sh-side, .sh-edge, .sh-topen) { display: none; }
+.sh-projects :is(.sh-set .sh-chip, .sh-set .alarm-sound, .sh-ib, .sh-topen, .sh-tadd) {
+  min-width: var(--hit); min-height: var(--hit);
+}
+
 /* left-edge hover zone (closed sidebar only) */
 .sh-edge { display: none; position: absolute; z-index: 4; top: 0; bottom: 0; left: var(--sh-rail-w); width: var(--sh-edge-w); }
 .sh-shell[data-side="closed"] > .sh-edge { display: block; }
@@ -348,6 +396,25 @@ button.sh-tg:hover { background: var(--hov); color: var(--tx); }
   .sh-shell .sh-topen { display: grid; }
   /* the open overlay covers », which would close it there: hidden, and out of the tab order, until the overlay shuts */
   .sh-shell[data-peek="true"] .sh-topen { visibility: hidden; }
+  /* Keep Home and Profiles in the first row; the contextual overlay occupies only the content track. */
+  .sh-shell.sh-projects { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
+  .sh-projects .sh-wrap { grid-area: 2 / 1; min-height: 0; }
+  .sh-projects[data-side][data-peek] > .sh-side {
+    grid-area: 2 / 1; left: 0; top: 0; bottom: 0; width: min(var(--sw), calc(100% - var(--sp-6)));
+  }
+  .sh-rail-hybrid {
+    flex-flow: row wrap; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-2);
+    width: 100%; max-height: 75dvh; border: 0; border-bottom: 1px solid var(--b-edge);
+  }
+  .sh-rail-hybrid :is(.sh-brand, .sh-mode span), .sh-rail-hybrid > .sh-rb .sh-ri,
+  .sh-menu[aria-expanded="false"] + #sh-global { display: none; }
+  .sh-rail-hybrid > button[data-sh] { display: flex; justify-content: center; width: auto; padding: var(--sp-1); }
+  .sh-rail-hybrid > button[data-key="profiles"] { flex: 1; min-width: max-content; padding-inline: 0; }
+  /* Reserve the longer of 라이트 and 다크 so changing theme cannot shift the adjacent buttons. */
+  .sh-rail-hybrid > button.sh-mode { width: calc(3em + var(--sp-3)); }
+  #sh-global { flex: 0 0 100%; max-height: calc(75dvh - var(--hit) - var(--sp-6) - 1px); }
+  .sh-destinations { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sh-destinations .sh-rb { padding-inline: var(--sp-2); gap: var(--sp-2); }
 }
 /* phone (visual-qa D1): every shell control is a 44 px target (tokens.css --hit) with 8 px between neighbours. */
 @media (max-width: 599px) {

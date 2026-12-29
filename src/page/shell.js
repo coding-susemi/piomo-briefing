@@ -44,12 +44,13 @@
  *     items carry 다시 열기 (data-act="ans-reopen"). page.js handles those clicks.
  *   g.BriefShell.restore(storage?) / persist(storage?, st): v2 preferences, with read-only v1 fallback; never throw
  * Stored (C-UI): {sideOpen, sideWidth, view, filter, favs[], tabs[], pinned[], active, sub:{sid:key}, seen:{sid:ms},
- *   absent:{sid:firstMissingAt}}. peek, search, expanded rows/sections, the inbox sub-tab and prefsError stay in memory.
+ *   absent:{sid:firstMissingAt},uiGen?}. peek, menuOpen, search, expanded rows/sections, the inbox sub-tab and prefsError stay in memory.
  * tabOf and the legend mirror view.js, which does not export them (test/shell.test.mjs checks both against view.js). */
 (function (g) {
   'use strict';
 
   var KEY = 'omo-briefing.ui.v1';
+  var UI_GEN = 'ab-hybrid-v1';
   var KEY_V2 = 'omo-briefing.ui.v2';
   var MIN_W = 200;
   var MAX_W = 480;
@@ -156,7 +157,7 @@
       sideOpen: true, sideWidth: DEF_W, view: 'conv', filter: 'all', favs: [], tabs: [], pinned: [], active: null,
       theme: 'system', showOffice: false, officeHidden: true, storedOfficeView: false,
       sub: map(), seen: map(), absent: map(), shown: map(), follow: map(), members: null, groups: null, awaitingMembers: false,
-      peek: false, search: '', exp: map(), box: 'wait', prefsError: ''
+      peek: false, menuOpen: false, search: '', exp: map(), box: 'wait', prefsError: ''
     };
   }
   function patched(st, p) {
@@ -395,6 +396,7 @@
       if (typeof raw.sideWidth === 'number' && isFinite(raw.sideWidth)) st.sideWidth = clampW(raw.sideWidth);
       if (VIEWS.indexOf(raw.view) >= 0) st.view = raw.view;
       if (raw.theme === 'dark' || raw.theme === 'light') st.theme = raw.theme;
+      if (raw.uiGen === UI_GEN) st.uiGen = UI_GEN;
       st.showOffice = raw.showOffice === true;
       if (keys(FILTERS).indexOf(raw.filter) >= 0) st.filter = raw.filter;
       var legacyId = function (v) { return okId(v) && !isWindow(v); };
@@ -442,8 +444,12 @@
       case 'toggleOffice':
         return st.officeHidden ? patched(st, { showOffice: !st.showOffice }) : st;
       case 'officeRoute':
-        return officePreference(patched(st, { view: 'office', active: null, peek: false }), a.flags);
+        return officePreference(patched(st, { view: 'office', active: null, peek: false, menuOpen: false }), a.flags);
+      case 'toggleMenu':
+        return st.projectBoard === true ? patched(st, { menuOpen: !st.menuOpen, peek: false }) : st;
       case 'toggleSide':
+        if (st.projectBoard && fullPage(st)) return st;
+        if (st.menuOpen) st = patched(st, { menuOpen: false });
         return a.narrow === true ? patched(st, { peek: !st.peek }) : patched(st, { sideOpen: !st.sideOpen, peek: false });
       case 'peek':
         return st.sideOpen ? st : patched(st, { peek: true });
@@ -453,12 +459,12 @@
         return typeof a.px === 'number' && isFinite(a.px) ? patched(st, { sideWidth: clampW(a.px) }) : st;
       case 'view': {
         if (VIEWS.indexOf(a.key) < 0) return st;
-        var p = { view: a.key, storedOfficeView: a.key === 'office' || (a.key === 'settings' && st.storedOfficeView) };
+        var p = { view: a.key, menuOpen: false, storedOfficeView: a.key === 'office' || (a.key === 'settings' && st.storedOfficeView) };
         if (a.key === 'office' && st.officeHidden && !st.showOffice) p.view = 'home';
         // 홈 is the overview: leave the open conversation (its tab stays) so the main pane shows the home list.
         if (p.view === 'home') p.active = null;
         if (keys(BOXES).indexOf(a.box) >= 0) p.box = a.box;
-        if (a.narrow === true) p.peek = true;
+        if (a.narrow === true) p.peek = !st.projectBoard || !fullPage(st, p.view);
         else { p.sideOpen = true; p.peek = false; }
         return patched(st, p);
       }
@@ -500,6 +506,7 @@
     return JSON.stringify({
       sideOpen: st.sideOpen, sideWidth: st.sideWidth, view: st.storedOfficeView ? 'office' : st.view, filter: st.filter, favs: st.favs, tabs: st.tabs,
       theme: st.theme === 'system' ? undefined : st.theme, showOffice: st.showOffice || undefined,
+      uiGen: st.uiGen === UI_GEN ? UI_GEN : undefined,
       pinned: st.pinned, active: st.active, sub: st.sub, seen: st.seen, absent: st.absent,
       tabSchema: 2, shown: st.shown, follow: st.follow
     });
@@ -843,9 +850,7 @@
   }
   function settingsView(st) {
     var alarm = g.BriefAlarm;
-    return '<div class="sh-set">' + (st.projectBoard ? '<p class="sh-seth">관리</p><div class="sh-setr">' +
-      '<button type="button" class="sh-chip" data-sh="view" data-key="profiles">프로필·에이전트</button></div>' : '') +
-      '<p class="sh-seth">화면 모드</p>' + themes(st) +
+    return '<div class="sh-set"><p class="sh-seth">화면 모드</p>' + themes(st) +
       (st.officeHidden ? '<p class="sh-seth">탐색 메뉴</p><p class="sh-setr"><button type="button" class="sh-chip' +
         (st.showOffice ? ' on' : '') + '" data-sh="toggleOffice" aria-pressed="' + st.showOffice + '">사무실 표시</button></p>' : '') +
       '<p class="sh-seth">' + ic('bell') + ' 알림 소리</p><p class="sh-setr">' +
@@ -876,23 +881,59 @@
     return convView(c, st);
   }
 
+  function projectLinks(model, st) {
+    var rows = g.BriefView?.projectRows(model, st) || [];
+    var icons = ['message-square', 'target', 'layout-grid', 'refresh-cw'];
+    return rows.map(function (row, i) {
+      var route = g.BriefBoardRouter.parseBoardRoute('/p/' + str(row?.projectId));
+      if (route?.kind !== 'project') return '';
+      var current = st.view === 'project' && route.projectId === st.projectId;
+      var index = i % icons.length;
+      return '<a href="' + esc(g.BriefBoardRouter.pathOf(route)) + '" data-board-path="' + esc(g.BriefBoardRouter.formatBoardRoute(route)) +
+        '" class="sh-proj-link"' + (current ? ' aria-current="page"' : '') + '><span class="emblem e' + index + '" aria-hidden="true">' +
+        ic(icons[index], 'ic-md') + '</span><span>' + esc(row.name || route.projectId) + '</span></a>';
+    }).join('');
+  }
+  function profileFooter(st) {
+    var view = st.profilesState?.view;
+    var active = view?.activeProfile;
+    var profile = arr(view?.profiles).find(function (p) { return p && p.key === active?.key; });
+    var name = profile?.name || active?.name || active?.key || (view ? '선택 없음' : '프로필에서 확인');
+    return '<footer class="sh-profile"><small>현재 프로필</small><strong>' + esc(name) + '</strong></footer>';
+  }
+  function workspaceRail(model, st, buttons) {
+    var dark = st.theme === 'dark' || st.theme === 'system' && g.matchMedia?.('(prefers-color-scheme: dark)').matches;
+    var mode = dark ? '라이트' : '다크';
+    return '<div class="sh-brand">' + (g.BriefIcons ? g.BriefIcons.brand('ic-brand') : '') + '<strong>PiOMO</strong><small>상황판</small></div>' +
+      buttons.home + buttons.profiles +
+      '<button type="button" class="sh-mode" data-sh="theme" data-key="' + (dark ? 'light' : 'dark') + '" aria-label="' +
+      mode + ' 모드로 전환">' + mode + '<span> 모드</span></button>' +
+      '<button type="button" class="sh-menu" data-sh="toggleMenu" aria-controls="sh-global" aria-expanded="' + (st.menuOpen === true) +
+      '">' + (st.menuOpen ? '닫기' : '메뉴') + '</button>' +
+      '<div id="sh-global"><div class="sh-destinations">' + buttons.plans + buttons.memento + buttons.settings +
+      buttons.conv + buttons.inbox + buttons.archive + (buttons.office || '') + '</div>' +
+      '<section class="sh-project-list"><h2>프로젝트</h2>' + projectLinks(model, st) + '</section>' + profileFooter(st) + '</div>';
+  }
   function rail(model, st) {
-    var n = badge(model, st);
-    // the tooltip is the label word for word; a count lives in the badge and in the spoken name only
-    var btn = function (key, icon, label, on, extra, spoken) {
+    var n = badge(model, st), hybrid = st.projectBoard === true;
+    var buttons = map();
+    function button(key, icon, label) {
+      var on = st.view === key;
+      var extra = key === 'inbox' && n ? '<span class="sh-n" aria-hidden="true">' + (n > 99 ? '99+' : n) + '</span>' : '';
+      var spoken = extra ? label + ' 기다리는 것 ' + n + '개' : label;
       return '<button type="button" class="sh-rb' + (on ? ' on' : '') + '" data-sh="view" data-key="' + key + '"' +
-        ' aria-label="' + esc(spoken || label) + '" aria-pressed="' + on + '"><span class="sh-ri" aria-hidden="true">' +
-        ic(icon, on ? 'ic-rail ic-sel' : 'ic-rail') + '</span>' + (extra || '') + '<span class="sh-tip" aria-hidden="true">' + esc(label) + '</span></button>';
-    };
-    var html = '';
+        ' aria-label="' + esc(spoken) + '" aria-pressed="' + on + '"><span class="sh-ri" aria-hidden="true">' +
+        ic(icon, on ? 'ic-rail ic-sel' : 'ic-rail') + '</span>' + extra + '<span class="' +
+        (hybrid ? 'sh-label' : 'sh-tip') + '" aria-hidden="true">' + esc(label) + '</span></button>';
+    }
     RAIL.forEach(function (r) {
-      if (st.projectBoard && r[0] === 'profiles') return;
       if (r[0] === 'office' && !st.showOffice && !(model && model.flags && model.flags.officeHidden === false)) return;
-      var count = r[0] === 'inbox' && n ? '<span class="sh-n" aria-hidden="true">' + (n > 99 ? '99+' : n) + '</span>' : '';
-      html += btn(r[0], r[1], r[2], st.view === r[0], count, count ? r[2] + ' 기다리는 것 ' + n + '개' : '');
+      var label = hybrid && r[0] === 'plans' ? '전체 로드맵' : hybrid && r[0] === 'archive' ? '보관함' : r[2];
+      buttons[r[0]] = button(r[0], r[1], label);
     });
-    return html + '<span class="sh-rsp" aria-hidden="true"></span>' +
-      btn('settings', 'settings', st.projectBoard ? '관리 · 설정' : '설정', st.view === 'settings' || st.projectBoard && st.view === 'profiles');
+    buttons.settings = button('settings', 'settings', '설정');
+    if (hybrid) return workspaceRail(model, st, buttons);
+    return RAIL.map(function (r) { return buttons[r[0]]; }).join('') + '<span class="sh-rsp" aria-hidden="true"></span>' + buttons.settings;
   }
 
   function tabs(model, st) {
@@ -927,13 +968,20 @@
   }
   function width(st) { return typeof st.sideWidth === 'number' && isFinite(st.sideWidth) ? clampW(st.sideWidth) : DEF_W; }
   function viewOf(st) { return st.projectBoard && st.view === 'project' ? 'project' : VIEWS.indexOf(st.view) >= 0 ? st.view : 'conv'; }
+  function fullPage(st, view = viewOf(st)) {
+    return st.projectBoard === true ? ['home', 'project', 'plans', 'memento'].includes(view) : view === 'plans' && Boolean(g.BriefRoadmapIndex);
+  }
+  function panelState(st) {
+    var single = fullPage(st);
+    return { side: single || st.sideOpen === false ? 'closed' : 'open', peek: !single && st.peek === true };
+  }
 
   function sideFrame(state) {
     var st = obj(state) || defaults();
     var hint = searchHint(viewOf(st));
     return '<div class="sh-rz" data-sh="rz" role="separator" tabindex="0" aria-orientation="vertical" aria-label="사이드바 너비" aria-valuemin="' + MIN_W +
       '" aria-valuemax="' + MAX_W + '" aria-valuenow="' + width(st) + '" title="끌거나 왼쪽·오른쪽 화살표로 너비 조절"></div>' +
-      '<div class="sh-head"><span class="sh-title" data-sh-part="title">' + VIEW_TITLE[viewOf(st)] + '</span>' +
+      '<div class="sh-head"><span class="sh-title" data-sh-part="title">' + (viewOf(st) === 'project' ? '프로젝트' : VIEW_TITLE[viewOf(st)]) + '</span>' +
       '<button type="button" class="sh-ib" data-sh="toggleSide" title="사이드바 닫기 (Ctrl+\\)" aria-label="사이드바 닫기">' + ic('panel-left-close', 'ic-md') + '</button></div>' +
       '<button type="button" class="sh-back" data-sh="view" data-key="conv">' + ic('arrow-left') + ' 사이드바로 돌아가기</button>' +
       '<label class="sh-qlbl" for="sh-q">검색</label>' +
@@ -945,9 +993,10 @@
 
   function skeleton(state) {
     var st = obj(state) || defaults();
-    return '<div class="sh-shell" data-shell data-side="' + (st.sideOpen === false ? 'closed' : 'open') + '" data-peek="' + (st.peek === true) +
-      '" data-view="' + viewOf(st) + '" style="--sw:' + width(st) + 'px">' +
-      '<nav id="rail" class="sh-rail" aria-label="상황판 메뉴"></nav><div id="edge" class="sh-edge" aria-hidden="true"></div>' +
+    var panel = panelState(st), hybrid = st.projectBoard === true;
+    return '<div class="sh-shell' + (hybrid ? ' sh-projects' : '') + '" data-shell data-side="' + panel.side + '" data-peek="' + panel.peek +
+      '" data-view="' + viewOf(st) + '">' +
+      '<nav id="rail" class="sh-rail' + (hybrid ? ' sh-rail-hybrid' : '') + '" aria-label="상황판 메뉴"></nav><div id="edge" class="sh-edge" aria-hidden="true"></div>' +
       '<aside id="side" class="sh-side" aria-label="사이드바">' + sideFrame(st) + '</aside>' +
       '<div class="sh-wrap"><div id="tabs" class="sh-tabs"></div><main id="main" class="sh-main"></main></div></div>';
   }
@@ -978,15 +1027,15 @@
 
   function sync(root, st) {
     if (!root || typeof root.setAttribute !== 'function') return;
-    if (st.projectBoard) root.classList.add('sh-projects');
-    else root.classList.remove('sh-projects');
+    var rail = root.querySelector('.sh-rail');
+    var mark = st.projectBoard === true ? 'add' : 'remove';
+    root.classList[mark]('sh-projects');
+    if (rail) rail.classList[mark]('sh-rail-hybrid');
     var page = root.ownerDocument && root.ownerDocument.documentElement;
     if (page && page.setAttribute) page.setAttribute('data-theme', st.theme || 'system');
     var view = viewOf(st);
     var side0 = root.getAttribute('data-side'), peek0 = root.getAttribute('data-peek');
-    var catalogue = view === 'plans' && Boolean(g.BriefRoadmapIndex) ||
-      st.projectBoard && (view === 'project' || view === 'home' || view === 'memento');
-    var side = catalogue || st.sideOpen === false ? 'closed' : 'open', peek = !catalogue && st.peek === true ? 'true' : 'false';
+    var panel = panelState(st), side = panel.side, peek = String(panel.peek);
     root.setAttribute('data-side', side);
     root.setAttribute('data-peek', peek);
     root.setAttribute('data-view', view);
@@ -1028,7 +1077,7 @@
   // above the overlay) takes Escape first; a key another handler took, a modified key or an IME composition's is left.
   function dismissKey(e, root, doc, narrow) {
     if (!e || e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return false;
-    if (!narrow || root.getAttribute('data-peek') !== 'true') return false;
+    if (!narrow) return false;
     return !(doc && typeof doc.querySelector === 'function' && doc.querySelector('[role="dialog"]'));
   }
 
@@ -1049,6 +1098,7 @@
     var a;
     switch (act) {
       case 'toggleSide': return { type: 'toggleSide', narrow: opt.narrow === true };
+      case 'toggleMenu': return { type: 'toggleMenu' };
       case 'theme': return { type: 'theme', key: el.getAttribute('data-key') };
       case 'toggleOffice': return { type: 'toggleOffice' };
       case 'view':
@@ -1079,10 +1129,12 @@
     var send = function (a) { if (a) h.dispatch(a); };
     var listeners = [];
     var on = function (target, type, fn) { target.addEventListener(type, fn); listeners.push([target, type, fn]); };
+    function menuOpen() { return root.querySelector('[data-sh="toggleMenu"]')?.getAttribute('aria-expanded') === 'true'; }
 
     on(root, 'click', function (e) {
       var el = closest(e.target, '[data-sh]');
       if (el) send(actionOf(el, { narrow: narrow(), now: now() }));
+      else if (closest(e.target, '.sh-proj-link') && menuOpen()) send({ type: 'toggleMenu' });
     });
     on(root, 'dblclick', function (e) {
       if (closest(e.target, '[data-sh="close"]')) return;
@@ -1129,8 +1181,11 @@
       var a = keyAction(e);
       if (a) { a.narrow = narrow(); send(a); return; }
       if (!dismissKey(e, root, doc, narrow())) return;
+      var menu = menuOpen();
+      if (!menu && root.getAttribute('data-peek') !== 'true') return;
       if (typeof e.preventDefault === 'function') e.preventDefault();
-      send({ type: 'unpeek' });
+      send({ type: menu ? 'toggleMenu' : 'unpeek' });
+      if (menu) root.querySelector('[data-sh="toggleMenu"]').focus({ preventScroll: true });
     });
     // a resize or rotation across 900 px turns the open overlay into the docked sidebar and back: the cover follows
     var mq = typeof g.matchMedia === 'function' ? g.matchMedia(NARROW) : null;
