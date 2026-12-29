@@ -25,8 +25,10 @@
         !(page.state.model.roadmapCatalogue && /^rm[a-f0-9]{12}$/.test(id))) return;
       if (push) {
         ui.catalogueReturn = { id: id, search: search, scroll: main.scrollTop };
-        g.history.replaceState(Object.assign({}, g.history.state, { briefingCatalogue: true, roadmap: null }), '');
-        g.history.pushState(Object.assign({}, g.history.state, { briefingCatalogue: true, roadmap: id }), '');
+        var entry = Object.assign({}, g.history.state, { briefingCatalogue: true, roadmap: null });
+        delete entry.briefingBoard;
+        g.history.replaceState(entry, '');
+        g.history.pushState(Object.assign({}, entry, { roadmap: id }), '');
       }
       ui.catalogueSelected = id; ui.roadmapSubView = 'detail:' + id; refresh(); main.scrollTop = 0; heading();
     }
@@ -82,11 +84,15 @@
         ev.preventDefault(); open(options[ui.catalogueActive].getAttribute('data-id'), true, true);
       }
     });
-    g.addEventListener('popstate', function (ev) {
+    function catalogueHistory(ev) {
       ui = page.state.ui;
-      if (!ev.state || !ev.state.briefingCatalogue || ui.view !== 'plans') return;
+      if (!ev.state || !ev.state.briefingCatalogue) return;
+      if (ui.view !== 'plans' && !g.BriefBoardRouter) return;
+      ui.view = 'plans';
       if (ev.state.roadmap) open(ev.state.roadmap, false, false); else restore();
-    });
+    }
+    if (g.BriefBoardRouter) g.BriefBoardRouter.registerCatalogue(catalogueHistory);
+    else g.addEventListener('popstate', catalogueHistory);
   }
   g.BriefRoadmapNavigation = { bind: bind };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
