@@ -125,6 +125,82 @@ test('all six status ranks order strictly from 내 답 필요 through 완료·�
   assert.deepEqual(rows[5].flags, { needsAnswer: false, blocked: false, review: false, active: false, stale: false });
 });
 
+const timeout = Object.freeze({
+  id: 1995, sessionId: 'lead', question: '#1995', source: 'question-timeout',
+  blocks: false, requestId: 'req-1', createdAt: NOW - 48_218_000,
+});
+const newer = { id: 1996, sessionId: 'lead', question: '#1996', source: 'brief', createdAt: NOW };
+const lead = { id: 'lead', projectId: pid(1), status: 'in_progress', lastActivityAt: NOW, next: 'obsolete' };
+const reported = { lastBriefAt: NOW, chips: ['오류 있음'], meta: { errors: { 'server:sse': 'transient' } } };
+
+test('a done session with a transient SSE error keeps #1995 in history and promotes #1996 alone', () => {
+  const input = singleProject({ sessions: [{ ...lead, ...reported, status: 'done', decisions: [timeout, newer] }] });
+  const { rows: [row], details } = buildProjectModel(input);
+  assert.deepEqual([row.reason, row.nextAction, row.statusKey, row.counts.openDecisions], ['#1996', '#1996', 'needs_answer', 1]);
+  assert.deepEqual(details[pid(1)].decisions, [{ ...timeout, supersededBy: 'timeout_superseded' }, newer]);
+});
+
+test('a later reliable brief, independent decision or unblocked completion each clears the last active timeout', () => {
+  for (const [session, decisions] of [
+    [reported, []],
+    [{}, [{ ...newer, answered: true }]],
+    [{ status: 'done' }, [{ ...newer, blocks: true, closed: true, createdAt: timeout.createdAt }]],
+  ]) {
+    const input = singleProject({ sessions: [{ ...lead, ...session, decisions: [timeout] }], decisions });
+    const { rows: [row], details } = buildProjectModel(input);
+    assert.deepEqual([row.counts.openDecisions, row.flags.needsAnswer], [0, false]);
+    assert.notEqual(row.statusKey, 'needs_answer');
+    assert.notEqual(row.reason, '#1995');
+    assert.equal(details[pid(1)].decisions.find((d) => d.id === 1995).supersededBy, 'timeout_superseded');
+  }
+});
+
+test('timeouts stay actionable without independent same-session proof and blocking decisions always win', () => {
+  for (const [name, session, other, original = timeout] of [
+    ['blocking', { status: 'done', ...reported }, newer, { ...timeout, blocks: true }],
+    ['same request', {}, { ...newer, requestId: 'req-1' }],
+    ['equal times', { lastBriefAt: timeout.createdAt }, { ...newer, createdAt: timeout.createdAt }],
+    ['cross session', {}, { ...newer, sessionId: 'peer' }],
+    ['invalid time', {}, { ...newer, createdAt: 'invalid' }],
+    ['missing timeout time', reported, newer, { ...timeout, createdAt: null }],
+    ['read error', { ...reported, readError: 'EIO' }],
+    ['automatic summary', { ...reported, autoSummary: true }],
+    ['no report', { ...reported, chips: ['보고 없음'] }],
+    ['done with live mirror', { status: 'done', openQuestion: { text: 'pending' } }],
+    ['done with live blocker', { status: 'done' }, { ...newer, createdAt: timeout.createdAt, blocks: true }],
+  ]) {
+    const sessions = [{ ...lead, ...session }, { ...lead, ...reported, id: 'peer', status: 'done' }];
+    const decisions = other ? [original, other] : [original];
+    const { rows: [row], details } = buildProjectModel(singleProject({ sessions, decisions }));
+    assert.deepEqual(details[pid(1)].decisions, decisions, name);
+    assert.equal(row.counts.openDecisions, decisions.length, name);
+    assert.equal(row.flags.needsAnswer, true, name);
+    if (original.blocks || !other) assert.equal(row.reason, '#1995', name);
+  }
+});
+
+test('completion never demotes held, closed, answered or non-timeout history', () => {
+  const decisions = ['brief', 'ask', 'plan', 'held', 'unknown'].map((source, id) => ({ ...timeout, id, source }));
+  decisions.push({ ...timeout, held: { at: NOW } }, { ...timeout, id: 20, answered: true }, { ...timeout, id: 21, closed: true });
+  const { rows: [row], details } = buildProjectModel(singleProject({ sessions: [{ ...lead, ...reported, status: 'done', decisions }] }));
+  assert.deepEqual(details[pid(1)].decisions, decisions);
+  assert.equal(row.counts.openDecisions, 5);
+});
+
+test('actionable questions outrank session next and sort by blocking, valid time, numeric ID, then lexical ref', () => {
+  for (const [lower, higher] of [
+    [{ id: 10, createdAt: NOW }, { id: 9, createdAt: NOW - 1, blocks: true }],
+    [{ id: 10, createdAt: 'invalid' }, { id: 9, createdAt: NOW }],
+    [{ id: 10, createdAt: NOW - 1 }, { id: 9, createdAt: new Date(NOW).toISOString() }],
+    [{ id: 9, createdAt: NOW }, { id: 10, createdAt: NOW }],
+    [{ decisionRef: 'b' }, { decisionRef: 'a' }],
+  ]) {
+    const decisions = [{ ...lower, question: 'lower' }, { ...higher, question: 'higher' }];
+    const { rows: [row] } = buildProjectModel(singleProject({ sessions: [{ ...lead, decisions }] }));
+    assert.deepEqual([row.reason, row.nextAction, row.counts.openDecisions], ['higher', 'higher', 2]);
+  }
+});
+
 test('freshness splits 6h staleness, 60s TTL, +61s clock-skew, and IO errors while ignoring file mtime', () => {
   const cases = [
     {
