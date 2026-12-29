@@ -34,36 +34,60 @@ export function normalizeError(entry, fallbackSource) {
   };
 }
 
+function boxMark(value) {
+  if (value === 'x' || value === 'X') return 'x';
+  return value === '~' || value === ' ' ? value : null;
+}
+
 function tasksOfPlan(plan) {
-  if (Array.isArray(plan.tasks)) {
-    return plan.tasks.filter(isObj).map((t) => ({
-      id: str(t.id) || str(t.taskId), mark: t.mark === 'x' || t.mark === '~' ? t.mark : ' ', conflict: t.conflict === true,
-    })).filter((t) => t.id !== '');
+  const rows = plan.tasks ?? plan.rev?.plan?.tasks ?? plan.status?.skeleton?.tasks;
+  const boxes = isObj(plan.status?.boxes) ? plan.status.boxes : null;
+  if (!Array.isArray(rows) && !boxes) return null;
+  const tasks = [];
+  const seen = new Set();
+  for (const t of arr(rows).filter(isObj)) {
+    const id = str(t.id) || str(t.taskId);
+    if (!id) continue;
+    const box = boxes && Object.hasOwn(boxes, id) ? boxMark(boxes[id]) : null;
+    const state = t.state === 'done' ? 'x' : (t.state === 'dropped' || t.state === 'stopped' ? '~' : ' ');
+    tasks.push({ id, mark: box ?? boxMark(t.mark) ?? state, conflict: t.conflict === true });
+    seen.add(id); // Keep duplicate task observations for conflict detection below.
   }
-  if (!isObj(plan.status?.boxes)) return null;
-  return Object.entries(plan.status.boxes).map(([id, mark]) => ({ id, mark: mark === 'x' || mark === '~' ? mark : ' ', conflict: false }));
+  for (const [id, value] of Object.entries(boxes ?? {})) {
+    if (id && !seen.has(id)) tasks.push({ id, mark: boxMark(value) ?? ' ', conflict: false });
+  }
+  return tasks;
 }
 
 export function normalizePlan(raw, index) {
   const plan = isObj(raw) ? raw : {};
   const tasks = tasksOfPlan(plan);
   const errors = [...arr(plan.errors), ...arr(plan.status?.errors)].map((e) => normalizeError(e, 'plan')).filter(Boolean);
-  const coverage = tasks !== null && plan.coverage !== false && plan.incomplete !== true
-    && plan.denominator !== null && !(plan.status && !isObj(plan.status.boxes) && errors.length > 0);
+  const projectId = str(plan.projectId) || str(plan.rev?.projectId) || null;
+  const readFailed = arr(plan.readErrors).length > 0;
+  const coverage = tasks !== null && !readFailed
+    && [plan, plan.rev, plan.rev?.plan, plan.status, plan.status?.skeleton].every(
+      part => part?.coverage !== false && part?.incomplete !== true && part?.denominator !== null)
+    && !(plan.status && !isObj(plan.status.boxes) && errors.length > 0);
+  if (!coverage && projectId && !errors.length) {
+    errors.push({ projectId, source: 'plan', code: readFailed ? 'IO_ERROR' : 'INCOMPLETE_PLAN', message: '계획 집계 불가' });
+  }
   const planInstanceId = str(plan.planInstanceId) || str(plan.rev?.planInstanceId) || null;
+  const planId = str(plan.planId) || str(plan.rev?.planId) || null;
+  const path = str(plan.path) || str(plan.rev?.normalizedFullPath) || str(plan.rev?.source?.planPath);
+  const scopedKey = projectId && (path || planId) ? `${projectId}:${path || planId}` : `unidentified:${index}`;
+  const work = isObj(plan.work) ? plan.work : plan.status?.work;
   return {
-    planInstanceId, dedupKey: planInstanceId ?? `unidentified:${index}`,
-    planId: str(plan.planId) || str(plan.rev?.planId) || null,
-    projectId: str(plan.projectId) || str(plan.rev?.projectId) || null,
+    planInstanceId, dedupKey: planInstanceId ?? scopedKey, planId, projectId,
     stageId: str(plan.stageId) || null, ownerSessionId: str(plan.ownerSessionId) || str(plan.rev?.ownerSessionId) || null,
     slug: str(plan.slug) || str(plan.name) || str(plan.rev?.source?.slug) || '',
-    path: str(plan.path) || str(plan.rev?.normalizedFullPath) || str(plan.rev?.source?.planPath) || '',
-    coverage, tasks, work: isObj(plan.work) ? plan.work : (isObj(plan.status?.work) ? plan.status.work : null),
+    path,
+    coverage, tasks, work: isObj(work) ? { status: str(work.status) } : null,
     at: parseTs(plan.at) ?? parseTs(plan.rev?.at), checkedAt: parseTs(plan.checkedAt) ?? parseTs(plan.status?.at), errors,
   };
 }
 
-// Deduplicate strictly by (planInstanceId, taskId), exclude [~], count conflict-free [x], never average %.
+// Deduplicate by (instance or scoped plan identity, taskId); only conflict-free [x] counts.
 export function computeStageProgress(plans) {
   const list = arr(plans).map((p, i) => (p && 'dedupKey' in p ? p : normalizePlan(p, i)));
   if (list.length === 0) {
