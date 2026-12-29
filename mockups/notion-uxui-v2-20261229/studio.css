@@ -1,0 +1,47 @@
+.sheet{max-width:1420px;padding:30px clamp(24px,3vw,50px) 40px}
+.brand i{border-radius:4px;transform:rotate(45deg) scale(.8);margin:0 5px}
+.brand i:after{border-radius:2px;inset:6px}
+.mast{border-bottom:1px solid var(--edge);padding-bottom:22px}
+.studio{display:grid;grid-template-columns:1.24fr 1fr;gap:32px}
+.section-title h2{margin:0}
+.section-title{margin-bottom:18px}
+.queue{display:grid;gap:12px}
+.entry{border:1px solid var(--edge);background:var(--card);border-radius:var(--curve);padding:12px 20px 16px;display:grid;gap:10px}
+.entry.chosen{background:var(--tint)}
+.entry .title b{font-size:1.075rem}
+.entry .title:hover b{text-decoration:underline;text-underline-offset:4px}
+.entry .title:hover{background:transparent}
+.entry .emblem{width:32px;height:32px;border-radius:8px}
+.progress-row .meter{flex:1;gap:7px}
+.progress-row{gap:28px}
+[data-inspect]{padding:8px;font-size:var(--small);min-width:6em;color:var(--accent);font-weight:600;text-align:center}
+[data-inspect][aria-pressed=false]{border:1px solid var(--line)}
+.queue progress{height:6px}
+.inspector .panel{gap:12px}
+.inspector .link{padding:8px}
+.inspector p{color:var(--dim)}
+.preview{display:block;width:100%}
+.related{width:100%;margin-top:18px;padding:16px 20px;gap:10px;background:var(--card);border-radius:var(--curve)}
+.related b{color:var(--accent)}
+.detail-body{display:grid;grid-template-columns:148px minmax(0,1fr);gap:22px;border-top:1px solid var(--edge);padding-top:24px}
+.tabs{display:grid;align-content:start;border:0}
+.annotator{grid-template-columns:1.45fr 1fr;gap:20px}
+@media(max-width:1250px){
+  .studio{gap:18px;grid-template-columns:1.1fr 1fr}
+  .entry{padding:12px 16px}
+  .detail-body{display:block;padding-top:16px}
+  .tabs{display:flex;padding:0}
+}
+@media(max-width:960px){
+  .studio,.annotator{grid-template-columns:1fr}
+  .studio{gap:28px}
+}
+@media(max-width:760px){
+  .sheet{padding:20px 16px 40px}
+  .entry{gap:10px}
+  .mast{margin-bottom:18px;padding-bottom:16px}
+  .section-title{margin-bottom:14px}
+  .entry .between{gap:10px}
+  .entry .title{gap:9px}
+  .entry .title b{font-size:1rem}
+}

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PiOMO 상황판 · 두 가지 작업 방식</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+  *{box-sizing:border-box;min-width:0}
+  body{display:grid;grid-template-rows:auto minmax(0,1fr);height:100dvh;margin:0;font:1rem/1.6 "Segoe UI","Malgun Gothic",sans-serif;background:var(--paper);color:var(--ink);word-break:keep-all;overflow-wrap:anywhere}
+  header,nav{display:flex;align-items:center;gap:12px}
+  header{padding:8px 24px;background:var(--image);color:var(--white);justify-content:space-between}
+  nav{gap:8px}
+  button{font:inherit;font-size:.9375rem;min-height:44px;padding:8px 18px;border:none;border-radius:8px;color:inherit;background:transparent;cursor:pointer}
+  button:hover{background:var(--forest)}
+  button[aria-pressed=true]{background:var(--white);color:var(--image);font-weight:700}
+  button:focus-visible{outline:3px solid var(--mark);outline-offset:2px}
+  iframe{border:0;width:100%;height:100%}
+  main{overflow:auto;padding:clamp(16px,5vw,72px)}
+  article{margin:auto;max-width:970px}
+  h1{font-size:clamp(1.6rem,3vw,2.1rem);letter-spacing:-.04em}
+  table{border-collapse:collapse;width:100%;margin:28px 0;background:var(--card)}
+  th,td{text-align:left;padding:18px;vertical-align:top;border-bottom:1px solid var(--edge)}
+  thead{background:var(--tint)}
+  th:first-child{width:18%}
+  td{width:41%}
+  p{color:var(--dim)}
+  @media(max-width:760px){
+    header{justify-content:center;padding:8px 16px}
+    header>b,header>small,thead{display:none}
+    button{padding:8px 10px;font-size:.875rem}
+    table,tbody,tr,th:first-child,td{display:block;width:100%}
+    th:first-child{background:var(--tint)}
+    td:before{display:block;font-weight:700;color:var(--accent);margin-bottom:8px;content:"A · 작업실"}
+    td+td:before{content:"B · 스튜디오"}
+  }
+</style>
+<body>
+<header>
+  <b>상황판 시안 비교</b>
+  <nav aria-label="비교할 화면">
+    <button aria-controls="a" aria-pressed="true">컨셉 A</button>
+    <button aria-controls="b" aria-pressed="false">컨셉 B</button>
+    <button aria-controls="matrix" aria-pressed="false">구조 비교표</button>
+  </nav>
+  <small>예시 데이터 · 외부 전송 없음</small>
+</header>
+<iframe id="a" title="A · Warm Notion Workspace" src="concept-a.html"></iframe>
+<iframe hidden id="b" title="B · Linear × Craft Studio" src="concept-b.html"></iframe>
+<main hidden id="matrix">
+  <article>
+    <h1>먼저 훑어볼까요, 바로 검토할까요?</h1>
+    <p>추천은 A입니다. 모바일에서도 내 답이 필요한 프로젝트와 막힌 프로젝트를 먼저 볼 수 있어요. 결과물을 연달아 확인할 때는 B가 편리합니다.</p>
+    <table>
+      <thead><tr><th>비교 기준</th><th>A · Warm Notion Workspace</th><th>B · Linear × Craft Studio</th></tr></thead>
+      <tbody>
+        <tr><th>첫 화면</th><td>위쪽 두 요청을 누르면 해당 결정으로 이동합니다.</td><td>대기열에서 미리보기를 누르면 검토 화면이 바뀝니다.</td></tr>
+        <tr><th>진척 확인</th><td>카드마다 원인과 담당자, 완료 수, 근거 시각을 함께 봅니다.</td><td>프로젝트별 진척을 세로로 비교하고 선택한 항목의 근거를 읽습니다.</td></tr>
+        <tr><th>상세 탐색</th><td>프로젝트 카드와 가로 탭을 사용합니다.</td><td>프로젝트 제목으로 들어가 넓은 화면에서는 세로 탭을 사용합니다.</td></tr>
+        <tr><th>화면 의견</th><td>프로젝트에서 핀 피드백을 선택합니다.</td><td>홈 검토 이미지를 눌러 원본 핀으로 들어갑니다.</td></tr>
+        <tr><th>작은 화면</th><td>요청 두 건 다음에 프로젝트 카드를 배치합니다.</td><td>미리보기를 누르면 대기열 아래의 검토 화면으로 이동합니다.</td></tr>
+      </tbody>
+    </table>
+    <p>두 시안 모두 프로필·에이전트를 바로 바꿀 수 있습니다. VLChat에서 핀을 선택하고 메멘토의 원본 링크로 돌아와 보세요. 시안 간 전환은 각 화면의 상태를 유지하며 새로고침하면 초기화됩니다.</p>
+  </article>
+</main>
+<script>
+  const choices=document.querySelectorAll('nav button');
+  for(const choice of choices) choice.onclick=()=>{
+    for(const button of choices){
+      button.setAttribute('aria-pressed',String(choice===button));
+      document.getElementById(button.getAttribute('aria-controls')).hidden=choice!==button;
+    }
+  };
+</script>
+</body>
+</html>
