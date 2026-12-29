@@ -606,6 +606,22 @@
     row.appendChild(valueCell('디스코드', '—', true));
     return { row: row, conflict: null, detail: null };
   }
+  function appendLessonSource(view, title, id) {
+    if (!view.links) return;
+    var node = g.BriefLessonInbox.renderCardBacklink(id, view.links, { document: DOC });
+    if (!node) return;
+    title.appendChild(node);
+    var link = node.querySelector('a');
+    if (!link || !view.ctx.onOpenSource) return;
+    remember(view, link, 'lesson:' + id);
+    link.addEventListener('click', function (event) {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button > 0) return;
+      event.preventDefault();
+      view.ctx.onOpenSource(link.dataset.path, {
+        id: id, status: view.status, project: view.projectValue, search: view.searchValue, open: view.open
+      });
+    });
+  }
   function readableCard(view, card) {
     var refs = { controls: [], select: null, conflictReply: null };
     view.refs[card.id] = refs;
@@ -631,6 +647,7 @@
     titleLine.appendChild(node('span', 'mcards-card-title', str(card.title) || '—'));
     title.appendChild(titleLine);
     title.appendChild(node('span', 'mcards-desc', str(card.description) || '—'));
+    appendLessonSource(view, title, card.id);
     row.appendChild(title);
 
     var status = cell('상태');
@@ -673,7 +690,7 @@
     return card.unreadable ? unreadableCard(card) : readableCard(view, card);
   }
   function renderBody(view) {
-    var key = focusKeyOf(DOC.activeElement);
+    var key = view.returnFocus || focusKeyOf(DOC.activeElement);
     view.focusables = [];
     view.refs = Object.create(null);
     clear(view.tbody);
@@ -698,6 +715,7 @@
     if (key && !view.locked) {
       for (var i = 0; i < view.focusables.length; i++) {
         if (focusKeyOf(view.focusables[i]) === key) {
+          view.returnFocus = null;
           view.focusables[i].focus();
           break;
         }
@@ -870,8 +888,20 @@
       failure: false,
       api: null
     };
+    var saved = view.ctx.restore;
+    if (saved) {
+      view.status = saved.status;
+      view.projectValue = saved.project;
+      view.searchValue = search.value = saved.search;
+      view.open = Object.assign(Object.create(null), saved.open);
+      view.returnFocus = 'lesson:' + saved.id;
+    }
     view.api = {
       update: function (state) { applyState(view, state); },
+      updateLinks: function (links) {
+        view.links = links;
+        if (view.state) renderBody(view);
+      },
       destroy: function () { destroyView(view); }
     };
     view.live = liveOf(view.ctx);

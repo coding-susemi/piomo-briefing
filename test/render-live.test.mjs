@@ -187,9 +187,10 @@ test('a plan file with structure but no summary is a labelled skeleton, never a 
 test('pageHtml inlines every page module and the first-paint model, with generation and mode markers; script text cannot break out', () => {
   const vm = { schema: 1, seq: 7, gen: 4, sessions: [{ id: 'x', title: '</script><script>alert(1)</script>' }], waiting: [], server: null };
   const html = pageHtml(vm, 4, { mode: 'server' });
-  assert.equal(PAGE_JS.length, 25);
-  assert.equal(PAGE_CSS.length, 17);
-  assert.equal(PAGE_CSS.at(-1), 'project-hub.css');
+  assert.equal(PAGE_JS.length, 26);
+  assert.equal(PAGE_CSS.length, 18);
+  assert.deepEqual(PAGE_CSS.slice(-2), ['project-hub.css', 'lesson-inbox.css']);
+  assert.ok(PAGE_JS.includes('lesson-inbox.js') && PAGE_JS.indexOf('lesson-inbox.js') < PAGE_JS.indexOf('project-hub.js'));
   assert.match(html, /\.ph-frames\s*\{/);
   for (const module of ['board-router.js', 'project-hub.js']) {
     assert.ok(PAGE_JS.includes(module) && PAGE_JS.indexOf(module) < PAGE_JS.indexOf('roadmap-navigation.js'));

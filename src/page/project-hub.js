@@ -145,11 +145,25 @@
   }
   function knowledge(p, ui, ctx) {
     const lessons = ctx.lessons || p.lessons;
+    if (g.BriefLessonInbox) {
+      return `<div data-lesson-inbox>${g.BriefLessonInbox.render(lessons, {
+        readOnly: true, flags: ctx.flags, publicMode: ctx.publicMode || ui.publicMode
+      })}</div>`;
+    }
     const cards = list(lessons?.items).filter(item => item.verified === true);
     const status = lessons?.state === 'INDEXING' ? '색인 중' : lessons?.state === 'EMPTY' ? '검증된 후보가 없습니다'
       : cards.length ? '' : '교훈 후보를 불러올 수 없습니다.';
     return `<h2>교훈 후보함</h2><div data-lesson-inbox><p role="status">${status}</p>
       ${cards.map(card => `<article><h3>${esc(card.claim)}</h3><button type="button"${path(card.path)}>근거 열기</button></article>`).join('')}</div>`;
+  }
+
+  // The shell replaces the main region on navigation, but tab changes only toggle hidden.
+  function mountLessons(root, options) {
+    const host = root.querySelector('[data-lesson-inbox]');
+    if (!host || !g.BriefLessonInbox) return null;
+    return g.BriefLessonInbox.mount(host, {
+      ...options, onOpenSource: path => options.router.navigate(path)
+    });
   }
 
   function render(project, ui = {}, ctx = {}) {
@@ -262,5 +276,5 @@
       for (const [name, handle] of Object.entries(handlers)) root.removeEventListener(name, handle, name === 'toggle');
     };
   }
-  g.BriefProjectHub = { render, lookup, mismatches, bind };
+  g.BriefProjectHub = { render, lookup, mismatches, bind, mountLessons };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

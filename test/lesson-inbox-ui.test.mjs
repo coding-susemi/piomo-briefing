@@ -145,7 +145,8 @@ test('readLessonInbox + full rows: one explicit owner prepare, copy and confirm;
 test('cohort ledger distinguishes zero, exact and below-threshold rates without rounding into eligibility', () => {
   for (const [D, N, rate, band, label] of [
     [0, 0, null, 'unknown', '미집계'], [20, 19, 95, 'pass', '95% · 충족'],
-    [20, 18, 90, 'below', '90% · 미달'], [100000, 94999, 94.999, 'below', '미달']
+    [20, 18, 90, 'below', '90% · 미달'], [100000, 94999, 94.999, 'below', '94.999% · 미달'],
+    [1000000, 949999, 94.9999, 'below', '94.999% · 미달']
   ]) {
     const html = render(inbox, { metrics: { cohort: { D, N, rate } } });
     assert.ok(html.includes(`data-ledger="${band}"`));
@@ -283,6 +284,31 @@ test('partial remote reads preserve original rows read-only; a stale refresh can
   await stale;
   assert.match(root.words(), /등록 중단 · 정보 유출/);
   assert.equal(root.find('prepare_capture').disabled, true);
+  ui.destroy();
+});
+
+test('a retraction during an owner action refreshes once after the POST and removes stale handoff controls', async () => {
+  const root = panel(), post = Promise.withResolvers(), calls = [];
+  const ui = mount(root, { ...owner, inbox, projectId, token: 'fixture',
+    fetch: async (url, init) => {
+      calls.push(init.method);
+      return { ok: true, json: async () => {
+        if (init.method === 'POST') return post.promise;
+        if (url.includes('/candidates/')) return { ...inbox, items: [{ ...candidate, state: 'retracted' }] };
+        return { ok: true };
+      } };
+    }
+  });
+  const preparing = root.click('prepare_capture');
+  await ui.refresh();
+  await ui.refresh();
+  assert.deepEqual(calls, ['POST']);
+  post.resolve({ ok: true, ...prepared('handoff') });
+  await preparing;
+  assert.deepEqual(calls, ['POST', 'GET', 'GET', 'GET', 'GET']);
+  assert.match(root.words(), /철회됨/);
+  assert.equal(root.find('lesson-copy'), undefined);
+  assert.equal(root.find('confirm_capture'), undefined);
   ui.destroy();
 });
 

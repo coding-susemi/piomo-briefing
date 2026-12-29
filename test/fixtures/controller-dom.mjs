@@ -62,6 +62,14 @@ class Element {
   set value(v) { this._value = String(v ?? ''); }
   get classes() { return new Set((this.attrs.class || '').split(/\s+/).filter(Boolean)); }
   get ownerDocument() { return this.win.document; }
+  get dataset() {
+    return new Proxy(this.attrs, {
+      get: (attrs, key) => attrs['data-' + key],
+      set: (attrs, key, value) => { attrs['data-' + key] = String(value); return true; }
+    });
+  }
+  get role() { return this.getAttribute('role'); }
+  set role(value) { this.setAttribute('role', value); }
   get parentElement() { return this.parentNode?.nodeType === 1 ? this.parentNode : null; }
   get id() { return this.attrs.id || ''; }
   set id(v) { this.attrs.id = v; }
@@ -76,6 +84,11 @@ class Element {
   hasAttribute(k) { return Object.hasOwn(this.attrs, k); }
   removeAttribute(k) { delete this.attrs[k]; }
   appendChild(n) { if (n.parentNode) n.remove ? n.remove() : n.parentNode.removeChild(n); n.parentNode = this; this.childNodes.push(n); return n; }
+  append(...children) { for (const child of children) this.appendChild(child); }
+  replaceChildren(...children) {
+    while (this.firstChild) this.removeChild(this.firstChild);
+    this.append(...children);
+  }
   insertBefore(n, ref) {
     if (!ref) return this.appendChild(n);
     if (n.parentNode) n.parentNode.removeChild(n);
@@ -186,7 +199,7 @@ export function makeController({ protocol = 'http:', token = 'tok-1', generation
     const meta = new Element('meta', ctx); meta.setAttribute('name', name); meta.setAttribute('content', value); head.appendChild(meta);
   }
   ctx.document = document;
-  if (abort) ctx.AbortController = AbortController;
+  if (abort) Object.assign(ctx, { AbortController, AbortSignal });
   if (protocol.startsWith('http')) {
     ctx.fetch = (url, opts) => new Promise((resolve, reject) => {
       fetches.push({ url, opts, resolve, reject });

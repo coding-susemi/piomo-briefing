@@ -62,6 +62,8 @@
   var profilesSaveAckPending = false;
   var regionHtml = Object.create(null), scrollMemory = Object.create(null), renderedKey = null;
   var cardsView = null, cardsEpoch = 0, cardsRead = 0, cardsOwnerAction = null;
+  var cardsRestore = null, linksRequest = null, linksEnabled = false;
+  var lessonsView = null, lessonsKey = '', lessonsProject = '';
   // A constant region keeps TASK14's own DOM, filters and expanded rows outside string-rendered agent updates.
   var CARDS_REGION = '<section><h1 class="mc-h1" aria-label="메멘토">메멘토</h1><p id="memento-load" role="status"></p><div id="memento-cards"></div></section>';
   var OFFICE_REGION = '<section id="office" class="of" aria-label="사무실"></section>'; // office-view.js draws in it
@@ -171,6 +173,7 @@
         },
         onShell: function (entry) {
           if (!state.ui.projectBoard) return;
+          cardsRestore = entry.briefingShell === 'memento' ? entry.card : null;
           state.ui = g.BriefShell.reduce(state.ui, { type: 'view', key: entry.briefingShell });
           state.ui.peek = false;
           render();
@@ -932,7 +935,7 @@
         var detail = state.ui.projectDetail;
         html = g.BriefProjectHub.render(detail, state.ui, {
           rows: g.BriefView.projectRows(model, state.ui), comparison: detail && detail.comparison,
-          lessons: detail && detail.lessons || model.lessons, publicMode: !!model.publicMode
+          lessons: detail && detail.lessons || model.lessons, flags: model.flags, publicMode: !!model.publicMode
         });
       } else if (state.ui.view === 'profiles') {
         if (profilesSaveAckPending) return;
@@ -1025,10 +1028,14 @@
       }
       if (office) g.BriefOfficeView.render(doc.getElementById('office'), model, state.ui);
       mountTools(tools, s, model);
+      syncLessons();
       if (cards && !cardsView) {
+        var restore = cardsRestore;
+        cardsRestore = null;
         var cardBodies = Object.create(null);
         cardsView = g.BriefCards.mount(doc.getElementById('memento-cards'), {
           live: state.ui.live,
+          restore: restore, onOpenSource: openCardSource,
           setStatus: function (id, status, rev) {
             var body = cardBodies[id];
             if ((cardsOwnerAction && cardsOwnerAction.eventPhase > 0) || !body) {
@@ -1042,7 +1049,12 @@
           },
           refresh: refreshMemento
         });
-        refreshMemento();
+        var mounted = cardsView;
+        Promise.all([refreshMemento(), syncCardLinks()]).then(function () {
+          if (restore && mounted === cardsView) main.scrollTop = restore.scrollTop;
+        });
+      } else {
+        syncCardLinks();
       }
       var trimmed = model.trimmed;
       var n = trimmed && trimmed.cards;
@@ -1058,6 +1070,54 @@
     renderedKey = key;
   }
 
+  function syncLessons() {
+    if (!g.BriefLessonInbox || !g.BriefProjectHub) return;
+    var ui = state.ui, model = state.model, detail = ui.projectDetail;
+    var host = ui.hubTab === 'knowledge' && detail && main.querySelector('[data-lesson-inbox]');
+    var flags = model?.flags || {}, live = state.transport === 'http' && privateBoard(model);
+    var publicMode = !!(ui.publicMode || model?.publicMode);
+    var key = [detail?.projectId, live, publicMode, flags.lessonCandidates, flags.lessonPromotion,
+      flags.lessonRecommendations].join(':');
+    if (host && lessonsView?.host === host && lessonsKey === key) return;
+    var previous = host && !publicMode && lessonsProject === detail.projectId && lessonsView?.snapshot;
+    lessonsView?.destroy();
+    lessonsView = null;
+    if (!host) return;
+    lessonsKey = key;
+    lessonsProject = detail.projectId;
+    lessonsView = g.BriefProjectHub.mountLessons(main, {
+      router: router, projectId: lessonsProject, flags: flags, publicMode: publicMode,
+      live: live, owner: live && flags.lessonPromotion === true, token: live ? boardToken() : '',
+      inbox: previous || detail.lessons || model.lessons, refreshOnMount: live
+    });
+  }
+  function openCardSource(path, card) {
+    var saved = router.remember();
+    g.history.replaceState({ briefingShell: 'memento', card: { ...card, scrollTop: saved.scrollTop } }, '');
+    router.navigate(path);
+  }
+  async function syncCardLinks(force) {
+    var enabled = !!(cardsView && g.BriefLessonInbox && state.ui.projectBoard &&
+      state.transport === 'http' && privateBoard(state.model));
+    if (!force && enabled === linksEnabled) return;
+    linksEnabled = enabled;
+    linksRequest?.abort();
+    if (!enabled) { cardsView?.updateLinks(null); return; }
+    var request = linksRequest = new AbortController(), view = cardsView;
+    try {
+      var response = await g.fetch('/lessons/links.json', {
+        cache: 'no-store', mode: 'same-origin', redirect: 'error', headers: { 'X-Board-Token': boardToken() },
+        signal: AbortSignal.any([request.signal, AbortSignal.timeout(15000)])
+      });
+      var data = response.ok && await response.json();
+      if (request.signal.aborted || cardsView !== view) return;
+      view.updateLinks(data && data.ok !== false ? data : null);
+    } catch (error) {
+      if (request.signal.aborted || cardsView !== view) return;
+      view.updateLinks(null);
+      warn('lesson links', error);
+    }
+  }
   function refreshMemento() {
     if (!cardsView || state.ui.view !== 'memento' || state.transport !== 'http') return Promise.resolve();
     var epoch = cardsEpoch, read = ++cardsRead, view = cardsView;
@@ -1167,7 +1227,7 @@
     runHooks(hooks.beforeApply, model);
     render();
     if (router && !routeReady) {
-      g.BriefProjectHub.bind(main, { state: state, router: router, assignee: { token: boardToken() },
+      g.BriefProjectHub.bind(main, { state: state, router: router, assignee: { token: boardToken() }, onTab: syncLessons,
         get publicMode() { return !!(state.model && state.model.publicMode); } });
       router.handleLocation();
       routeReady = true;
@@ -1293,6 +1353,10 @@
     }).then(guard('data.json', receive)).catch(function (e) { fail('data.json', e); });
     var es = new g.EventSource('/events');
     state.es = es;
+    es.addEventListener('lesson_retracted', guard('lesson retracted', function () {
+      lessonsView?.refresh();
+      if (cardsView) syncCardLinks(true);
+    }));
     es.addEventListener('data', guard('sse data', function (ev) {
       var model = JSON.parse(ev.data);
       reconnectErrors = 0;

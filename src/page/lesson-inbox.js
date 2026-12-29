@@ -63,8 +63,9 @@
     return path ? h('button', { type: 'button', class: 'li-source', 'data-act': 'lesson-open-source', 'data-path': path }, '근거 열기')
       : h('span', 'li-meta', '근거 경로 미확인');
   }
-  function renderCardBacklink(cardId, linksMap, flaggedCards) {
+  function renderCardBacklink(cardId, linksMap, context) {
     const links = linksMap?.links ?? linksMap;
+    const flaggedCards = Array.isArray(context) ? context : linksMap?.flaggedCards;
     const link = typeof links?.get === 'function' ? links.get(cardId) : own(links, cardId);
     const flag = list(flaggedCards).find(c => c.cardId === cardId);
     const path = pathOf(flag || {}) || pathOf(link || {});
@@ -72,7 +73,7 @@
     if (!path && !warning) return '';
     return emit(h('span', 'li-backlink', path && h('a', {
       class: 'li-source', href: path, 'data-act': 'lesson-open-source', 'data-path': path
-    }, '근거 열기'), warning && h('strong', 'li-warn', '철회됨 · 소유자 확인 필요')));
+    }, '근거 열기'), warning && h('strong', 'li-warn', '철회됨 · 소유자 확인 필요')), context?.document);
   }
 
   function model(inbox, opts) {
@@ -118,11 +119,13 @@
     const valid = Number.isSafeInteger(D) && Number.isSafeInteger(N) && N >= 0 && N <= D;
     const measured = valid && D > 0 && rate !== null;
     const pass = measured && BigInt(N) * 100n >= BigInt(D) * 95n;
+    // Truncate before converting to Number: a failing cohort must never display 95%.
+    const percent = measured ? Number(BigInt(N) * 100000n / BigInt(D)) / 1000 : null;
     const count = kind => m.broken || !Array.isArray(m.safety?.faults) ? '미확인'
       : m.safety.faults.filter(f => f.kind === kind).length;
     return h('section', 'li-ledger', line(h('h3', {}, '최근 7일 · 95% 기준'),
       h('strong', { 'data-ledger': measured ? pass ? 'pass' : 'below' : 'unknown' },
-        measured ? `${Number((N * 100 / D).toFixed(3))}% · ${pass ? '충족' : '미달'}` : '미집계')),
+        measured ? `${percent}% · ${pass ? '충족' : '미달'}` : '미집계')),
     meta(valid ? `정상 접수(N) ${N} / 전체(D) ${D} · ` : '', '승인·피드백 제외'),
     meta('잘못된 등록 ', count('bad_promotion'), ' · 유출 ', count('leak'), ' · 철회 오류 ', count('retraction_fault')));
   }
@@ -191,7 +194,7 @@
     const remote = Boolean(live && token && project.test(projectId));
     const opts = { ...options, refreshable: remote, readOnly: options.readOnly || !live || (!remote && !onAction) };
     const life = new AbortController();
-    let inbox = options.inbox || {}, epoch = 0, busy = false;
+    let inbox = options.inbox || {}, epoch = 0, busy = false, pendingRefresh = false;
     function draw(message) {
       if (life.signal.aborted) return;
       root.replaceChildren(emit(view(inbox, { ...opts, message }), root.ownerDocument));
@@ -209,20 +212,26 @@
     }
     function update(next) { ++epoch; inbox = next || {}; draw(); }
     async function refresh() {
-      if (!remote || busy || life.signal.aborted) return;
+      if (!remote || life.signal.aborted) return;
+      if (busy) { pendingRefresh = true; return; }
       const run = ++epoch;
       const page = Number.isSafeInteger(opts.page) && opts.page >= 0 ? opts.page : 0;
       const get = url => request(url).catch(() => null);
       const [data, recommendations, metrics, links] = await Promise.all([
-        get(`/lessons/candidates/${projectId}/${page}.json`), get(`/lessons/recommendations/${projectId}.json`),
+        opts.flags?.lessonCandidates === false ? { code: 'DISABLED', readOnly: true }
+          : get(`/lessons/candidates/${projectId}/${page}.json`),
+        opts.flags?.lessonRecommendations === false ? { status: 'DISABLED' }
+          : get(`/lessons/recommendations/${projectId}.json`),
         get('/lessons/metrics.json'), get('/lessons/links.json')
       ]);
       if (run !== epoch) return;
-      const failed = [data, recommendations, metrics, links].some(r => !r || r.ok === false);
+      const disabled = data?.code === 'DISABLED';
+      const failed = [data, recommendations, metrics, links].some(r => !r || (r.ok === false && r.code !== 'DISABLED'));
       const fresh = data?.inbox ?? data;
       const rows = Array.isArray(fresh?.items) || Array.isArray(fresh?.candidates) ? {} : inbox;
       const next = { ...rows, ...data, ...fresh, recommendations: recommendations || {}, metrics, links };
-      update(failed || rows === inbox ? { ...next, readOnly: true, error: '연결을 확인하고 다시 읽어 주세요.' } : next);
+      if (disabled) next.flags = { ...next.flags, lessonCandidates: false };
+      update(failed || (!disabled && rows === inbox) ? { ...next, readOnly: true, error: '연결을 확인하고 다시 읽어 주세요.' } : next);
     }
     async function click(event) {
       const target = event.target.closest('button[data-act]');
@@ -262,7 +271,10 @@
         if (act === 'retract' && result.ok) patch.state = 'retracted';
         inbox = result.inbox || { ...inbox, items: m.items.map(i => i === c ? { ...c, ...patch } : i),
           flaggedCards: result.flaggedCards || m.flagged, recommendations: act === 'retract' ? {} : inbox.recommendations };
-        if (result.readOnly || result.safety?.halted) inbox = { ...inbox, ...result, readOnly: true };
+        if (result.readOnly || result.safety?.halted || ['MEMENTO_UNAVAILABLE', 'PRE_RESPONSE_DISCONNECT',
+          'PROMOTION_DISABLED', 'OWNER_REQUIRED', 'SAFETY_HALTED'].includes(result.code)) {
+          inbox = { ...inbox, ...result, readOnly: true };
+        }
         draw(result.ok ? '처리했습니다.' : `처리하지 못했습니다. ${text(result.code)}`);
       } catch {
         if (run === epoch) status.textContent = act === 'lesson-copy' ? '복사하지 못했습니다. 인계 내용을 직접 복사하세요.'
@@ -270,6 +282,7 @@
       } finally {
         busy = false;
         controls.forEach(b => { b.disabled = false; });
+        if (pendingRefresh) { pendingRefresh = false; await refresh(); }
       }
     }
     function destroy() {
@@ -278,7 +291,8 @@
     }
     root.addEventListener('click', click);
     draw(remote && !options.inbox ? '교훈 후보함을 읽는 중' : '');
-    const api = { update, refresh, destroy, ready: options.inbox ? Promise.resolve() : refresh() };
+    const api = { update, refresh, destroy, host: root, get snapshot() { return inbox; },
+      ready: options.inbox && !options.refreshOnMount ? Promise.resolve() : refresh() };
     mounts.set(root, api);
     return api;
   }
