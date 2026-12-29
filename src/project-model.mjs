@@ -41,15 +41,63 @@ function groupReports(revisions) {
   });
 }
 
-function collectProjectDecisions(sessions, extraDecisions) {
-  const byKey = new Map();
-  for (const d of [...extraDecisions, ...sessions.flatMap((s) => arr(s.decisions))]) {
-    if (!isObj(d)) continue;
-    const key = str(d.decisionRef) || (Number.isSafeInteger(d.id) ? `id:${d.id}` : '');
-    if (key && !byKey.has(key)) byKey.set(key, d);
-  }
-  return [...byKey.values()];
+const isHeld = (d) => isObj(d.held) || d.held === true;
+const isOpen = (d) => !d.answered && !d.closed && !isHeld(d);
+const decisionTime = (d) => parseTs(d.createdAt) ?? -Infinity;
+const decisionId = (d) => Number.isSafeInteger(d.id) ? d.id : -Infinity;
+
+function compareDecisions(a, b) {
+  return Number(b.blocks === true) - Number(a.blocks === true)
+    || decisionTime(b) - decisionTime(a) || decisionId(b) - decisionId(a)
+    || (str(a.decisionRef) < str(b.decisionRef) ? -1 : str(a.decisionRef) > str(b.decisionRef) ? 1 : 0);
 }
+
+function collectProjectDecisions(sessions, extraDecisions, blockers) {
+  const byKey = new Map();
+  const add = (d, parentId) => {
+    if (!isObj(d)) return;
+    const key = str(d.decisionRef) || (Number.isSafeInteger(d.id) ? `id:${d.id}` : '');
+    if (key && !byKey.has(key)) byKey.set(key, { d, sid: str(d.sessionId) || parentId });
+  };
+  for (const d of extraDecisions) add(d, '');
+  for (const s of sessions) for (const d of arr(s.decisions)) add(d, sessionIdOf(s));
+
+  const bySession = Map.groupBy(byKey.values(), ({ sid }) => sid);
+  const superseded = new Set();
+  for (const s of sessions) {
+    const sid = sessionIdOf(s);
+    const records = bySession.get(sid);
+    if (!sid || !records) continue;
+    const reliable = !s.readError && !s.autoSummary && !arr(s.chips).includes('보고 없음');
+    const briefAt = reliable ? parseTs(s.lastBriefAt) ?? -Infinity : -Infinity;
+    const finished = s.status === 'done' && !sessionQuestions(s).length && s.statusKey !== 'blocked'
+      && !blockers.some((b) => b.sessionId === sid)
+      && !records.some(({ d }) => isOpen(d) && d.blocks === true);
+    for (const { d } of records) {
+      if (!isOpen(d) || d.source !== 'question-timeout' || d.blocks === true) continue;
+      const at = parseTs(d.createdAt);
+      if (!Number.isFinite(at)) continue;
+      const sameRequest = (other) => str(d.requestId) && other.requestId === d.requestId;
+      const newerDecision = records.some(({ d: other }) => !sameRequest(other) && decisionTime(other) > at);
+      // Completion alone cannot disambiguate a tied report or an open sibling question.
+      const terminalProof = finished && briefAt !== at && !records.some(({ d: other }) =>
+        other !== d && isOpen(other) && (sameRequest(other) || decisionTime(other) === at));
+      if (terminalProof || briefAt > at || newerDecision) superseded.add(d);
+    }
+  }
+  const history = Array.from(byKey.values(), ({ d }) => d);
+  return {
+    decisions: history.map((d) => superseded.has(d) ? { ...d, supersededBy: 'timeout_superseded' } : d),
+    openDecisions: history.filter((d) => isOpen(d) && !superseded.has(d)).sort(compareDecisions),
+    heldDecisions: history.filter((d) => !d.answered && !d.closed && isHeld(d)),
+  };
+}
+
+const sessionQuestions = (s) => [
+  ...(isObj(s.openQuestion) ? [s.openQuestion] : []),
+  ...(s.mirrorOpen === true || s.hasOpenQuestion === true ? [{ sessionId: sessionIdOf(s), text: '열린 질문' }] : []),
+  ...arr(s.questions).filter((q) => isObj(q) && q.open !== false && q.state !== 'answered'),
+];
 
 function projectRowAndDetail(project, bundle, now) {
   const { sessions, reports, feedback, plans, decisions: extraDecisions, triage, errors: scopedErrors } = bundle;
@@ -57,14 +105,7 @@ function projectRowAndDetail(project, bundle, now) {
   const closedSessions = sessions.filter(isClosedSession);
   const stages = collectProjectStages(project, plans);
   const allPlans = stages.flatMap((st) => st.plans);
-  const decisions = collectProjectDecisions(sessions, extraDecisions);
-  const openDecisions = decisions.filter((d) => !d.answered && !d.closed && !isObj(d.held) && d.held !== true);
-  const heldDecisions = decisions.filter((d) => !d.answered && !d.closed && (isObj(d.held) || d.held === true));
-  const openQuestions = sessions.flatMap((s) => [
-    ...(isObj(s.openQuestion) ? [s.openQuestion] : []),
-    ...(s.mirrorOpen === true || s.hasOpenQuestion === true ? [{ sessionId: sessionIdOf(s), text: '열린 질문' }] : []),
-    ...arr(s.questions).filter((q) => isObj(q) && q.open !== false && q.state !== 'answered'),
-  ]);
+  const openQuestions = sessions.flatMap(sessionQuestions);
   const activeFb = feedback.filter((fb) => activeFeedback({ deletedAt: fb.deletedAt ?? null, expiresAt: fb.expiresAt ?? null }, now));
   const pins = activeFb.flatMap((fb) => arr(fb.pins).map((p) => ({ ...p, feedbackId: fb.feedbackId, stageId: fb.stageId })));
   const reviewPins = pins.filter((p) => p.status === 'review_requested');
@@ -81,6 +122,7 @@ function projectRowAndDetail(project, bundle, now) {
     ...stages.filter((st) => st.blocked || st.progress.conflicts > 0)
       .map((st) => ({ kind: 'stage', stageId: st.stageId, text: `${st.label} 충돌 또는 막힘` })),
   ];
+  const { decisions, openDecisions, heldDecisions } = collectProjectDecisions(sessions, extraDecisions, blockers);
   const errors = [
     ...scopedErrors, ...arr(project.refreshErrors).map((e) => normalizeError(e, 'refresh')),
     ...arr(project.ioErrors).map((e) => normalizeError(e, 'io')), ...arr(project.errors).map((e) => normalizeError(e, 'project')),
@@ -129,7 +171,7 @@ function projectRowAndDetail(project, bundle, now) {
     projectId: project.projectId, name: project.name, statusKey, status: PROJECT_STATUS_LABELS[statusKey],
     statusRank: STATUS_RANK[statusKey], flags: { needsAnswer, blocked, review, active, stale },
     reason: reasons[0] ?? (completedArchived ? '완료·보관' : '진행 중'), secondaryReasons: reasons.slice(1),
-    nextAction: str(project.nextAction) || str(activeSessions[0]?.next) || reasons[0] || '',
+    nextAction: str(project.nextAction) || (!needsAnswer && str(activeSessions[0]?.next)) || reasons[0] || '',
     ownerSessionId: project.ownerSessionId, assigneeSessionId: defaultBinding?.assigneeSessionId ?? project.ownerSessionId,
     evidenceAt: freshness.report.lastActivityAt, freshness, stageProgress, progressDisplay,
     counts: {
