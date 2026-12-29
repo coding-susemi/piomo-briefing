@@ -404,7 +404,9 @@ test('annotations: every block carries its own button and is named 보고서 블
 test('page: blocks.js runs after view.js and before convo-view.js, blocks.css before annotate.css; blocks.css draws with tokens only', () => {
   const html = pageHtml(FIXTURE, 7, { mode: 'file' });
   const at = (s) => { const i = html.indexOf(s); assert.ok(i >= 0, s); return i; };
-  const view = at(readClassicScript(path.join(ROOT, 'src/page'), 'view.js').replace(/<(\/?script|!--)/gi, '\\x3C$1')), blocks = at('/* omo-briefing report blocks (C-REPORT blocks'), convo = at('/* omo-briefing conversation page: one full-width');
+  const pageDir = path.join(ROOT, 'src/page');
+  const scriptAt = name => at(readClassicScript(pageDir, name).replace(/<(\/?script|!--)/gi, '\\x3C$1'));
+  const view = scriptAt('view.js'), blocks = scriptAt('blocks.js'), convo = scriptAt('convo-view.js');
   assert.ok(view < blocks && blocks < convo);
   const css = read('src/page/blocks.css');
   const cssAt = at(css.slice(0, 80)), annAt = at('/* omo-briefing annotations (annotate.js)'), convoCss = at('/* omo-briefing conversation page (convo-view.js)');

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
-import { pageHtml } from '../src/render.mjs';
+import { PAGE_CSS, PAGE_JS, pageHtml } from '../src/render.mjs';
 import { CLASSIC_SCRIPTS, readClassicScript } from '../src/page-script.mjs';
 import { canonicalLf, profilesArtifact, readProfilesScript } from '../src/profiles-script.mjs';
 
@@ -71,8 +71,7 @@ for (const [name, source, artifact, error] of failures) {
 test('the page ships only the verified body in the old classic-script position and leaves other chunks intact', () => {
   // Given the actual generated page and its readable CSS/other scripts.
   const html = pageHtml(BOARD, 7);
-  const assembly = read('src/render.mjs');
-  const names = JSON.parse(/const PAGE_JS = (\[[^\n]+\]);/.exec(assembly)[1].replace(/'/g, '"'));
+  const names = [...PAGE_JS];
   // When extracting its ordinary inline scripts.
   const scripts = [...html.matchAll(/<script>\n([\s\S]*?)\n<\/script>/g)].map((match) => match[1]);
   // Then every declared chunk retains its position and bytes before the bootstrap.
@@ -85,7 +84,7 @@ test('the page ships only the verified body in the old classic-script position a
     assert.equal(scripts[index], expected.replace(/<(\/?script|!--)/gi, '\\x3C$1'), name);
   }
   assert.match(scripts.at(-1), /^document\.addEventListener\("DOMContentLoaded",/);
-  const styles = JSON.parse(/const PAGE_CSS = (\[[^\n]+\]);/.exec(assembly)[1].replace(/'/g, '"'));
+  const styles = [...PAGE_CSS];
   assert.equal(/<style>\n([\s\S]*?)\n<\/style>/.exec(html)[1], styles.map((name) => read('src/page/' + name).replace(/<\/style/gi, '<\\/style')).join('\n'));
   assert.equal(html.includes(ARTIFACT.split('\n')[0]), false);
 });
