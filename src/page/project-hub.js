@@ -166,11 +166,14 @@
     if (!after?.sha256 || (after.src && /^\/?assets\/([a-f0-9]{64})\./.exec(after.src)?.[1] !== after.sha256)) return false;
     const image = record ? record.image : pin.image;
     if (image?.sha256 !== after.sha256 || (pin.image && pin.image.sha256 !== after.sha256)) return false;
-    // A stored feedback record's revision tracks edits, not the report version.
+    const reportId = typeof after.reportId === 'string' && after.reportId ? after.reportId : null;
+    if (!reportId) return false;
     const ids = [record?.reportId, record?.image?.reportId, pin.reportId, pin.image?.reportId];
+    const presentIds = ids.filter(id => id != null);
+    // A stored feedback record's revision tracks edits, not the report version.
     const revisions = [record?.rev, record?.image?.rev, record?.image?.revision, pin.rev, pin.revision, pin.image?.rev, pin.image?.revision]
       .filter(rev => rev != null);
-    return ids.every(id => id == null || id === after.reportId) &&
+    return presentIds.length > 0 && presentIds.every(id => id === reportId) &&
       (after.rev == null || revisions.length > 0) && revisions.every(rev => rev === after.rev);
   }
   function pinRow(pin, i, route) {
@@ -205,7 +208,8 @@
       for (const pin of list(supplied)) (matchesCapture(after, pin) ? pins : detached).push(pin);
     } else {
       for (const record of ctx.feedback) {
-        for (const pin of list(record.pins)) if (matchesCapture(after, pin, record)) pins.push(pin);
+        if (!after.sha256 || record.image?.sha256 !== after.sha256) continue;
+        for (const pin of list(record.pins)) (matchesCapture(after, pin, record) ? pins : detached).push(pin);
       }
     }
     function frame(image, label) {

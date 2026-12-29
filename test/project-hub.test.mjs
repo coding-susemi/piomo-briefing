@@ -282,6 +282,22 @@ test('comparison detaches supplied pins without matching capture identity and ne
   }
 });
 
+const [record] = compare.feedback;
+const unbound = { ...record.pins[0], image: record.image };
+for (const [reason, project, comparison] of [
+  ['supplied pin lacks a report ID', compare, { ...shots, pins: [unbound] }],
+  ['stored feedback lacks a report ID', compare, undefined],
+  ['current capture lacks a report ID', { ...compare, reports: [] }, { ...shots, pins: [unbound] }],
+  ['both report IDs are empty', compare, { after: { ...shots.after, reportId: '' }, pins: [{ ...unbound, reportId: '' }] }]
+]) {
+  test(`comparison detaches matching image and revision when ${reason}`, () => {
+    const panel = mount(project, { hybrid: true, comparison }).query('.ph-compare');
+    assert.equal(panel.querySelectorAll('.fb-pin').length, 0);
+    assert.equal(panel.querySelector('ol [role="status"]')?.textContent, '현재판 · 분리됨');
+    assert.equal(panel.querySelector('ol [data-board-path]'), null);
+  });
+}
+
 test('feedback marker, keyboard arrows, Enter and Space focus exact pins, exposing only proven receipt stages', () => {
   const comparison = structuredClone(shots);
   comparison.pins[1].receipt.proven = false;
