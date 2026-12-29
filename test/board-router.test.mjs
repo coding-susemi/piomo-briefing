@@ -319,6 +319,28 @@ test('active detail errors and mismatched generations notify once without replac
   }
 });
 
+test('a same-snapshot refresh keeps an unscoped decision on a later index page reachable', async () => {
+  const { create, state, ui, entries } = browser();
+  const { snapshotKey: key, details } = state.model;
+  const id = decision.projectId, path = `/decision/${decision.decisionRef}`;
+  const snapshot = { ...catalogue(key), projects: [{ projectId: old.projectId }],
+    projectCatalogue: { key, gen: fixture.gen, indexPages: 2, total: 2 } };
+  const router = create({ enabled: () => true, fetcher(url, { signal }) {
+    if (url.endsWith('/index-1.json')) return new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      setImmediate(() => resolve(Response.json({ schema: 1, gen: fixture.gen, key, kind: 'index', id: '1', items: [{ projectId: id }] })));
+    });
+    if (url.endsWith(`/detail-${id}.json`)) return Response.json({ ...detail(key), id, items: [details[id]] });
+    return Response.json(detail(key));
+  } });
+  router.applySnapshot(snapshot);
+  const pending = router.navigate(path);
+  router.applySnapshot(plain(snapshot));
+  const result = await pending;
+  assert.equal(result.ok, true, `decision navigation failed: ${result.code}`);
+  assert.deepEqual([ui.projectId, ui.decisionRef, ui.hubTab, entries.map(e => e.path)], [id, decision.decisionRef, 'decisions', [path]]);
+});
+
 test('a rotated index resolves the decision against the replacement catalogue, not the aborted page', async () => {
   const { create, state, ui, entries } = browser();
   const gate = Promise.withResolvers(), next = 'b'.repeat(64), id = decision.projectId;

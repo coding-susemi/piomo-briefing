@@ -216,13 +216,13 @@
       const desc = next.projectCatalogue;
       if (!desc || !Array.isArray(next.projects) || !(desc.indexPages > 1)) return;
       indexController = new g.AbortController();
-      const { signal } = indexController;
+      const { signal } = indexController, key = snapshot(), generation = gen();
       const rows = next.projects.slice();
       let failure;
       state.ui.loadingIndex = true;
       for (let i = 1; i < desc.indexPages; ++i) {
         const page = await artifact('index', String(i), signal);
-        if (signal.aborted || model() !== next) return;
+        if (signal.aborted || snapshot() !== key || gen() !== generation) return;
         if (page.ok === false) { failure = page; break; }
         if (!page.items?.length || rows.length + page.items.length > desc.total) break;
         rows.push(...page.items);
@@ -400,9 +400,12 @@
       const changed = snapshot() !== (next.snapshotKey ?? next.projectCatalogue?.key) || gen() !== (next.gen ?? next.projectCatalogue?.gen);
       const previous = model();
       state.model = next;
-      indexController?.abort();
-      if (changed) Object.assign(state.ui, { projectRows: null, loadingIndex: false, indexError: false });
-      if (!state.ui.projectRows && options.enabled?.()) indexReady = loadIndex(next);
+      // A refresh can replace the model while navigation is awaiting this snapshot's index.
+      if (changed) {
+        indexController?.abort();
+        Object.assign(state.ui, { projectRows: null, loadingIndex: false, indexError: false });
+      }
+      if (!state.ui.projectRows && !state.ui.loadingIndex && options.enabled?.()) indexReady = loadIndex(next);
       if (!changed && previous.details && !next.details && next.projectCatalogue && !http()) {
         Object.defineProperty(next, 'details', { configurable: true, value: previous.details });
       }
