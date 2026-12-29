@@ -49,6 +49,8 @@ import { readProjectArtifact } from './project-publication.mjs';
 import { parseBoardRoute, formatBoardRoute } from './board-routes.mjs';
 import { deniedPageHtml } from './board-deeplinks.mjs';
 import { PROJECT_ID, UUID } from './board-ledger.mjs';
+import { handleLessonAction, handleLessonGet, validLessonActionBody } from './board-lessons.mjs';
+import { getMementoApi } from './memento-bridge.mjs';
 
 const HOST = '127.0.0.1';
 const MAX_CLIENTS = 16;
@@ -60,6 +62,8 @@ const GATED_PATHS = new Set(['/data.json', '/events', '/health', '/memento/state
 const ASSET_PREFIX = '/assets/';
 const CONVO_PREFIX = '/convo/';
 const FEEDBACK_PREFIX = '/feedback/';
+const LESSONS_PREFIX = '/lessons/';
+const MEMENTO_KEY = Symbol.for('omo.memento.api.v1');
 const CONVO_SID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const FEEDBACK_JSON_RE = /^\/feedback\/([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.json$/;
 const FEEDBACK_IMAGE_RE = /^\/feedback\/([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/image\/([0-9a-f]{64})(?:\.png)?$/;
@@ -154,6 +158,59 @@ function duplicateAnswerKey(text, trackValues = true) {
   return null;
 }
 
+function sanitizeReadOnlyMemento(source) {
+  let value;
+  try {
+    value = typeof source === 'function' ? source() : source;
+  } catch (err) {
+    if (!(err instanceof Error)) throw err;
+    return null;
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  let raw;
+  if (MEMENTO_KEY in value) raw = value[MEMENTO_KEY];
+  else if (value.host !== undefined) raw = value.host && typeof value.host === 'object' ? value.host[MEMENTO_KEY] : null;
+  else if (value.mementoApi !== undefined) raw = value.mementoApi;
+  else if (value.api !== undefined) raw = value.api;
+  else raw = value;
+  if (!raw || typeof raw !== 'object') return null;
+  const resolved = getMementoApi({ [MEMENTO_KEY]: raw });
+  if (resolved.ok) {
+    return Object.freeze({
+      version: resolved.value.version,
+      features: Object.freeze([...resolved.value.features]),
+      state: () => resolved.value.state(),
+      handle: () => { throw Object.assign(new Error('FORBIDDEN_MEMENTO_WRITE'), { code: 'FORBIDDEN_MEMENTO_WRITE' }); },
+    });
+  }
+  return resolved.code === 'API_VERSION_UNSUPPORTED' ? Object.freeze({ version: raw.version }) : null;
+}
+
+function retractionBroadcastPayload(info) {
+  return {
+    kind: 'lesson_retracted',
+    projectId: typeof info?.projectId === 'string' ? info.projectId : null,
+    candidateId: typeof info?.candidateId === 'string' ? info.candidateId : null,
+    subjectId: typeof info?.subjectId === 'string' ? info.subjectId : null,
+    reason: typeof info?.reason === 'string' ? info.reason : null,
+    gen: Number.isSafeInteger(info?.gen) ? info.gen : null,
+    flaggedCards: Array.isArray(info?.flaggedCards)
+      ? info.flaggedCards.map((c) => ({
+          cardId: typeof c?.cardId === 'string' ? c.cardId : null,
+          cardRev: Number.isSafeInteger(c?.cardRev) ? c.cardRev : null,
+          ownerActionRequired: c?.ownerActionRequired === true,
+          autoSetStatus: false,
+        }))
+      : [],
+    autoSetStatusCalled: false,
+  };
+}
+
+function safeLessonError(err) {
+  const code = typeof err?.code === 'string' && /^[A-Z0-9_]{1,48}$/.test(err.code) ? err.code : 'LESSON_ERROR';
+  return Object.assign(new Error(`lesson route error: ${code}`), { code });
+}
+
 export function createBoardServer(options) {
   const {
     getPage,
@@ -188,6 +245,7 @@ export function createBoardServer(options) {
     getBoardReport,
     onBoardDecision,
     canReadProject,
+    lessons,
     bodyTimeoutMs = BODY_TIMEOUT_MS,
     feedbackBodyTimeoutMs = FEEDBACK_BODY_TIMEOUT_MS,
     writeTimeoutMs = WRITE_TIMEOUT_MS,
@@ -217,8 +275,31 @@ export function createBoardServer(options) {
   if (tokenBytes && typeof onFeedback === 'function') writeHandlers.set('/feedback', onFeedback);
   if (tokenBytes && typeof onFeedbackAction === 'function') writeHandlers.set('/feedback/action', onFeedbackAction);
   if (tokenBytes && typeof onProjectsRegistry === 'function') writeHandlers.set('/projects/registry', onProjectsRegistry);
+  function hasLessons() {
+    if (!lessons) return false;
+    if (typeof lessons === 'function') return typeof lessons.enabled === 'function' ? lessons.enabled() : true;
+    return typeof lessons === 'object';
+  }
+  function resolveLessonsCtx(op) {
+    if (!hasLessons()) return null;
+    const ctx = typeof lessons === 'function' ? lessons(op) : lessons;
+    return ctx && typeof ctx === 'object' ? ctx : null;
+  }
+  function resolveVerifiedActor(ctx, authenticated) {
+    if (!authenticated || !tokenBytes) return null;
+    const raw = typeof ctx.actor === 'function' ? ctx.actor() : ctx.actor;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    if (raw.authorized !== true || typeof raw.sessionId !== 'string' || raw.sessionId === '') return null;
+    return Object.freeze({ sessionId: raw.sessionId, authorized: true });
+  }
   if (tokenBytes && typeof onOfficeTelemetry === 'function') writeHandlers.set('/telemetry/office', onOfficeTelemetry);
   if (tokenBytes && typeof onBoardDecision === 'function') writeHandlers.set('/board/decision', onBoardDecision);
+  if (tokenBytes && lessons) {
+    writeHandlers.set('/lessons/action', Object.assign(
+      (body, auth) => runLessonAction(body, auth),
+      { enabled: hasLessons },
+    ));
+  }
   let writeInFlight = false;
   const idleWaiters = new Set();
 
@@ -580,7 +661,7 @@ export function createBoardServer(options) {
     if (pathname === '/memento') return !duplicateAnswerKey(text, false) && validMemento(value) ? value : null;
     if (pathname === '/answer' || pathname === '/profiles' || pathname === '/feedback'
       || pathname === '/feedback/action' || pathname === '/projects/registry' || pathname === '/telemetry/office'
-      || pathname === '/board/decision') {
+      || pathname === '/board/decision' || pathname === '/lessons/action') {
       const duplicate = duplicateAnswerKey(text, pathname === '/answer');
       if (duplicate) return { [DUPLICATE_KEY]: duplicate };
     }
@@ -593,6 +674,7 @@ export function createBoardServer(options) {
       case '/projects/registry': return validProjectsRegistry(value) ? value : null;
       case '/telemetry/office': return validOfficeTelemetry(value) ? value : null;
       case '/board/decision': return validBoardDecision(value) ? value : null;
+      case '/lessons/action': return validLessonActionBody(value) ? value : null;
       default: return null;
     }
   }
@@ -631,6 +713,10 @@ export function createBoardServer(options) {
       json(res, refusal[0], { ok: false, code: refusal[1] });
       return;
     }
+    if (pathname === '/lessons/action' && req.url.includes('?')) {
+      json(res, 400, { ok: false, code: 'BAD_QUERY' });
+      return;
+    }
     if (writeInFlight) {
       json(res, 429, { ok: false, code: 'BUSY' }, { 'Retry-After': '1' });
       return;
@@ -662,7 +748,10 @@ export function createBoardServer(options) {
       let result;
       try {
         slotHandedToCallback = true;
-        result = await callWriteHandler(handler, body);
+        const invoke = pathname === '/lessons/action'
+          ? (b) => handler(b, { authenticated: Boolean(tokenBytes && tokenMatches(req.headers['x-board-token'])) })
+          : handler;
+        result = await callWriteHandler(invoke, body);
       } catch (err) {
         report('server:sse', err);
         json(res, 500, { ok: false, code: 'INTERNAL' });
@@ -682,6 +771,85 @@ export function createBoardServer(options) {
       recoverSse();
     } finally {
       if (!slotHandedToCallback) releaseWrite();
+    }
+  }
+
+  async function serveLessonGet(req, res) {
+    try {
+      const ctx = resolveLessonsCtx('read');
+      if (!ctx) {
+        plain(res, 404, 'not found');
+        return;
+      }
+      if (ctx.paused) {
+        json(res, 503, { ok: false, code: 'PAUSED' });
+        return;
+      }
+      const store = typeof ctx.store === 'function' ? ctx.store() : ctx.store;
+      if (!store) {
+        plain(res, 404, 'not found');
+        return;
+      }
+      const publicMode = typeof ctx.publicMode === 'function' ? ctx.publicMode() : ctx.publicMode;
+      const flags = typeof ctx.flags === 'function' ? ctx.flags() : ctx.flags;
+      const memento = sanitizeReadOnlyMemento(ctx.memento);
+      const result = await handleLessonGet({
+        url: req.url,
+        store,
+        memento,
+        flags,
+        canRead: ctx.canRead,
+        publicMode,
+        now: ctx.now,
+        ...(ctx.pageSize !== undefined ? { pageSize: ctx.pageSize } : {}),
+      });
+      json(res, result.status, result.json);
+      recoverSse();
+    } catch (err) {
+      if (!(err instanceof Error)) throw err;
+      report('server:sse', safeLessonError(err));
+      json(res, 500, { ok: false, code: 'INTERNAL' });
+    }
+  }
+
+  async function runLessonAction(body, auth) {
+    try {
+      const ctx = resolveLessonsCtx('write');
+      if (!ctx) return { status: 404, json: { ok: false, code: 'NOT_FOUND' } };
+      if (ctx.paused) return { status: 503, json: { ok: false, code: 'PAUSED' } };
+      if (ctx.busy) return { status: 429, json: { ok: false, code: 'BUSY' } };
+      const store = typeof ctx.store === 'function' ? ctx.store() : ctx.store;
+      if (!store) return { status: 404, json: { ok: false, code: 'NOT_FOUND' } };
+      const publicMode = typeof ctx.publicMode === 'function' ? ctx.publicMode() : ctx.publicMode;
+      const flags = typeof ctx.flags === 'function' ? ctx.flags() : ctx.flags;
+      const actor = resolveVerifiedActor(ctx, auth?.authenticated === true);
+      const memento = sanitizeReadOnlyMemento(ctx.memento);
+      const onRetracted = async (info) => {
+        sendEvent('lesson_retracted', retractionBroadcastPayload(info));
+        if (typeof ctx.onRetracted === 'function') {
+          try {
+            await ctx.onRetracted(info);
+          } catch (err) {
+            if (!(err instanceof Error)) throw err;
+            report('server:sse', safeLessonError(err));
+          }
+        }
+      };
+      return await handleLessonAction({
+        body,
+        store,
+        actor,
+        canRead: ctx.canRead,
+        publicMode,
+        flags,
+        memento,
+        now: ctx.now,
+        onRetracted,
+      });
+    } catch (err) {
+      if (!(err instanceof Error)) throw err;
+      report('server:sse', safeLessonError(err));
+      return { status: 500, json: { ok: false, code: 'INTERNAL' } };
     }
   }
 
@@ -791,6 +959,15 @@ export function createBoardServer(options) {
         return;
       }
       plain(res, 404, 'not found');
+      return;
+    }
+    if (pathname.startsWith(LESSONS_PREFIX)) {
+      const site = req.headers['sec-fetch-site'];
+      if (site !== undefined && !SITE_OK.has(site)) {
+        json(res, 403, { ok: false, code: 'FORBIDDEN_SITE' });
+        return;
+      }
+      await serveLessonGet(req, res);
       return;
     }
     if (GATED_PATHS.has(pathname) || pathname.startsWith(ASSET_PREFIX) || pathname.startsWith(CONVO_PREFIX)

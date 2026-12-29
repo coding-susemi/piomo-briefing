@@ -201,6 +201,7 @@ export function createServerHost(options) {
     getBoardReport,
     boardDecision,
     canReadProject,
+    lessons,
     reclaimStale,
     onError = () => {},
     onRecover = () => {},
@@ -388,6 +389,11 @@ export function createServerHost(options) {
     getBoardReport: typeof getBoardReport === 'function' ? (target) => (enabledNow() ? getBoardReport(target) : PAUSED_REPLY) : undefined,
     boardDecision: typeof boardDecision === 'function' ? (body) => (enabledNow() ? boardDecision(body) : PAUSED_REPLY) : undefined,
     canReadProject: typeof canReadProject === 'function' ? (projectId) => canReadProject(projectId) === true : undefined,
+    lessons: typeof lessons === 'function'
+      ? () => (enabledNow() ? lessons() : { paused: true })
+      : lessons && typeof lessons === 'object'
+        ? () => (enabledNow() ? lessons : { paused: true })
+        : undefined,
   };
 
   async function replaceFile(path, text) {
@@ -915,6 +921,23 @@ export function createServerHost(options) {
       getBoardReport: (target) => (typeof e.driver.getBoardReport === 'function' ? e.driver.getBoardReport(target) : null),
       onBoardDecision: phase0Write(e, 'boardDecision'),
       canReadProject: (projectId) => (typeof e.driver.canReadProject === 'function' ? e.driver.canReadProject(projectId) === true : true),
+      lessons: Object.assign(
+        (op) => {
+          if (typeof e.driver.lessons !== 'function') return null;
+          if (op === 'write' && (e.handingOver || e.graceTimer)) return { busy: true };
+          const ctx = e.driver.lessons();
+          if (!ctx || typeof ctx !== 'object') return null;
+          if (ctx.paused) return ctx;
+          return {
+            ...ctx,
+            onRetracted: async (info) => {
+              if (typeof ctx.onRetracted === 'function') await ctx.onRetracted(info);
+              if (e.clients > 0) void rebroadcast(e);
+            },
+          };
+        },
+        { enabled: () => typeof e.driver.lessons === 'function' },
+      ),
       generation: e.driver.generation,
       portBase,
       portCount: PORT_COUNT,
