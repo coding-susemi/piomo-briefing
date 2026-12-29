@@ -1579,7 +1579,7 @@ function makeRenderer(store, now, opts) {
         isAlive, fs, pendingDeliveries: opts.pendingDeliveries, generation, server: info.server, serverError: info.error, stateDir: store.root,
         full: true,
       });
-      const published = publishBoardProjects(publishRoadmaps(full, store), store, now);
+      const published = publishBoardProjects(publishRoadmaps(full, store), store, now, snap);
       const vm = projectBoardModel(published, now, { fold: opts.fold });
       vm.seq = seq;
       capSize(vm); // the seq text is part of data.js: confirm the cap on the final text

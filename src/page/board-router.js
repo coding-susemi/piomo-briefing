@@ -228,8 +228,8 @@
         rows.push(...page.items);
       }
       state.ui.loadingIndex = false;
-      if (rows.length === desc.total) state.ui.projectRows = rows;
-      else state.ui.indexError = true;
+      state.ui.indexError = rows.length !== desc.total;
+      if (!state.ui.indexError) state.ui.projectRows = rows;
       render?.();
       return failure;
     }

@@ -23,6 +23,22 @@ if (process.env.OMO_TEST_MUTANT_HOOKS) console.log(`TEST-PID ${process.pid}`);
 let windowNo = 0;
 const nextBase = () => 47400 + (process.pid % 30) * 24 + (windowNo++ % 2) * 12;
 
+test('live publication uses the same raw legacy plan snapshot when the driver omits session plans', async t => {
+  const dir = tempState(), store = seed(dir);
+  const projectId = 'prj_11111111-1111-4111-8111-111111111111', planId = 'p9b4b80a80f3a';
+  store.replace('board-v1/registry.json', { schema: 'briefing.registry/1', revision: 0,
+    projects: [{ projectId, name: 'Snapshot', ownerSessionId: 's1', deleted: false }], bindings: [], triage: [], requestIds: [] });
+  const snap = { ...store.readSnapshot(), sessions: [{ sid: 's1', meta: { projectId, planIds: [planId] } }],
+    plans: [{ planId, status: { bySessionId: 's1', skeleton: { tasks: [{ id: '1' }] }, boxes: { 1: 'x' } } }] };
+  const h = makeHost(dir, { opts: { readSnapshot: () => snap,
+    buildFull: () => ({ sessions: [{ id: 's1', projectId }] }), project: full => full } });
+  t.after(async () => { await h.host.release(); removeState(dir); });
+  const port = portOf((await h.host.ensure()).url);
+  const vm = JSON.parse((await get(port, '/data.json')).body);
+  assert.equal(vm.projects[0].progressDisplay, '1/1');
+  assert.equal(vm.projectModel, undefined);
+});
+
 test('folded report images are authorized from the full model across rebuilds; an unknown asset stays 404', async (t) => {
   const dir = tempState();
   const store = seed(dir);

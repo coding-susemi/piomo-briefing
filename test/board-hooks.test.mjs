@@ -8,9 +8,30 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createBriefingExtension } from '../extension.mjs';
+import { openStore } from '../src/store.mjs';
+import { renderPage } from '../src/render.mjs';
+import { readProjectDescriptor } from '../src/project-publication.mjs';
 import { makeFakePi, makeCtx } from './helpers/fake-pi.mjs';
 
 const HERDR = 'C:/bin/herdr.exe';
+
+test('file publication preserves sibling request identity and snapshot-only plans in bounded project detail', t => {
+  const store = openStore(lead(t).stateDir);
+  const now = 1800000000000, projectId = 'prj_11111111-1111-4111-8111-111111111111', planId = 'p9b4b80a80f3a';
+  const sessionId = 'sess-A', requestId = 'same-question';
+  store.replace('board-v1/registry.json', { schema: 'briefing.registry/1', revision: 0,
+    projects: [{ projectId, name: 'Sibling', ownerSessionId: sessionId, deleted: false }], bindings: [], triage: [], requestIds: [] });
+  const snap = { ...store.readSnapshot(), sessions: [{ sid: sessionId, meta: { projectId, lastActivityAt: now, planIds: [planId] } }],
+    plans: [{ planId, status: { bySessionId: sessionId, skeleton: { tasks: [{ id: '1' }] }, boxes: { 1: 'x' } } }],
+    decisions: [1, 2].map(id => ({ id, sessionId, requestId, source: 'question-timeout', question: `Q${id}`, createdAt: now - 3 + id })) };
+  const result = renderPage({ ...store, readSnapshot: () => snap }, now);
+  assert.ok(result.ok, result.error);
+  const { key } = readProjectDescriptor(store);
+  const detail = JSON.parse(store.readText(`project-data/${key}/detail-${projectId}.json`)).items[0];
+  assert.deepEqual(detail.decisions.map(d => [d.requestId, d.supersededBy]), [[requestId, undefined], [requestId, undefined]]);
+  assert.equal(detail.counts.openDecisions, 2);
+  assert.equal(detail.progressDisplay, '1/1');
+});
 
 // node's execFile(file, args, options, callback); each call answers with the next scripted reply
 function fakeExec(replies = []) {

@@ -58,12 +58,14 @@
   var root, badge, statusEl, linkEl, errEl, applyTimer = null, releaseTimer = null, sessionJson = {}, glowTimers = {};
   var heldForBusy = false;
   var shell, main, sideList, rail, tabs, trimEl, router, routeReady = false;
+  var routeAlert, retryRoute, userNavigated = false;
   var profilesCtl = null;
   var profilesSaveAckPending = false;
   var regionHtml = Object.create(null), scrollMemory = Object.create(null), renderedKey = null;
   var cardsView = null, cardsEpoch = 0, cardsRead = 0, cardsOwnerAction = null;
   var cardsRestore = null, linksRequest = null, linksEnabled = false;
   var lessonsView = null, lessonsKey = '', lessonsProject = '';
+  var hubFeedback = null, hubFeedbackKey = '';
   // A constant region keeps TASK14's own DOM, filters and expanded rows outside string-rendered agent updates.
   var CARDS_REGION = '<section><h1 class="mc-h1" aria-label="메멘토">메멘토</h1><p id="memento-load" role="status"></p><div id="memento-cards"></div></section>';
   var OFFICE_REGION = '<section id="office" class="of" aria-label="사무실"></section>'; // office-view.js draws in it
@@ -151,6 +153,14 @@
     wrap.insertBefore(trimEl, tabs);
     badge.addEventListener('click', guard('badge', apply));
     if (g.BriefBoardRouter && g.BriefProjectHub) {
+      routeAlert = doc.createElement('div');
+      routeAlert.id = 'route-error';
+      routeAlert.setAttribute('role', 'alert');
+      routeAlert.className = 'trimmed-note';
+      routeAlert.hidden = true;
+      routeAlert.innerHTML = '<span></span> <button type="button" class="sh-chip" data-act="route-retry">다시 시도</button> ' +
+        '<button type="button" class="sh-chip" data-act="route-home">홈으로</button>';
+      wrap.insertBefore(routeAlert, tabs);
       router = g.BriefBoardRouter.create({
         state: state, main: main, render: render,
         enabled: function () { return state.ui.projectBoard; },
@@ -173,14 +183,13 @@
         },
         onShell: function (entry) {
           if (!state.ui.projectBoard) return;
+          state.ui.routeError = null;
           cardsRestore = entry.briefingShell === 'memento' ? entry.card : null;
           state.ui = g.BriefShell.reduce(state.ui, { type: 'view', key: entry.briefingShell });
           state.ui.peek = false;
           render();
         },
-        onError: function (err) {
-          if (state.ui.projectBoard && main.querySelector('#ph-result')) main.querySelector('#ph-result').textContent = err.message;
-        }
+        onError: syncRouteError
       });
     }
     if (g.BriefRoadmapNavigation) g.BriefRoadmapNavigation.bind(root, g.BriefPage, main);
@@ -662,6 +671,27 @@
       reportVersion: null, focusPinId: null, decisionRef: null, routeError: null, hubTab: null });
     hubPane = '';
   }
+  function syncRouteError() {
+    if (!routeAlert) return;
+    var err = state.ui.routeError;
+    routeAlert.hidden = !err;
+    if (!err) return;
+    var messages = {
+      403: '이 항목을 열 권한이 없습니다.',
+      404: '요청한 항목을 찾을 수 없습니다.',
+      410: '항목이 만료되었거나 삭제되었습니다.',
+      STALE_SNAPSHOT: '상황판이 갱신되었습니다. 다시 열어 주세요.',
+      BAD_ROUTE: '올바른 상황판 주소가 아닙니다.'
+    };
+    routeAlert.querySelector('span').textContent = messages[err.code] || '상황판에 연결할 수 없습니다. 연결을 확인하세요.';
+  }
+  function navigate(route) {
+    userNavigated = true;
+    retryRoute = route;
+    state.ui.routeError = null;
+    syncRouteError();
+    return router.navigate(route);
+  }
   function leaveRoute(action) {
     if (!router || !state.ui.projectBoard) return;
     var manual = action.type === 'open' || action.type === 'active' ||
@@ -681,6 +711,7 @@
     if (!moving) clearProject();
   }
   function dispatch(action) {
+    if (['open', 'active', 'view', 'close'].includes(action.type)) userNavigated = true;
     var active = doc.activeElement;
     var sideToggle = active && active.getAttribute && active.getAttribute('data-sh') === 'toggleSide';
     var overlay = overlayOpen();
@@ -900,6 +931,7 @@
     }
   }
   function render() {
+    syncRouteError();
     saveScroll();
     var base = sessionById(shownSid());
     if (base && foldKeyOf(base) && !cachedFull(base)) ensureFull(base.id);
@@ -934,7 +966,8 @@
       if (project) {
         var detail = state.ui.projectDetail;
         html = g.BriefProjectHub.render(detail, state.ui, {
-          rows: g.BriefView.projectRows(model, state.ui), comparison: detail && detail.comparison,
+          hybrid: true, generatedAt: model.generatedAt, rows: g.BriefView.projectRows(model, state.ui), comparison: detail?.comparison,
+          current: detail?.currentImageMeta, writable: privateBoard(model) && !!boardToken(),
           lessons: detail && detail.lessons || model.lessons, flags: model.flags, publicMode: !!model.publicMode
         });
       } else if (state.ui.view === 'profiles') {
@@ -1028,7 +1061,7 @@
       }
       if (office) g.BriefOfficeView.render(doc.getElementById('office'), model, state.ui);
       mountTools(tools, s, model);
-      syncLessons();
+      syncHub();
       if (cards && !cardsView) {
         var restore = cardsRestore;
         cardsRestore = null;
@@ -1070,13 +1103,50 @@
     renderedKey = key;
   }
 
+  function syncHub() {
+    syncLessons();
+    var ui = state.ui, model = state.model, detail = ui.projectDetail;
+    var lead = detail && (detail.assigneeSessionId || detail.ownerSessionId);
+    var host = ui.view === 'project' && (ui.hubTab === 'feedback' || ui.hubTab === 'results') &&
+      lead && privateBoard(model) && state.transport === 'http' && boardToken() && model.flags.visualFeedbackWrite === true &&
+      main.querySelector('[data-hub-feedback]');
+    if (host && host.closest('[data-readonly]')) host = null;
+    var key = host && JSON.stringify([detail.projectId, lead, detail.sessions?.find(s => s.id === lead)?.incarnationId,
+      detail.currentImageMeta?.image, detail.feedback?.map(f => [f.feedbackId, f.deletedAt, f.image?.sha256])]);
+    if (hubFeedback && key === hubFeedbackKey) {
+      // The composer holds the selected bitmap and unsaved pin text, not just input values.
+      if (host !== hubFeedback.host) {
+        host.parentNode.insertBefore(hubFeedback.host, host);
+        host.remove();
+      }
+      return;
+    }
+    hubFeedback?.destroy();
+    hubFeedbackKey = key;
+    hubFeedback = host ? g.BriefProjectHub.mountFeedback(main, {
+      project: detail, token: boardToken(), live: true, writable: true,
+      reportVersion: ui.reportVersion, current: detail.currentImageMeta
+    }) : null;
+  }
+  async function lessonFetch(url, options) {
+    var response = await g.fetch(url, options);
+    if (url === '/lessons/action' && response.status === 403) {
+      return { ok: false, json: async function () {
+        return { ok: false, code: '등록 권한이 없습니다.', readOnly: true };
+      } };
+    }
+    return response;
+  }
   function syncLessons() {
     if (!g.BriefLessonInbox || !g.BriefProjectHub) return;
     var ui = state.ui, model = state.model, detail = ui.projectDetail;
-    var host = ui.hubTab === 'knowledge' && detail && main.querySelector('[data-lesson-inbox]');
+    var host = ui.view === 'project' && (ui.hubTab === 'knowledge' || ui.hubTab === 'memento') &&
+      detail && main.querySelector('[data-lesson-inbox]');
     var flags = model?.flags || {}, live = state.transport === 'http' && privateBoard(model);
     var publicMode = !!(ui.publicMode || model?.publicMode);
-    var key = [detail?.projectId, live, publicMode, flags.lessonCandidates, flags.lessonPromotion,
+    var inbox = detail?.lessons || model?.lessons;
+    var owner = live && flags.lessonPromotion === true && (inbox?.capabilities?.lessonAction ?? model?.capabilities?.lessonAction ?? true);
+    var key = [detail?.projectId, live, publicMode, flags.lessonCandidates, owner,
       flags.lessonRecommendations].join(':');
     if (host && lessonsView?.host === host && lessonsKey === key) return;
     var previous = host && !publicMode && lessonsProject === detail.projectId && lessonsView?.snapshot;
@@ -1086,9 +1156,9 @@
     lessonsKey = key;
     lessonsProject = detail.projectId;
     lessonsView = g.BriefProjectHub.mountLessons(main, {
-      router: router, projectId: lessonsProject, flags: flags, publicMode: publicMode,
-      live: live, owner: live && flags.lessonPromotion === true, token: live ? boardToken() : '',
-      inbox: previous || detail.lessons || model.lessons, refreshOnMount: live
+      router: { navigate: navigate }, project: detail, projectId: lessonsProject, flags: flags, publicMode: publicMode,
+      live: live, owner: owner, token: live ? boardToken() : '', fetch: lessonFetch,
+      inbox: previous || inbox, refreshOnMount: live
     });
   }
   function openCardSource(path, card) {
@@ -1210,7 +1280,15 @@
       state.ui = g.BriefShell.reduce(state.ui, { type: 'view', key: 'home' });
       if (g.history?.replaceState) g.history.replaceState(null, '', state.transport === 'http' ? '/' : '#');
     }
-    if (projects && !state.ui.projectBoard && !state.ui.active && state.ui.view === 'conv') state.ui.view = 'home';
+    if (projects && state.ui.uiGen !== 'ab-hybrid-v1' && (model.projectCatalogue || g.BriefView.projectRows(model, {}).length)) {
+      // Mark the in-memory preferences too: storage may be blocked for this entire stream.
+      state.ui.uiGen = 'ab-hybrid-v1';
+      var loc = g.location;
+      var bare = !loc.hash && !loc.search && (state.transport === 'file' || !loc.pathname || loc.pathname === '/');
+      if (bare && g.history?.state == null && !userNavigated) {
+        Object.assign(state.ui, { view: 'home', active: null, storedOfficeView: false, peek: false });
+      }
+    }
     state.ui.projectBoard = projects;
     if (router) router.applySnapshot(model);
     else state.model = model;
@@ -1227,7 +1305,7 @@
     runHooks(hooks.beforeApply, model);
     render();
     if (router && !routeReady) {
-      g.BriefProjectHub.bind(main, { state: state, router: router, assignee: { token: boardToken() }, onTab: syncLessons,
+      g.BriefProjectHub.bind(main, { state: state, router: router, delegateRoutes: false, assignee: { token: boardToken() }, onTab: syncHub,
         get publicMode() { return !!(state.model && state.model.publicMode); } });
       router.handleLocation();
       routeReady = true;
@@ -1487,11 +1565,36 @@
 
   function onClick(ev) {
     if (ev.target.closest('[inert]')) return;
+    var choice = ev.target.closest('button[data-hub-decision]');
+    if (choice && main.contains(choice)) {
+      if (!ev.defaultPrevented && !choice.disabled && !choice.hasAttribute('disabled') && !choice.closest('[data-readonly]') &&
+          privateBoard(state.model) && answerToken && boardToken() === answerToken) sendHubChoice(choice);
+      return;
+    }
+    var link = ev.target.closest('a[data-board-path],button[data-board-path]');
+    if (link) {
+      if (!router || !root.contains(link) || ev.defaultPrevented || ev.button !== 0 ||
+          ev.altKey || ev.metaKey || ev.ctrlKey || ev.shiftKey) return;
+      if (link.tagName === 'A') ev.preventDefault();
+      if (link.disabled || link.hasAttribute('disabled') || link.getAttribute('aria-disabled') === 'true') return;
+      var route = g.BriefBoardRouter.parseBoardRoute(link.getAttribute('data-board-path'));
+      if (route) navigate(route);
+      return;
+    }
     var t = ev.target.closest('[data-copy],[data-act],[data-goto]');
     if (!t || !root.contains(t)) return;
     if (t.hasAttribute('data-copy')) { copy(t.getAttribute('data-copy'), t); return; }
     if (t.hasAttribute('data-goto')) { ev.preventDefault(); goTo(t.getAttribute('data-goto')); return; }
     var act = t.getAttribute('data-act');
+    if (act === 'route-retry') {
+      if (retryRoute) navigate(retryRoute);
+      else router.handleLocation();
+      return;
+    }
+    if (act === 'route-home') {
+      dispatch({ type: 'view', key: 'home' });
+      return;
+    }
     if (act === 'project-filter') {
       var criterion = t.getAttribute('data-key');
       state.ui.projectFilter = criterion;
@@ -1716,6 +1819,35 @@
     answerToken = boardToken();
     state.ui.live = answerToken !== '';
     if (state.ui.live) restoreAfterReload();
+  }
+
+  function sendHubChoice(button) {
+    var d = button.dataset, article = button.closest('article'), body;
+    // Report answers are revision-bound writes. Never resend through the legacy session endpoint.
+    if (d.endpoint === '/board/decision') {
+      body = { requestId: g.crypto.randomUUID(), reportId: d.reportId, expectedReportRev: Number(d.expectedReportRev),
+        decisionRef: d.decisionRef, answer: { option: d.choice } };
+    } else if (d.endpoint === '/answer' && !d.reportId) {
+      body = { id: Number(d.id), sessionId: d.sessionId, option: d.choice };
+    } else return;
+    var choices = article.querySelectorAll('[data-hub-decision]');
+    choices.forEach(function (b) { b.disabled = true; });
+    var status = article.querySelector('[role="status"]');
+    if (!status) {
+      status = doc.createElement('p');
+      status.setAttribute('role', 'status');
+      article.appendChild(status);
+    }
+    status.textContent = '답변을 보내는 중입니다.';
+    postJson(d.endpoint, body).then(guard('hub decision', function (res) {
+      if (!main.contains(article)) return;
+      if (res.status === 200 && res.json?.ok) status.textContent = '답변을 저장했습니다.';
+      else if (res.status === 409) status.textContent = '결정이 변경되었습니다. 최신 내용을 확인하세요.';
+      else {
+        status.textContent = res.status === 403 ? '답변할 권한이 없습니다.' : ANSWER_TEXT.network;
+        choices.forEach(function (b) { b.disabled = false; });
+      }
+    }));
   }
 
   function validKey(k) { return typeof k === 'string' && /^[1-9]\d{0,14}$/.test(k); }

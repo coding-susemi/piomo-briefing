@@ -152,7 +152,7 @@ class Element {
     this.writes++;
     this.childNodes.forEach(n => n.parentNode = null); this.childNodes = [];
     let cur = this;
-    const re = /<!--[\s\S]*?-->|<\/([\w-]+)\s*>|<([\w-]+)((?:\s+[\w:-]+(?:="[^"]*")?)*)\s*>|([^<]+)/y;
+    const re = /<!--[\s\S]*?-->|<\/([\w-]+)\s*>|<([\w-]+)((?:\s+[\w:-]+(?:="[^"]*")?)*)\s*(\/?)>|([^<]+)/y;
     for (let at = 0; at < html.length;) {
       re.lastIndex = at; const m = re.exec(html);
       assert.ok(m, 'unparsed markup: ' + html.slice(at, at + 100)); at = re.lastIndex;
@@ -161,8 +161,8 @@ class Element {
       else if (m[2]) {
         const n = new Element(m[2], this.win);
         for (const a of m[3].matchAll(/([\w:-]+)(?:="([^"]*)")?/g)) n.attrs[a[1]] = decode(a[2] ?? '');
-        cur.appendChild(n); if (!VOID.has(n.tagName)) cur = n;
-      } else if (m[4]) cur.appendChild(new Text(decode(m[4])));
+        cur.appendChild(n); if (!m[4] && !VOID.has(n.tagName)) cur = n;
+      } else if (m[5]) cur.appendChild(new Text(decode(m[5])));
     }
     assert.equal(cur, this, 'balanced markup');
   }
