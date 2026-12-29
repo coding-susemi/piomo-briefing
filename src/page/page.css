@@ -285,24 +285,30 @@ details[open] > summary .chev { transform: rotate(90deg); }
 
 /* Concept A workspace. The shell owns scrolling; project text is never clipped. */
 .project-home.sheet {
-  --sheet-stack: 14px; --sheet-gap: var(--sp-5); --sheet-inset: 36px clamp(32px, 4.4vw, 72px) 56px;
-  --sheet-heading: clamp(1.65rem, 2.4vw, 2.2rem); --sheet-title: 1.2rem; --priority-title: 1.0625rem;
+  --sheet-stack: 14px; --sheet-gap: var(--sp-5); --sheet-inset: 24px clamp(16px, 1.8vw, 24px) 48px;
+  --sheet-heading: clamp(1.65rem, 2.2vw, 2.15rem); --sheet-title: 1.2rem; --priority-title: 1.0625rem;
   --emblem-size: 38px; --emblem-icon: 23px; --emblem-radius: 11px; --meter-height: 7px;
-  display: block; max-width: 1230px; margin-inline: auto; padding: var(--sheet-inset);
+  display: block; width: 100%; max-width: none; margin-inline: 0; padding: var(--sheet-inset);
   background: var(--b-paper); color: var(--b-ink); font-size: var(--body);
 }
 .project-home .cover {
-  display: grid; grid-template-columns: minmax(0, 1fr) 46%; align-items: center;
-  gap: var(--sp-3) var(--sp-4); min-height: 124px; margin-bottom: var(--sp-6);
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 38%); align-items: center;
+  gap: var(--sp-3) var(--sp-5); min-height: 116px; margin-bottom: var(--sp-5);
 }
 .project-home .cover h1 { margin: 0; font-size: var(--sheet-heading); line-height: 1.38; letter-spacing: -.04em; }
 .project-home .cover div small { display: block; margin-top: var(--sp-2); }
 .project-home .landscape { width: 100%; max-width: 480px; grid-area: 1 / 2 / 3; justify-self: end; }
-.project-home .cover .ph-lookup { width: 100%; max-width: 26rem; grid-template-columns: auto minmax(0, 1fr) auto auto; }
+.project-home .cover .ph-lookup { width: 100%; max-width: 28rem; grid-template-columns: auto minmax(0, 1fr) auto auto; }
 .project-home .ph-lookup strong, .project-home .ph-lookup [role="status"]:empty { display: none; }
 .project-home .ph-lookup small { grid-column: auto; }
 .project-home .ph-lookup, .project-home small, .project-home .ph-meta { font-size: var(--small); color: var(--b-dim); }
 .project-home .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sheet-gap); }
+@media (min-width: 1440px) {
+  .project-home .pair:not(.priorities) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (min-width: 2100px) {
+  .project-home .pair:not(.priorities) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
 .project-home .priorities { margin-bottom: var(--sp-5); }
 .project-home .priority:only-child { grid-column: 1 / -1; }
 .project-home .s0 { --signal: var(--action); --tone: var(--warm); }
@@ -367,7 +373,7 @@ details[open] > summary .chev { transform: rotate(90deg); }
 .project-home progress::-webkit-progress-value { background: var(--b-accent); border-radius: var(--r-sm); }
 .project-home progress::-moz-progress-bar { background: var(--b-accent); border-radius: var(--r-sm); }
 @media (max-width: 1180px) {
-  .project-home.sheet { --sheet-gap: var(--sp-4); --sheet-inset: 28px 26px 42px; }
+  .project-home.sheet { --sheet-gap: var(--sp-4); --sheet-inset: 20px 20px 40px; }
   .project-home .priority { display: grid; gap: var(--sp-2); padding: var(--sp-4); }
   .project-home .cover .ph-lookup { grid-template-columns: auto minmax(0, 1fr) auto; }
   .project-home .ph-lookup small { grid-column: 2 / -1; }
@@ -376,7 +382,7 @@ details[open] > summary .chev { transform: rotate(90deg); }
   .project-home .pair:not(.priorities) { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 760px) {
-  .project-home.sheet { --sheet-inset: var(--sp-5) var(--sp-4) 40px; --priority-title: var(--body); }
+  .project-home.sheet { --sheet-inset: var(--sp-4) var(--sp-4) 36px; --priority-title: var(--body); }
   .project-home .cover { grid-template-columns: minmax(0, 1fr) 36%; gap: var(--sp-3) var(--sp-2); min-height: 84px; margin-bottom: var(--sp-4); }
   .project-home .landscape { grid-row: 1; }
   .project-home .cover .ph-lookup { grid-column: 1 / -1; }

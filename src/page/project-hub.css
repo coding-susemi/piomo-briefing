@@ -183,7 +183,7 @@
 }
 .ph.sheet .ph-stages [data-stage] > summary:hover { background: var(--b-hover); }
 .ph.sheet .phase {
-  display: grid; grid-template-columns: 2em minmax(0, 1fr) minmax(8em, 30%); align-items: center;
+  display: grid; grid-template-columns: 2em minmax(0, 1fr) minmax(8em, 26%); align-items: center;
   gap: var(--sp-3); width: 100%; min-height: var(--hit); padding-block: var(--sp-3);
 }
 .ph.sheet .phase > span:first-child { color: var(--b-dim); font-size: var(--small); }

@@ -43,7 +43,7 @@
 .sh-main { flex: 1; min-height: 0; overflow: auto; }
 .sh-main:has(dialog[open]), body:has(dialog[open]) { overflow: hidden; }
 .sh-wrap > .live-status, .sh-wrap > .live-link { flex: none; }
-.trimmed-note { flex: none; margin: 0; padding: 4px 12px; color: var(--muted); font-size: var(--fs-sm); }
+.trimmed-note { flex: none; margin: 0; padding: 6px clamp(16px, 1.8vw, 24px); color: var(--muted); font-size: var(--fs-sm); }
 .trimmed-note[hidden] { display: none; }
 .sh-main .overview { padding: 0 var(--sp-2) var(--sp-2); }
 .sh-main .overview .card { margin-bottom: var(--sp-1); }
@@ -123,6 +123,9 @@
 #sh-global :focus-visible { outline-offset: -2px; }
 .sh-projects:is([data-view="home"], [data-view="project"]) .sh-tabs,
 .sh-projects:is([data-view="home"], [data-view="project"], [data-view="plans"], [data-view="memento"]) :is(.sh-side, .sh-edge, .sh-topen) { display: none; }
+@media (min-width: 900px) {
+  .sh-projects[data-view="profiles"] :is(.sh-tabs, .sh-side, .sh-edge, .sh-topen) { display: none; }
+}
 .sh-projects :is(.sh-set .sh-chip, .sh-set .alarm-sound, .sh-ib, .sh-topen, .sh-tadd) {
   min-width: var(--hit); min-height: var(--hit);
 }
