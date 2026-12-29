@@ -335,6 +335,7 @@ button.sh-tg:hover { background: var(--hov); color: var(--tx); }
 }
 /* phone (visual-qa D1): every shell control is a 44 px target (tokens.css --hit) with 8 px between neighbours. */
 @media (max-width: 599px) {
+  .sh-main .overview { padding-inline: var(--sp-4); }
   :root { --sh-rail-gap: var(--sp-2); }
   .sh-k, .sh-iq, .sh-w { word-break: keep-all; overflow-wrap: anywhere; text-wrap: balance; }
   .sh-n { top: auto; right: -2px; bottom: -4px; line-height: 18px; } /* the larger phone count sits on the corner, off the icon */

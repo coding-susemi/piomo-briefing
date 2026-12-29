@@ -1,8 +1,10 @@
 /* omo-briefing design tokens: the first stylesheet of the page (src/render.mjs PAGE_CSS), so every later sheet can name
  * them. Values are the approved look (board-ui-polish todo 1 mockup); colour literals live only in this file and the
  * other sheets reach them through their own variables (page.css --bg/--fg/..., shell.css --sel/--tx/..., convo.css --cv-*).
- * Light and dark: color-scheme + light-dark(), so the page follows prefers-color-scheme (there is no theme switch).
+ * Follow the system until the user chooses a scheme in Settings. Both schemes use the same light-dark() roles.
  * Type: system UI fonts only, 14px / 1.5, weights 400 / 500 / 600. */
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 :root {
   color-scheme: light dark;
 

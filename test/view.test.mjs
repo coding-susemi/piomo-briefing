@@ -104,7 +104,7 @@ test('sidebar holds the status filters; tabs is the only top row and contains on
 test('top summary line and gray note', () => {
   const view = loadView();
   const html = view.renderOverview(FIXTURE, {});
-  assert.match(marks(html), /결정 대기 5 · 막힘 1 · 오래됨 1 · \[clock\] 마지막 갱신 \d\d:\d\d/);
+  assert.match(marks(html), /<span>결정 대기 5<\/span> · <span>막힘 1<\/span> · <span>오래됨 1<\/span> · <span>\[clock\] 마지막 갱신 \d\d:\d\d<\/span>/);
   assert.ok(html.includes('브리핑이 켜진 대화 6개만 보입니다 - 설치 전부터 열려 있던 대화는 새로 열어야 나타납니다'));
 });
 
@@ -711,6 +711,55 @@ test('hostile fixture strings stay text per surface: title, headline, decision q
 });
 
 // ---- Proposal A home screen layout and behaviour --------------------------------------------------------------------
+
+test('compact Home bounds waiting before blockers and retains the old answer cards on rollback', () => {
+  const view = loadView();
+  const m = { flags: { compactHome: true }, sessions: [
+    ...Array.from({ length: 24 }, (_, i) => ({ id: `w${i}`, status: 'needs_decision', project: 'VL-chat',
+      decisions: [{ id: i + 1, question: `요청 <b>${i}</b>` }] })),
+    { id: 'b', status: 'blocked', title: '막힌 작업' },
+    { id: 'd', status: 'done', title: '종료한 작업' },
+    { id: 's', status: 'in_progress', chips: ['오래됨'] },
+  ] };
+  const html = view.renderOverview(m, { live: true });
+  assert.equal(count(html, /class="home-reason"/g), 1);
+  assert.match(html, /요청 &lt;b&gt;0&lt;\/b&gt;/);
+  assert.match(html, /data-key="inbox" data-box="wait">외 23건 · 수신함 열기<\/button>/);
+  assert.ok(html.indexOf('수신함 열기') < html.indexOf('id="h-block"'));
+  assert.doesNotMatch(html, /class="dcard/);
+  assert.match(html, /class="fold home-completed" data-open-key="sec:done">/);
+  assert.match(html, /class="stale" data-open-key="sec:stale">[\s\S]*6시간 이상/);
+  m.flags.compactHome = false;
+  const old = view.renderOverview(m, { live: true });
+  assert.doesNotMatch(old, /home-reason|home-completed/);
+  assert.equal(count(old, /class="dcard/g), 24);
+});
+
+test('Dori triage shows only unresolved records and eligible assignees on a private live board', () => {
+  const view = loadView();
+  const m = { flags: { projectBindings: true }, sessions: [
+    { id: 'a', projectId: 'p', incarnationId: 'live', answerKinds: ['feedback'], alive: true },
+    { id: 'b', projectId: 'p', incarnationId: 'closed', answerKinds: ['feedback'], alive: false },
+  ] };
+  const ui = { live: true, registry: { projects: [{ projectId: 'p', name: 'VL-chat' }], triage: [
+    { triageId: '1', itemId: '<unbound>', projectId: 'p', routeState: 'triage', stageId: '<review>', capability: 'feedback', reason: 'OFFLINE' },
+    { triageId: '2', itemId: 'finished', projectId: 'p', routeState: 'assigned' },
+  ] } };
+  const home = view.renderOverview(m, ui);
+  assert.match(home, /data-act="open-triage" aria-haspopup="dialog"[\s\S]*Dori Triage/);
+  assert.doesNotMatch(home, /data-triage-body|data-triage-field|&lt;unbound&gt;/);
+  const html = view.renderTriage(m, ui);
+  assert.match(html, /data-act="close-triage"[\s\S]*data-triage-body[\s\S]*&lt;unbound&gt;[\s\S]*<option value="a">/);
+  assert.match(html, /VL-chat · &lt;review&gt; · 화면 피드백 · &lt;unbound&gt;[\s\S]*담당자가 오프라인입니다\./);
+  assert.match(html, /data-act="rebind-triage" disabled/);
+  const ready = view.renderTriage(m, { ...ui, triageChoices: { '1': { sid: 'a' } } });
+  assert.match(ready, /data-act="rebind-triage">다시 연결/);
+  assert.doesNotMatch(html, /<option value="b">|finished|<unbound>/);
+  for (const opts of [{ live: false }, { publicMode: true }]) {
+    assert.doesNotMatch(view.renderOverview(m, { ...ui, ...opts }), /data-triage|Dori Triage/);
+    assert.equal(view.renderTriage(m, { ...ui, ...opts }), '');
+  }
+});
 
 test('home Proposal A: h1 "홈" precedes summary line, and status sections render in order 나를 기다림 -> 막힘 -> 진행 중 -> 끝남 확인 -> 오래됨 with counts', () => {
   const view = loadView();

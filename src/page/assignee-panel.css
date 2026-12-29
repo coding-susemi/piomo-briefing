@@ -3,6 +3,7 @@
  * Desktop controls >= 28px (--ctl-h); phone (<=599px) controls >= 44px (--hit). */
 .ap-panel { display: grid; gap: var(--sp-3); min-width: 0; padding: var(--sp-3); border: var(--hair) solid var(--c-line-strong); border-radius: var(--r-xl); background: var(--c-elev); color: var(--c-fg); box-shadow: var(--shadow-card); font-family: var(--font-ui); font-size: var(--fs-base); line-height: var(--lh); }
 .ap-body { display: grid; gap: var(--sp-3); min-width: 0; }
+.ap-panel [hidden] { display: none; }
 .ap-empty { margin: 0; color: var(--c-fg-3); font-size: var(--fs-sm); }
 .ap-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); padding-bottom: var(--sp-2); border-bottom: var(--hair) solid var(--c-line); }
 .ap-tab { display: inline-flex; align-items: center; gap: var(--sp-1); min-height: var(--ctl-h); max-width: 100%; padding: 0 var(--sp-2); border: var(--hair) solid var(--ctl-edge); border-radius: var(--r-md); background: var(--c-main); color: var(--c-fg-2); font-size: var(--fs-sm); font-weight: var(--fw-regular); line-height: 1.25; cursor: pointer; transition: background-color var(--dur) var(--ease-out), border-color var(--dur) var(--ease-out); }

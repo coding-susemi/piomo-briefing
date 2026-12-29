@@ -1,5 +1,6 @@
 {
   "schema": 1,
+  "flags": { "officeHidden": false, "projectBindings": false, "projectHub": false },
   "seq": 7,
   "generatedAt": 1791946800000,
   "sessions": [

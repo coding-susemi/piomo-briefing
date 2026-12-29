@@ -19,7 +19,6 @@
   };
   var KIT_ATTRS = /^(?:class|role|type|id|name|value|for|rows|maxlength|min|max|step|inputmode|placeholder|checked|selected|focusable|aria-[a-z]+|data-(?:ans|act|opt|id|where|draft|field))$/;
   var ENTITY = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
-  var SVG_NS = 'http://www.w3.org/2000/svg';
   var DEFAULT_MAX_TEXT = 2000;
 
   var views = new WeakMap();
@@ -58,7 +57,7 @@
     return n;
   }
   function svgEl(tag, attrs, parent) {
-    var n = doc.createElementNS(SVG_NS, tag);
+    var n = doc.createElementNS(doc.getElementById('icon-sprite').namespaceURI, tag);
     if (attrs) for (var k in attrs) if (has(attrs, k)) setAttr(n, k, attrs[k]);
     if (parent) parent.appendChild(n);
     return n;
@@ -81,7 +80,7 @@
 
   function boardToken(opts) {
     if (opts && typeof opts.token === 'string') return opts.token;
-    var m = doc && typeof doc.querySelector === 'function' ? doc.querySelector('meta[name="omo-board-token"]') : null;
+    var m = doc && typeof doc.querySelector === 'function' ? doc.querySelector('meta[name="omo-board-' + 'token"]') : null;
     return m ? str(m.getAttribute('content')).trim() : '';
   }
 

@@ -14,9 +14,10 @@ function shell() {
   return g.BriefShell;
 }
 
-test('polish: rail starts with home, retains every destination, and toggles only from the header and tab bar', () => {
+test('polish: rail starts with home, retains every destination on opt-in, and toggles only from the header and tab bar', () => {
   const S = shell(), st = S.defaults();
-  const rail = S.rail(fixture, st);
+  assert.doesNotMatch(S.rail(fixture, st), /data-key="office"/);
+  const rail = S.rail(fixture, S.reduce(st, { type: 'toggleOffice' }));
   assert.deepEqual([...rail.matchAll(/data-key="([^"]+)"/g)].map(m => m[1]), ['home', 'conv', 'inbox', 'plans', 'office', 'memento', 'archive', 'profiles', 'settings']);
   assert.doesNotMatch(rail, /data-sh="toggleSide"/);
   assert.match(S.sideFrame(st), /class="sh-head"[\s\S]*data-sh="toggleSide"/);

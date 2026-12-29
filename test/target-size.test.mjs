@@ -70,7 +70,7 @@ function parseCssRulesInOrder(cssText) {
         const blockEnd = j - 1;
         parseRules(blockEnd, prelude);
         i = j;
-      } else if (prelude.startsWith('@keyframes')) {
+      } else if (prelude.startsWith('@keyframes') || prelude.startsWith('@container')) {
         let depth = 1;
         while (i < endIdx && depth > 0) {
           if (clean[i] === '{') depth++;
@@ -169,6 +169,10 @@ test('target-size cascade gate: page.css and convo.css interactive disclosure/ac
     '.ans-go',
     '.ans-cancel',
     '.focusbtn',
+    '.home-reason .more',
+    '.triage select',
+    '.triage button',
+    '.hub-tools button',
   ];
 
   for (const sel of pageTargets) {
@@ -196,5 +200,26 @@ test('target-size cascade gate: page.css and convo.css interactive disclosure/ac
     assert.ok(desktop.lastOrder >= 0, `convo.css missing rule for ${sel}`);
     assert.ok(desktop.boxHeight >= 24, `convo.css desktop target ${sel} must be >= 24px, got ${desktop.boxHeight}px`);
     assert.ok(phone.boxHeight >= 44, `convo.css phone (<=599px) last matching declaration for ${sel} must be >= 44px, got ${phone.boxHeight}px (min-height=${phone.lastMinHeight})`);
+  }
+});
+
+test('VL-chat and assignee actions inherit desktop and touch hit floors in source order', () => {
+  const files = {
+    'feedback.css': ['.fb button', '.fb textarea', '.fb label'],
+    'assignee-panel.css': ['.ap-tab', '.ap-btn', '.ap-open', '.ap-send', '.ap-new', '.ap-reopen',
+      '.ap-ask-kit .ans-opt', '.ap-ask-kit .ans-write', '.ap-ask-kit .ans-go', '.ap-ask-kit .ans-cancel'],
+  };
+  for (const [file, targets] of Object.entries(files)) {
+    const rules = parseCssRulesInOrder(readText('src/page/' + file));
+    for (const [width, floor] of [[1180, 24], [599, 44], [390, 44], [360, 44]]) {
+      const tokens = parseTokens(readText('src/page/tokens.css'));
+      for (const r of rules) {
+        if (mediaApplies(r.media, width) && r.selectors.includes('.fb') && r.decls['--fb-hit']) tokens.set('--fb-hit', r.decls['--fb-hit']);
+      }
+      for (const selector of targets) {
+        const { boxHeight } = computeEffectiveTargetHeight(rules, selector, width, tokens);
+        assert.ok(boxHeight >= floor, `${file}: ${selector} at ${width}px: ${boxHeight}px < ${floor}px`);
+      }
+    }
   }
 });

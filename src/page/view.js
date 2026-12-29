@@ -658,6 +658,76 @@
     ['done', 'h-done', '끝남 확인']
   ];
 
+  // Never expand an unbounded stack of decision cards ahead of blockers. The inbox retains
+  // every question, including other questions for the representative conversation.
+  function waitingSummary(n, now, omitted) {
+    var s = n.raw, d = openDecisions(s)[0], q = obj(s.openQuestion);
+    var reason = d ? (posId(d.id) ? '결정 #' + d.id + ' · ' : '') + str(d.question) : q && str(q.text);
+    return '<div class="home-reason"><strong>' + esc(cut(n.project, 40)) + '</strong>' +
+      '<span>' + esc(cut(reason || s.headline || s.title || '답이 필요합니다', 96)) + '</span>' +
+      '<span class="time num">' + esc(when(s.lastActivityAt, now)) + '</span>' +
+      '<button type="button" class="more" data-sh="view" data-key="inbox" data-box="wait">' +
+      (omitted ? '외 ' + omitted + '건 · ' : '') + '수신함 열기</button></div>';
+  }
+
+  // The registry carries routing metadata, not a copy of the private feedback or note body.
+  var TRIAGE_SOURCE = { feedback: '화면 피드백', annotation: '메모', option: '선택 답변', text: '직접 쓴 답변' };
+  var TRIAGE_REASON = {
+    LEGACY_UNRESOLVED: '원래 프로젝트를 확인할 수 없습니다.',
+    UNMAPPED: '프로젝트 또는 담당자가 연결되지 않았습니다.',
+    OFFLINE: '담당자가 오프라인입니다.',
+    CONFLICT: '담당자 연결 정보가 서로 다릅니다.',
+    STALE_INCARNATION: '기존 담당자 세션이 다시 시작되었습니다.',
+    UNSUPPORTED: '담당자가 이 요청 유형을 받을 수 없습니다.'
+  };
+  function triageContext(item, projects) {
+    var source = projects.find(function (p) { return p.projectId === item.projectId; });
+    var summary = [source && source.name, item.stageId, own(TRIAGE_SOURCE, item.capability) || '요청', item.itemId];
+    return '<div class="triage-context"><strong>' + esc(summary.filter(Boolean).join(' · ')) + '</strong>' +
+      '<span class="meta">' + (own(TRIAGE_REASON, item.reason) || '연결하지 못한 이유를 확인할 수 없습니다.') + '</span></div>';
+  }
+
+  function triageItems(vm, ui) {
+    var reg = obj(ui.registry), flags = obj(vm.flags) || {};
+    if (!ui.live || ui.publicMode || vm.publicMode || flags.projectBindings === false) return null;
+    return arr(reg && reg.triage).filter(function (item) { return obj(item) && item.routeState === 'triage'; });
+  }
+  function triageTrigger(vm, ui) {
+    var items = triageItems(vm, ui);
+    if (!items || (!items.length && !ui.registryMessage)) return '';
+    if (!items.length) return '<p class="meta" tabindex="-1" role="status" data-registry-status>' + esc(ui.registryMessage) +
+      '</p>' + (ui.registryFailed ? '<button class="sh-chip" type="button" data-act="registry-reload">다시 확인</button>' : '');
+    return '<button type="button" class="triage-trigger" data-act="open-triage" aria-haspopup="dialog">' +
+      ic('chevron-right', 'ic-xs') + ' 도리 분류함 · Dori Triage <b class="num">' + items.length + '</b></button>';
+  }
+  function renderTriage(vm, ui) {
+    var items = triageItems(vm, ui);
+    if (!items || !items.length) return '';
+    var projects = arr(ui.registry.projects).filter(function (p) { return obj(p) && !p.deleted; });
+    return '<header><h2 id="triage-title">도리 분류함 <span class="cnt num">' + items.length + '</span></h2>' +
+      '<button class="sh-chip" type="button" data-act="close-triage">닫기</button></header>' +
+      '<div data-triage-body><p class="meta" role="status" data-registry-status>' + esc(str(ui.registryMessage)) +
+      '</p>' + items.map(function (item) {
+        var choices = obj(own(ui.triageChoices, item.triageId)) || {};
+        var project = choices.projectId === undefined ? item.projectId : choices.projectId;
+        var eligible = arr(vm.sessions).filter(function (s) {
+          return obj(s) && s.alive && s.incarnationId && s.projectId === project &&
+            arr(s.answerKinds).indexOf(item.capability || 'feedback') >= 0;
+        });
+        function select(key, label, list, value, name, selected) {
+          return '<label>' + label + '<select data-triage-field="' + key + '"><option value="">선택</option>' +
+            list.map(function (o) { return '<option value="' + esc(o[value]) + '"' + (selected === o[value] ? ' selected' : '') +
+              '>' + esc(o[name] || o[value]) + '</option>'; }).join('') + '</select></label>';
+        }
+        var ready = eligible.some(function (s) { return s.id === choices.sid; });
+        return '<div class="triage-row" data-triage="' + esc(item.triageId) + '">' + triageContext(item, projects) +
+          select('project', '프로젝트', projects, 'projectId', 'name', project) +
+          select('assignee', '담당자', eligible, 'id', 'title', choices.sid) +
+          '<button class="sh-chip" type="button" data-act="rebind-triage"' + (ready && !ui.registryPending ? '' : ' disabled') +
+          '>다시 연결</button>' + (project && !eligible.length ? '<span class="meta">연결 가능한 담당자가 없습니다</span>' : '') + '</div>';
+      }).join('') + '</div>';
+  }
+
   // kit: the card list's own building blocks for the conversation page (convo-view.js), the same functions with the same output
   function renderOverview(viewModel, uiState) {
     var vm = obj(viewModel) || {}, ui = obj(uiState) || {};
@@ -674,29 +744,40 @@
       groups[homeGroupOf(n, u)].push(n);
     });
     var now = toMs(vm.generatedAt);
-    var html = '<div class="overview"><header class="sum pagehead"><h1 class="home-h1">홈</h1><p class="sumline">결정 대기 ' + open + ' · 막힘 ' + blocked +
-      ' · 오래됨 ' + stale + ' · ' + ic('clock', 'ic-sm') + ' 마지막 갱신 ' + hhmm(vm.generatedAt) + '</p><p class="note">브리핑이 켜진 대화 ' +
+    var html = '<div class="overview"><header class="sum pagehead"><h1 class="home-h1">홈</h1><p class="sumline"><span>결정 대기 ' + open +
+      '</span> · <span>막힘 ' + blocked + '</span> · <span>오래됨 ' + stale + '</span> · <span>' + ic('clock', 'ic-sm') +
+      ' 마지막 갱신 ' + hhmm(vm.generatedAt) + '</span></p><p class="note">브리핑이 켜진 대화 ' +
       sessions.length + '개만 보입니다 - 설치 전부터 열려 있던 대화는 새로 열어야 나타납니다</p></header>';
-    if (!sessions.length) return html + '<div class="empty">' + ic('inbox') + '<p class="big">아직 보고 없음</p><p class="muted">브리핑이 켜진 대화가 작업 턴을 끝내면 여기에 카드가 생깁니다</p></div></div>';
+    var compact = vm.flags ? vm.flags.compactHome !== false : ui.view === 'home';
+    var trigger = triageTrigger(vm, ui);
+    if (!sessions.length) return html + trigger + '<div class="empty">' + ic('inbox') + '<p class="big">아직 보고 없음</p><p class="muted">브리핑이 켜진 대화가 작업 턴을 끝내면 여기에 카드가 생깁니다</p></div></div>';
     if (!u.live && open) html += '<p class="note ro">이 페이지는 보기 전용입니다 - 답은 아무 대화창에 /decide 로, 또는 실시간 상황판에서</p>';
     HOME_SECTIONS.forEach(function (sec) {
       var key = sec[0], hid = sec[1], label = sec[2], list = groups[key];
       if (!list.length) return;
       html += '<section class="sec sec-' + key + '" aria-labelledby="' + hid + '"><h2 id="' + hid + '">' + label +
         ' <span class="cnt num">' + list.length + '</span></h2>';
-      if (key === 'wait') {
+      if (compact && key === 'wait') {
+        html += waitingSummary(list[0], now, list.length - 1);
+      } else if (compact && key === 'done') {
+        html += '<details class="fold home-completed" data-open-key="sec:done"' + (own(u.expanded, 'sec:done') ? ' open' : '') +
+          '><summary>' + ic('chevron-right', 'ic-xs chev') + ' ' + esc(cut(list[0].raw.headline || list[0].raw.title || list[0].project, 64)) +
+          (list.length > 1 ? ' 외 ' + (list.length - 1) + '개' : '') + '</summary><ul class="srows">' +
+          list.map(function (n) { return sessionRow(n, u, now, false); }).join('') + '</ul></details>';
+      } else if (key === 'wait') {
         list.forEach(function (n) { html += card(n, u, now, {}); });
       } else {
         html += '<ul class="srows">' + list.map(function (n) { return sessionRow(n, u, now, false); }).join('') + '</ul>';
       }
       html += '</section>';
     });
+    html += trigger;
     if (groups.stale.length) {
       var staleKey = 'sec:stale', staleOpen = own(u.expanded, staleKey) === true;
       html += '<section class="sec sec-stale" aria-labelledby="h-stale"><details class="stale"' +
         (staleOpen ? ' open' : '') + ' data-open-key="' + staleKey + '"><summary class="staleh"><h2 id="h-stale">' +
         ic('chevron-right', 'ic-xs chev') + ' 오래됨 <span class="cnt num">' + groups.stale.length + '</span></h2>' +
-        '<span class="meta">한 시간 넘게 새 보고가 없는 대화 · 프로젝트별로 펼쳐 봅니다</span></summary>';
+        '<span class="meta">6시간 이상 새 보고가 없는 대화 · 프로젝트별로 펼쳐 봅니다</span></summary>';
       groupByProject(groups.stale).forEach(function (grp) {
         html += '<div class="stale-proj" data-project="' + esc(grp.project) + '"><p class="projh">' + ic('folder') + ' ' + esc(grp.project) +
           ' <span class="sessh-b num">' + grp.items.length + '</span></p><ul class="srows">' +
@@ -708,7 +789,7 @@
   }
 
   g.BriefView = {
-    renderOverview: renderOverview, escapeHtml: esc, TABS: TABS, legend: LEGEND,
+    renderOverview: renderOverview, renderTriage: renderTriage, escapeHtml: esc, TABS: TABS, legend: LEGEND,
     kit: {
       decisionCard: decisionCard, answerBox: answerBox, confirmRow: confirmRow, sentLine: sentLine, row: row, truthChip: truthChip,
       appliedChip: appliedChip, copyBtn: copyBtn, flowSvg: flowSvg, whereLabel: whereLabel, esc: esc

@@ -704,6 +704,7 @@ export function createBoardServer(options) {
       }
     }
     switch (pathname) {
+      case '/office':
       case '/': {
         const nonce = randomBytes(16).toString('base64');
         const page = await getPage({ nonce });

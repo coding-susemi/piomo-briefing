@@ -31,7 +31,8 @@ import { CLASSIC_SCRIPTS, readClassicScript } from './page-script.mjs';
 import { join, dirname, basename, win32, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
-import { isPidAlive, TOO_BIG_CODE } from './store.mjs';
+import { isPidAlive, openStore, TOO_BIG_CODE } from './store.mjs';
+import { DEFAULT_BOARD_FLAGS, PROJECT_ID, UUID, readBoardFlags } from './board-ledger.mjs';
 import { setError, hasErrors } from './errors.mjs';
 import { cardStatus, chips as truthChips, tabOf, recheckEvidence } from './truth.mjs';
 import { waitingItems } from './waiting.mjs';
@@ -1070,6 +1071,8 @@ export function buildViewModel(snapshot, now = Date.now(), opts = {}) {
     const view = {
       id: sid,
       project: projectOf(meta.cwd),
+      ...(typeof meta.projectId === 'string' && PROJECT_ID.test(meta.projectId) ? { projectId: meta.projectId } : {}),
+      ...(typeof meta.incarnationId === 'string' && UUID.test(meta.incarnationId) ? { incarnationId: meta.incarnationId } : {}),
       cwd: str(meta.cwd),
       title: str(brief.title) || str(meta.title) || sid,
       paneId: str(meta.paneId),
@@ -1175,11 +1178,17 @@ export function buildViewModel(snapshot, now = Date.now(), opts = {}) {
   }
 
   const shown = new Set(ordered.map((s) => s.id));
+  const flags = stateDir ? readBoardFlags(openStore(stateDir, { fs: evidenceFs })) : DEFAULT_BOARD_FLAGS;
+  // Old stores may already be exactly at the 2 MiB boundary. They have neither a board
+  // registry identity nor an explicit flags record; leave their wire format byte-identical.
+  const board = flags !== DEFAULT_BOARD_FLAGS || ordered.some(s => s.projectId || s.incarnationId);
   const vm = {
     schema: 1,
     seq: isObj(snap.published) && Number.isInteger(snap.published.seq) ? snap.published.seq : 0,
     gen: Number.isInteger(opts.generation) ? opts.generation : null,
     generatedAt: now,
+    // Allowlisted booleans only, counted before capping. No registry, tickets or images in the shared model.
+    ...(board ? { flags } : {}),
     summary: {
       openDecisions: ordered.reduce((n, s) => n + openOf(s).length, 0),
       blocked: ordered.filter((s) => s.statusKey === 'blocked').length,
@@ -1218,10 +1227,10 @@ function dataJsText(vm) {
 const attrEscape = (s) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 // tokens.css first: the design tokens every later sheet names.
-const PAGE_CSS = ['tokens.css', 'page.css', 'plan-view.css', 'roadmap-view.css', 'roadmap-index.css', 'workers-view.css', 'alarm.css', 'shell.css', 'profiles-view.css', 'convo.css', 'blocks.css', 'annotate.css', 'cards-view.css', 'office.css'];
+const PAGE_CSS = ['tokens.css', 'page.css', 'plan-view.css', 'roadmap-view.css', 'roadmap-index.css', 'workers-view.css', 'alarm.css', 'shell.css', 'profiles-view.css', 'convo.css', 'blocks.css', 'annotate.css', 'cards-view.css', 'office.css', 'feedback.css', 'assignee-panel.css'];
 // icons.js (the icon helper the templates call), view.js, then the block renderers it calls into, then alarm.js, the
 // office scripts (art, scene model, view), then page.js which wires them together.
-const PAGE_JS = ['icons.js', 'view.js', 'plan-view.js', 'roadmap-search.js', 'roadmap-data.js', 'roadmap-view.js', 'roadmap-index.js', 'roadmap-navigation.js', 'workers-view.js', 'blocks.js', 'convo-view.js', 'shell.js', 'profiles-view.js', 'alarm.js', 'annotate.js', 'cards-view.js', 'office-assets.js', 'office-model.js', 'office-view.js', 'page.js'];
+export const PAGE_JS = Object.freeze(['icons.js', 'view.js', 'plan-view.js', 'roadmap-search.js', 'roadmap-data.js', 'roadmap-view.js', 'roadmap-index.js', 'roadmap-navigation.js', 'workers-view.js', 'blocks.js', 'convo-view.js', 'shell.js', 'profiles-view.js', 'alarm.js', 'annotate.js', 'cards-view.js', 'office-assets.js', 'office-model.js', 'office-view.js', 'feedback-compose.js', 'feedback-view.js', 'assignee-panel.js', 'page.js']);
 // The icons the page scripts draw (icons.js): Lucide, one file per icon in assets/icons/lucide, vendored from LUCIDE_COMMIT
 // with the upstream LICENSE (ISC; MIT for the icons derived from Feather). pageHtml inlines them once as a hidden sprite of
 // <symbol id="i-<name>"> that keeps only the shapes' geometry: stroke, size and colour are page.css's (.ic).

@@ -65,6 +65,8 @@
   // A constant region keeps TASK14's own DOM, filters and expanded rows outside string-rendered agent updates.
   var CARDS_REGION = '<section><h1 class="mc-h1" aria-label="메멘토">메멘토</h1><p id="memento-load" role="status"></p><div id="memento-cards"></div></section>';
   var OFFICE_REGION = '<section id="office" class="of" aria-label="사무실"></section>'; // office-view.js draws in it
+  var registryRead = 0, hubPane = '', feedbackMount = null, feedbackKey = '';
+  var receipts = Object.create(null);
 
   // Fail closed: without view.js, model text still cannot become markup (same mapping as view.js escapeHtml).
   function esc(v) {
@@ -252,7 +254,10 @@
     if (g.BriefProfiles && typeof g.BriefProfiles.bind === 'function') {
       g.BriefProfiles.bind(root, { controller: ensureProfiles, reload: function () { g.location.reload(); }, render: render });
     }
-    g.BriefAnnotate.mount(main, { context: annotationContext, send: sendAnnotation, idle: scheduleRelease, status: function (sid) { if (g.BriefOfficeView) g.BriefOfficeView.status(sid); } });
+    g.BriefAnnotate.mount(main, { context: annotationContext, send: sendAnnotation, idle: scheduleRelease, status: function (sid) {
+      if (g.BriefOfficeView) g.BriefOfficeView.status(sid);
+      if (g.BriefAssigneePanel) g.BriefAssigneePanel.status(sid);
+    } });
     // "busy" release triggers
     doc.addEventListener('selectionchange', guard('selectionchange', scheduleRelease));
     doc.addEventListener('focusout', guard('focusout', scheduleRelease));
@@ -293,6 +298,16 @@
   function isChecked(key) { return tick(function (s) { return s.getItem(key) === '1'; }) === true; }
   function onCheck(ev) {
     var t = ev.target;
+    var field = t && t.getAttribute && t.getAttribute('data-triage-field');
+    if (field) {
+      var id = t.closest('[data-triage]').getAttribute('data-triage');
+      var choices = state.ui.triageChoices || (state.ui.triageChoices = Object.create(null));
+      var row = choices[id] || (choices[id] = {});
+      if (field === 'project') { row.projectId = t.value; row.sid = ''; }
+      else row.sid = t.value;
+      syncTriage();
+      return;
+    }
     var rmAct = t && t.getAttribute && t.getAttribute('data-act');
     if (rmAct === 'rm-track') {
       state.ui.roadmapTrack = String(t.value || 'all');
@@ -604,10 +619,18 @@
     var active = doc.activeElement;
     var sideToggle = active && active.getAttribute && active.getAttribute('data-sh') === 'toggleSide';
     var overlay = overlayOpen();
+    if (!state.ui.registryFailed && !state.ui.registryPending && ['view', 'open', 'active'].indexOf(action.type) >= 0) {
+      state.ui.registryMessage = '';
+    }
+    if (action.type === 'open' || action.type === 'active' || action.type === 'close' ||
+        (action.type === 'view' && action.key !== 'settings')) hubPane = '';
     if ((state.ui.view === 'memento' || state.ui.view === 'office' || (state.ui.view === 'plans' && g.BriefRoadmapView)) && (action.type === 'open' || action.type === 'active')) {
       state.ui = g.BriefShell.reduce(state.ui, { type: 'view', key: 'conv' });
     }
     state.ui = g.BriefShell.reduce(state.ui, action);
+    if (action.type === 'toggleOffice' && state.ui.live && g.BriefAssigneePanel) {
+      g.BriefAssigneePanel.telemetry({ action: 'toggle_office', source: 'settings', outcome: 'success' }, { token: boardToken() });
+    }
     g.BriefShell.persist(undefined, state.ui);
     render();
     if (action && action.type === 'view' && action.key === 'profiles') openProfiles();
@@ -626,12 +649,12 @@
   function focusKey(el) {
     var names = ['id', 'name', 'type', 'data-sh', 'data-act', 'data-key', 'data-sid', 'data-sub', 'data-id', 'data-dec',
       'data-opt', 'data-where', 'data-draft', 'data-field', 'data-session', 'data-copy', 'data-pf', 'data-agent', 'data-route',
-      'data-profile', 'data-main', 'data-memory', 'data-lane', 'data-target', 'data-index'];
+      'data-profile', 'data-main', 'data-memory', 'data-lane', 'data-target', 'data-index', 'data-triage-field'];
     var key = [el.tagName];
     names.forEach(function (n) { key.push(el.getAttribute(n)); });
     if (el.getAttribute('type') === 'radio' || el.getAttribute('type') === 'checkbox') key.push(el.getAttribute('value'));
-    var group = el.closest('[data-block],[data-card],[data-row],[data-tab],[data-decision]');
-    if (group) ['data-block', 'data-card', 'data-row', 'data-tab', 'data-decision'].forEach(function (n) { key.push(group.getAttribute(n)); });
+    var group = el.closest('[data-block],[data-card],[data-row],[data-tab],[data-decision],[data-triage]');
+    if (group) ['data-block', 'data-card', 'data-row', 'data-tab', 'data-decision', 'data-triage'].forEach(function (n) { key.push(group.getAttribute(n)); });
     // Status regrouping reorders home rows. A row summary has no identity of its own, so it takes its disclosure's key;
     // controls inside the row keep their own identity and survive the row moving to another group.
     if (el.tagName === 'SUMMARY' && el.parentElement && el.parentElement.hasAttribute('data-open-key')) key.push(el.parentElement.getAttribute('data-open-key'));
@@ -684,6 +707,130 @@
       heading.focus({ preventScroll: true });
     }
   }
+  function privateBoard(model) {
+    return !!(state.ui.live && model && !model.publicMode && !state.ui.publicMode && model.flags);
+  }
+  // The modal is a sibling of the shell, never a scroll anchor or child of Home.
+  // Keep the dialog itself mounted when selections or registry publications replace its rows.
+  var triageDialog = null;
+  function closeTriage() {
+    if (!triageDialog) return;
+    triageDialog.close();
+    triageDialog.remove();
+    triageDialog = null;
+    delete regionHtml.triage;
+    var back = main.querySelector('[data-act="open-triage"]') || main.querySelector('[data-registry-status]');
+    if (back) back.focus({ preventScroll: true });
+  }
+  function syncTriage() {
+    if (!triageDialog) return;
+    var html = main.querySelector('[data-act="open-triage"]') && g.BriefView.renderTriage(state.model, state.ui);
+    if (!html) { closeTriage(); return; }
+    var body = triageDialog.querySelector('[data-triage-body]');
+    var scroll = body ? body.scrollTop : 0;
+    if (region('triage', triageDialog, html)) {
+      triageDialog.querySelector('[data-triage-body]').scrollTop = scroll;
+      if (triageDialog.open && !triageDialog.contains(doc.activeElement)) {
+        triageDialog.querySelector('[data-act="close-triage"]').focus({ preventScroll: true });
+      }
+    }
+  }
+  function openTriage() {
+    if (triageDialog) return;
+    triageDialog = doc.createElement('dialog');
+    triageDialog.className = 'triage';
+    triageDialog.setAttribute('aria-labelledby', 'triage-title');
+    triageDialog.addEventListener('cancel', function (ev) { ev.preventDefault(); closeTriage(); });
+    triageDialog.addEventListener('click', function (ev) {
+      if (ev.target !== triageDialog) return;
+      var box = triageDialog.getBoundingClientRect();
+      if (ev.clientX < box.left || ev.clientX >= box.right || ev.clientY < box.top || ev.clientY >= box.bottom) closeTriage();
+    });
+    root.appendChild(triageDialog);
+    syncTriage();
+    if (triageDialog) triageDialog.showModal();
+  }
+  function refreshRegistry(message) {
+    var ui = state.ui, model = state.model, read = ++registryRead;
+    if (!privateBoard(model) || model.flags.projectBindings === false) {
+      ui.registry = null; ui.registryMessage = ''; ui.registryFailed = false;
+      return;
+    }
+    if (ui.registryPending) return;
+    // Read the private registry separately from the capped file/SSE model. A newer publication
+    // or write invalidates outstanding reads; never submit against a different roster revision.
+    g.fetch('/projects/registry', { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10000) })
+      .then(function (r) { if (!r.ok) throw new Error('registry'); return r.json(); })
+      .then(function (reg) {
+        if (!Number.isSafeInteger(reg.revision) || !Array.isArray(reg.projects) ||
+            !Array.isArray(reg.bindings) || !Array.isArray(reg.triage)) throw new Error('registry');
+        if (read !== registryRead) return;
+        state.ui.registry = reg; state.ui.registryMessage = message || ''; state.ui.registryFailed = false;
+        render();
+      }).catch(function () {
+        if (read !== registryRead) return;
+        state.ui.registry = null; state.ui.registryFailed = true;
+        state.ui.registryMessage = '프로젝트 연결을 확인하지 못했습니다.';
+        render();
+      });
+  }
+  function assignProject(s, projectId, triageId) {
+    var ui = state.ui, reg = ui.registry;
+    if (!privateBoard(state.model) || !state.model.flags.projectBindings || !reg || ui.registryPending ||
+        !s || !s.alive || !s.incarnationId || s.projectId !== projectId) return;
+    var body = { action: triageId ? 'rebind_triage' : 'bind', projectId: projectId, assigneeSessionId: s.id,
+      incarnationId: s.incarnationId, requestId: g.crypto.randomUUID(), expectedRevision: reg.revision };
+    if (triageId) body.triageId = triageId;
+    ++registryRead;
+    ui.registryPending = true;
+    ui.registryMessage = '연결 중…';
+    render();
+    postJson('/projects/registry', body).then(guard('bind project', function (r) {
+      state.ui.registryPending = false;
+      var ok = r.status === 200 && r.json && r.json.ok && r.json.routeState === 'assigned';
+      if (ok && triageId && state.ui.triageChoices) delete state.ui.triageChoices[triageId];
+      refreshRegistry(ok ? '담당자를 연결했습니다.' : '연결하지 못했습니다. 프로젝트와 담당자를 확인한 후 다시 시도하세요.');
+    }));
+  }
+  function projectTools(s, model) {
+    var ui = state.ui, reg = ui.registry, flags = model.flags;
+    if (!s || !privateBoard(model) || !g.BriefAssigneePanel || flags.projectHub === false) return null;
+    var project = reg && reg.projects.find(function (p) { return !p.deleted && p.projectId === s.projectId; });
+    var binding = project && reg.bindings.find(function (b) { return b.projectId === project.projectId && b.stageId === null; });
+    var lead = binding && sessionById(binding.assigneeSessionId);
+    if (!lead || lead.projectId !== s.projectId || !lead.alive || binding.incarnationId !== lead.incarnationId ||
+        !Array.isArray(lead.answerKinds) || lead.answerKinds.indexOf('feedback') < 0) lead = null;
+    var canWrite = !!(project && flags.visualFeedbackWrite && g.BriefFeedbackCompose && g.BriefFeedbackView);
+    var canBind = canWrite && !lead && s.incarnationId && s.alive && Array.isArray(s.answerKinds) && s.answerKinds.indexOf('feedback') >= 0;
+    var pane = hubPane === 'assignee' || (hubPane === 'feedback' && lead && canWrite) ? hubPane : '';
+    var html = '<div class="hub-tools"><strong>' + esc(project ? project.name : s.project) + '</strong>' +
+      '<button type="button" class="sh-chip" data-act="hub-assignee" aria-pressed="' + (pane === 'assignee') + '">담당자</button>' +
+      (canBind ? '<button type="button" class="sh-chip" data-act="hub-bind"' + (ui.registryPending ? ' disabled' : '') + '>담당자로 연결</button>' : '') +
+      (canWrite && lead ? '<button type="button" class="sh-chip" data-act="hub-feedback" aria-pressed="' + (pane === 'feedback') + '">화면 피드백</button>' : '') +
+      (pane ? '<button type="button" class="sh-chip" data-act="hub-close">대화로 돌아가기</button>' : '') +
+      (ui.registryMessage && !pane ? '<span role="status" class="meta">' + esc(ui.registryMessage) + '</span>' : '') +
+      (ui.registryFailed ? '<button type="button" class="sh-chip" data-act="registry-reload">다시 확인</button>' : '') + '</div>';
+    return { html: html, pane: pane, lead: lead, project: project };
+  }
+  function mountTools(tools, s, model) {
+    var host = tools && tools.pane && main.querySelector('#hub-panel');
+    var key = host && tools.pane === 'feedback' ? [tools.project.projectId, tools.lead.incarnationId].join('/') : '';
+    if (feedbackMount && (key !== feedbackKey || feedbackMount.host !== host)) {
+      feedbackMount.controller.destroy(); feedbackMount = null; feedbackKey = '';
+    }
+    if (!host) return;
+    if (tools.pane === 'assignee') {
+      g.BriefAssigneePanel.render(host, model, state.ui, { sid: s.id, source: 'hub', token: boardToken() });
+    } else if (!feedbackMount) {
+      feedbackKey = key;
+      var opts = { projectId: tools.project.projectId, projectName: tools.project.name, token: boardToken(),
+        assignee: tools.lead.tabLabel || tools.lead.title || tools.lead.id, writable: model.flags.visualFeedbackWrite,
+        onAccepted: function (result) { receipts[key] = result.feedbackId; } };
+      if (receipts[key]) opts.feedbackId = receipts[key];
+      var module = opts.feedbackId ? g.BriefFeedbackView : g.BriefFeedbackCompose;
+      feedbackMount = { host: host, controller: module.mount(host, opts) };
+    }
+  }
   function render() {
     saveScroll();
     var base = sessionById(shownSid());
@@ -709,6 +856,7 @@
       region('tabs', tabs, g.BriefShell.tabs(model, state.ui));
       var s = currentSession();
       var cards = state.ui.view === 'memento', office = state.ui.view === 'office';
+      var tools = !cards && !office && state.ui.view !== 'profiles' && state.ui.view !== 'plans' && projectTools(s, model);
       if (!cards && cardsView) { cardsView.destroy(); cardsView = null; cardsEpoch++; }
       var html;
       if (state.ui.view === 'profiles') {
@@ -730,7 +878,8 @@
           if (html.indexOf('<div id="rm-sheet-host"></div>') >= 0) html = html.replace('<div id="rm-sheet-host"></div>', vanishedHost);
           else html = html.slice(0, endBoard) + vanishedHost + html.slice(endBoard);
         }
-      } else html = cards ? CARDS_REGION : office ? OFFICE_REGION : s ? g.BriefConvo.render(s, state.ui, { now: model.generatedAt, decision: findDecision, checked: isChecked, fold: foldStatus(s), windowLive: g.BriefShell.windowLiveOf(model, state.ui) })
+      } else if (tools && tools.pane) html = tools.html + '<section id="hub-panel" data-pane="' + tools.pane + '"></section>';
+      else html = cards ? CARDS_REGION : office ? OFFICE_REGION : s ? (tools ? tools.html : '') + g.BriefConvo.render(s, state.ui, { now: model.generatedAt, decision: findDecision, checked: isChecked, fold: foldStatus(s), windowLive: g.BriefShell.windowLiveOf(model, state.ui) })
         : state.ui.active ? '<p class="empty">(지금 안 보임)</p>' : g.BriefView.renderOverview(model, state.ui);
       var openGuide = state.ui.view === 'profiles' && main.querySelector('#pf-guide-dlg[open]');
       var guideScroll = openGuide ? openGuide.scrollTop : 0;
@@ -790,12 +939,14 @@
         // a #main drawn later than the apply shows the current elapsed times at once, not the apply's (the 1 s ticker goes on)
         if (g.BriefWorkersView) g.BriefWorkersView.tick(main, state.now());
       }
+      syncTriage();
       if (reloadDraftFocus && state.real) {
         var focus = reloadDraftFocus, decision = findDecision(Number(focus.key));
         reloadDraftFocus = null;
         if (doc.activeElement === doc.body && decision && decision.sessionId === focus.sessionId) focusDraft(focus.key, focus.where);
       }
       if (office) g.BriefOfficeView.render(doc.getElementById('office'), model, state.ui);
+      mountTools(tools, s, model);
       if (cards && !cardsView) {
         var cardBodies = Object.create(null);
         cardsView = g.BriefCards.mount(doc.getElementById('memento-cards'), {
@@ -916,13 +1067,14 @@
   function show(model) {
     state.model = model; state.seq = seqOf(model); state.appliedAt = state.now();
     pruneFull();
-    state.ui = g.BriefShell.reduce(state.ui, { type: 'known',
+    state.ui = g.BriefShell.reduce(state.ui, { type: 'known', flags: model.flags,
       ids: (Array.isArray(model.sessions) ? model.sessions : []).filter(function (s) { return s && typeof s.id === 'string'; }).map(function (s) { return s.id; }),
       members: (Array.isArray(model.sessions) ? model.sessions : []).filter(function (s) { return s && typeof s.id === 'string'; }).map(function (s) {
         var at = typeof s.lastActivityAt === 'number' ? s.lastActivityAt : typeof s.lastActivityAt === 'string' ? Date.parse(s.lastActivityAt) : 0;
         return { id: s.id, tabId: typeof s.tabId === 'string' ? s.tabId : '', alive: s.alive === true, at: isFinite(at) ? at : 0 };
       }), now: state.now() });
     g.BriefShell.persist(undefined, state.ui);
+    refreshRegistry();
     runHooks(hooks.beforeApply, model);
     render();
     glow(model);
@@ -1181,6 +1333,28 @@
     if (t.hasAttribute('data-copy')) { copy(t.getAttribute('data-copy'), t); return; }
     if (t.hasAttribute('data-goto')) { ev.preventDefault(); goTo(t.getAttribute('data-goto')); return; }
     var act = t.getAttribute('data-act');
+    if (act === 'open-triage') { openTriage(); return; }
+    if (act === 'close-triage') { closeTriage(); return; }
+    if (act === 'registry-reload') { refreshRegistry(); return; }
+    if (act === 'rebind-triage') {
+      var row = t.closest('[data-triage]'), triageId = row.getAttribute('data-triage');
+      assignProject(sessionById(row.querySelector('[data-triage-field="assignee"]').value),
+        row.querySelector('[data-triage-field="project"]').value, triageId);
+      return;
+    }
+    if (act === 'hub-bind') {
+      var session = currentSession();
+      if (session) assignProject(session, session.projectId);
+      return;
+    }
+    if (act === 'hub-assignee' || act === 'hub-feedback' || act === 'hub-close') {
+      hubPane = act === 'hub-close' ? '' : act.slice(4);
+      render();
+      main.scrollTop = 0;
+      var focus = main.querySelector(hubPane === 'feedback' ? '[data-empty], [data-refresh]' : '[data-act="hub-assignee"]');
+      if (focus) focus.focus({ preventScroll: true });
+      return;
+    }
     if (act && act.indexOf('ans-') === 0) { answerClick(act, t); return; }
     if (act === 'sub') {
       open(t.getAttribute('data-sid') || shownSid(), t.getAttribute('data-sub'));
@@ -1745,6 +1919,15 @@
     var http = !!(loc && /^https?:$/.test(loc.protocol) && g.EventSource && g.fetch);
     state.transport = http ? 'http' : 'file';
     state.ui.live = http && !!boardToken();
+    function officeRoute() {
+      if (loc && (loc.hash === '#office' || (loc.pathname === '/office' && !loc.hash))) {
+        state.ui = g.BriefShell.reduce(state.ui, { type: 'officeRoute', flags: state.model && state.model.flags });
+        if (g.history && g.history.replaceState && http) g.history.replaceState(null, '', '/');
+        if (state.model) render();
+      }
+    }
+    officeRoute();
+    g.addEventListener('hashchange', guard('office route', officeRoute));
     g.addEventListener('focus', guard('memento focus', refreshMemento));
     doc.addEventListener('visibilitychange', guard('visible', function () {
       if (doc.visibilityState === 'visible') refreshMemento();

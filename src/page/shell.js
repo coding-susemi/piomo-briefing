@@ -154,6 +154,7 @@
   function defaults() {
     return {
       sideOpen: true, sideWidth: DEF_W, view: 'conv', filter: 'all', favs: [], tabs: [], pinned: [], active: null,
+      theme: 'system', showOffice: false, officeHidden: true, storedOfficeView: false,
       sub: map(), seen: map(), absent: map(), shown: map(), follow: map(), members: null, groups: null, awaitingMembers: false,
       peek: false, search: '', exp: map(), box: 'wait', prefsError: ''
     };
@@ -393,6 +394,8 @@
       if (typeof raw.sideOpen === 'boolean') st.sideOpen = raw.sideOpen;
       if (typeof raw.sideWidth === 'number' && isFinite(raw.sideWidth)) st.sideWidth = clampW(raw.sideWidth);
       if (VIEWS.indexOf(raw.view) >= 0) st.view = raw.view;
+      if (raw.theme === 'dark' || raw.theme === 'light') st.theme = raw.theme;
+      st.showOffice = raw.showOffice === true;
       if (keys(FILTERS).indexOf(raw.filter) >= 0) st.filter = raw.filter;
       var legacyId = function (v) { return okId(v) && !isWindow(v); };
       var valid = raw.tabSchema === 2 ? okBoardKey : legacyId;
@@ -412,7 +415,21 @@
         st.follow = idMap(raw.follow, function (v) { return v === true; }, windowKey);
       }
     }
-    return reconcile(st, known, now);
+    return reconcile(officePreference(st, null), known, now);
+  }
+
+  // The saved destination is not the renderer's fallback. SSE, theme changes, favourites and
+  // resizes may all persist while Office is hidden; none should turn a saved Office into Home.
+  function officePreference(st, flags) {
+    var hidden = !flags || flags.officeHidden !== false;
+    var storedOfficeView = st.storedOfficeView || st.view === 'office';
+    var effectiveView = st.view;
+    if (storedOfficeView && (!hidden || st.showOffice) && st.view !== 'settings') effectiveView = 'office';
+    else if (st.view === 'office') effectiveView = 'home';
+    // A saved conversation can be active behind Office. Home must show the overview
+    // on fallback, without closing that tab or clearing a later explicit tab choice.
+    return patched(st, { officeHidden: hidden, storedOfficeView: storedOfficeView, view: effectiveView,
+      active: st.view === 'office' && effectiveView === 'home' ? null : st.active });
   }
 
   function reduce(state, action) {
@@ -420,6 +437,12 @@
     var a = obj(action);
     if (!a) return st;
     switch (a.type) {
+      case 'theme':
+        return ['light', 'dark', 'system'].indexOf(a.key) < 0 ? st : patched(st, { theme: a.key });
+      case 'toggleOffice':
+        return st.officeHidden ? patched(st, { showOffice: !st.showOffice }) : st;
+      case 'officeRoute':
+        return officePreference(patched(st, { view: 'office', active: null, peek: false }), a.flags);
       case 'toggleSide':
         return a.narrow === true ? patched(st, { peek: !st.peek }) : patched(st, { sideOpen: !st.sideOpen, peek: false });
       case 'peek':
@@ -430,9 +453,10 @@
         return typeof a.px === 'number' && isFinite(a.px) ? patched(st, { sideWidth: clampW(a.px) }) : st;
       case 'view': {
         if (VIEWS.indexOf(a.key) < 0) return st;
-        var p = { view: a.key };
+        var p = { view: a.key, storedOfficeView: a.key === 'office' || (a.key === 'settings' && st.storedOfficeView) };
+        if (a.key === 'office' && st.officeHidden && !st.showOffice) p.view = 'home';
         // 홈 is the overview: leave the open conversation (its tab stays) so the main pane shows the home list.
-        if (a.key === 'home') p.active = null;
+        if (p.view === 'home') p.active = null;
         if (keys(BOXES).indexOf(a.box) >= 0) p.box = a.box;
         if (a.narrow === true) p.peek = true;
         else { p.sideOpen = true; p.peek = false; }
@@ -465,6 +489,7 @@
       case 'load':
         return load(a.json, a.known, a.now);
       case 'known':
+        if (has(a, 'flags')) st = officePreference(st, a.flags);
         return reconcile(Array.isArray(a.members) ? withMembers(st, a.members) : st, a.ids, a.now);
     }
     return st;
@@ -473,7 +498,8 @@
   // the stored part (C-UI), exactly these keys
   function serialize(st) {
     return JSON.stringify({
-      sideOpen: st.sideOpen, sideWidth: st.sideWidth, view: st.view, filter: st.filter, favs: st.favs, tabs: st.tabs,
+      sideOpen: st.sideOpen, sideWidth: st.sideWidth, view: st.storedOfficeView ? 'office' : st.view, filter: st.filter, favs: st.favs, tabs: st.tabs,
+      theme: st.theme === 'system' ? undefined : st.theme, showOffice: st.showOffice || undefined,
       pinned: st.pinned, active: st.active, sub: st.sub, seen: st.seen, absent: st.absent,
       tabSchema: 2, shown: st.shown, follow: st.follow
     });
@@ -807,9 +833,17 @@
     if (!list.length) return empty(q ? '검색에 맞는 닫힌 창 없음' : '닫힌 창 없음');
     return '<div class="sh-nav">' + list.map(function (s) { return row(s, st, c, { flat: true, sub: ago(s.lastActivityAt, c.now) }); }).join('') + '</div>';
   }
-  function settingsView() {
+  function settingsView(st) {
     var alarm = g.BriefAlarm;
-    return '<div class="sh-set"><p class="sh-seth">' + ic('bell') + ' 알림 소리</p><p class="sh-setr">' +
+    return '<div class="sh-set"><p class="sh-seth">화면 모드</p><div class="sh-setr" role="group" aria-label="화면 모드">' +
+      [['system', '기기 설정'], ['light', '라이트'], ['dark', '다크']].map(function (mode) {
+        var on = st.theme === mode[0];
+        return '<button type="button" class="sh-chip' + (on ? ' on' : '') + '" data-sh="theme" data-key="' + mode[0] +
+          '" aria-pressed="' + on + '">' + mode[1] + '</button>';
+      }).join('') + '</div>' +
+      (st.officeHidden ? '<p class="sh-seth">탐색 메뉴</p><p class="sh-setr"><button type="button" class="sh-chip' +
+        (st.showOffice ? ' on' : '') + '" data-sh="toggleOffice" aria-pressed="' + st.showOffice + '">사무실 표시</button></p>' : '') +
+      '<p class="sh-seth">' + ic('bell') + ' 알림 소리</p><p class="sh-setr">' +
       (alarm && typeof alarm.soundButtonHtml === 'function' ? alarm.soundButtonHtml() : '<span class="sh-empty">알림 모듈이 없어 바꿀 수 없음</span>') +
       ' <span class="sh-hint">답 기다림 알람 소리 켜기/끄기 (이 브라우저에만 저장)</span></p>' +
       '<p class="sh-seth">' + ic('info') + ' 표시 뜻</p><ul class="legend-list sh-legend">' + LEGEND.map(function (l) {
@@ -831,7 +865,7 @@
       case 'home': return homeView(c, st);
       case 'archive': return archiveView(c, st);
       case 'profiles': return profilesView(st);
-      case 'settings': return settingsView();
+      case 'settings': return settingsView(st);
       case 'memento': return '<p class="sh-empty">카드는 오른쪽 메멘토 탭에서 볼 수 있어요</p>';
     }
     return convView(c, st);
@@ -847,6 +881,7 @@
     };
     var html = '';
     RAIL.forEach(function (r) {
+      if (r[0] === 'office' && !st.showOffice && !(model && model.flags && model.flags.officeHidden === false)) return;
       var count = r[0] === 'inbox' && n ? '<span class="sh-n" aria-hidden="true">' + (n > 99 ? '99+' : n) + '</span>' : '';
       html += btn(r[0], r[1], r[2], st.view === r[0], count, count ? r[2] + ' 기다리는 것 ' + n + '개' : '');
     });
@@ -935,6 +970,8 @@
 
   function sync(root, st) {
     if (!root || typeof root.setAttribute !== 'function') return;
+    var page = root.ownerDocument && root.ownerDocument.documentElement;
+    if (page && page.setAttribute) page.setAttribute('data-theme', st.theme || 'system');
     var view = viewOf(st);
     var side0 = root.getAttribute('data-side'), peek0 = root.getAttribute('data-peek');
     var catalogue = view === 'plans' && Boolean(g.BriefRoadmapIndex);
@@ -1001,6 +1038,8 @@
     var a;
     switch (act) {
       case 'toggleSide': return { type: 'toggleSide', narrow: opt.narrow === true };
+      case 'theme': return { type: 'theme', key: el.getAttribute('data-key') };
+      case 'toggleOffice': return { type: 'toggleOffice' };
       case 'view':
         a = { type: 'view', key: el.getAttribute('data-key'), narrow: opt.narrow === true };
         if (el.getAttribute('data-box')) a.box = el.getAttribute('data-box');

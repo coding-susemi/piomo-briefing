@@ -11,7 +11,7 @@ import { spawnSync } from 'node:child_process';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { openStore } from '../src/store.mjs';
 import { validateBrief } from '../src/schema.mjs';
-import { buildViewModel, projectBoardModel, renderPage, renderPageAsync, renderPageMaybe, pageHtml, serverInfoOf, withReports, MAX_VM_BYTES, OMITTED_CHIP } from '../src/render.mjs';
+import { buildViewModel, projectBoardModel, renderPage, renderPageAsync, renderPageMaybe, pageHtml, serverInfoOf, withReports, MAX_VM_BYTES, OMITTED_CHIP, PAGE_JS } from '../src/render.mjs';
 import { createServerHost } from '../src/server-host.mjs';
 import { decisionFields, decisionValues } from './fixtures/decision-fields.mjs';
 import { make as make200, makeOverCapacity, makeIrreducible, NOW as FIXTURE_NOW, renderOptions as fixtureOptions,
@@ -35,6 +35,30 @@ const dataOf = (store) => {
 };
 
 // ------------------------------------------------------------------ 2MB cap
+
+test('board flags are read without writing, validated and counted in the capped model', (t) => {
+  const store = fresh(t);
+  const build = () => buildViewModel(store.readSnapshot(), NOW, { stateDir: store.root });
+  const uuid = '11111111-1111-4111-8111-111111111111';
+  session(store, 'a', { extra: { projectId: `prj_${uuid}`, incarnationId: uuid } });
+  assert.equal(build().flags.officeHidden, true);
+  assert.equal(existsSync(join(store.root, 'board-v1')), false);
+  const file = 'board-v1/flags.json';
+  store.replace(file, { officeHidden: false, visualFeedbackWrite: false });
+  const before = store.readText(file);
+  const vm = build();
+  assert.equal(vm.flags.officeHidden, false);
+  assert.equal(vm.flags.visualFeedbackWrite, false);
+  assert.equal(vm.flags.compactHome, true);
+  assert.equal(vm.sessions[0].incarnationId, uuid);
+  assert.equal(vm.sessions[0].projectId, `prj_${uuid}`);
+  assert.equal(store.readText(file), before);
+  assert.ok(Buffer.byteLength(JSON.stringify(vm)) < MAX_VM_BYTES);
+  store.replace(file, { badKey: 'do-not-leak' });
+  const closed = build();
+  assert.equal(closed.flags.visualFeedbackWrite, false);
+  assert.doesNotMatch(JSON.stringify(closed), /badKey|do-not-leak/);
+});
 
 test('30 conversations x 20 workers x 30 todos: data.js stays under the 2MB cap, finished conversations lose live details first and carry the chip', (t) => {
   const store = fresh(t);
@@ -165,12 +189,12 @@ test('pageHtml inlines every page module and the first-paint model, with generat
   const html = pageHtml(vm, 4, { mode: 'server' });
   assert.match(html, /<meta name="omo-briefing-generation" content="4">/);
   assert.match(html, /<meta name="omo-briefing-mode" content="server">/);
-  const order = ['BriefIcons', 'BriefView', 'BriefPlanView', 'BriefRoadmapView', 'BriefWorkersView', 'BriefBlocks', 'BriefConvo', 'BriefShell', 'BriefProfiles', 'BriefAlarm', 'BriefAnnotate', 'BriefCards', 'BriefOfficeArt', 'BriefOffice', 'BriefOfficeView', 'BriefPage'].map((name) => html.search(new RegExp('\\.' + name + '\\s*=')));
-  assert.ok(order.every((i) => i > 0), `all sixteen modules are inline: ${order}`);
+  const order = ['BriefIcons', 'BriefView', 'BriefPlanView', 'BriefRoadmapView', 'BriefWorkersView', 'BriefBlocks', 'BriefConvo', 'BriefShell', 'BriefProfiles', 'BriefAlarm', 'BriefAnnotate', 'BriefCards', 'BriefOfficeArt', 'BriefOffice', 'BriefOfficeView', 'BriefFeedbackCompose', 'BriefFeedbackView', 'BriefAssigneePanel', 'BriefPage'].map((name) => html.search(new RegExp('\\.' + name + '\\s*=')));
+  assert.ok(order.every((i) => i > 0), `required modules are inline: ${order}`);
   assert.deepEqual(order, [...order].sort((a, b) => a - b), 'icons.js first, page.js last');
-  for (const css of ['.plan-view', '.w-row', '.alarm-sound', '.sh-shell', '.pf-sec', '.cv-page', '.ann-tray', '.mcards-root', '.of-stage']) assert.ok(html.includes(css), css);
+  for (const css of ['.plan-view', '.w-row', '.alarm-sound', '.sh-shell', '.pf-sec', '.cv-page', '.ann-tray', '.mcards-root', '.of-stage', '.fb .fb-stage', '.ap-panel']) assert.ok(html.includes(css), css);
   assert.doesNotMatch(html, /alarm-band|alarm-row|--alarm-h/, 'the page contains no removed-band markup, styles or offsets');
-  assert.equal((html.match(/<script>/g) ?? []).length, 17, 'sixteen modules + first paint');
+  assert.equal((html.match(/<script>/g) ?? []).length, PAGE_JS.length + 1, 'one script per module + first paint');
   assert.ok(!html.includes('</script><script>alert(1)'));
   assert.equal(pageHtml(vm, null, { mode: 'file' }).includes('omo-briefing-generation'), false);
 });
@@ -225,7 +249,7 @@ test('pageHtml server mode stamps the style and every script with the same nonce
   const served = pageHtml(vm, 4, { mode: 'server', token: 't', nonce: PAGE_NONCE });
   const fileTags = pageTags(file), servedTags = pageTags(served);
   assert.equal(servedTags.filter((t) => t.startsWith('<style')).length, 1, 'one combined style');
-  assert.equal(servedTags.filter((t) => t.startsWith('<script')).length, 17, 'sixteen modules + the first paint');
+  assert.equal(servedTags.filter((t) => t.startsWith('<script')).length, PAGE_JS.length + 1, 'one script per module + first paint');
   assert.equal(servedTags.length, fileTags.length, 'the nonce changes no tag count');
   for (const tag of servedTags) assert.ok(tag.includes(`nonce="${PAGE_NONCE}"`), `missing nonce: ${tag.slice(0, 40)}`);
   assert.equal(pageHtml(vm, 4, { mode: 'file', nonce: PAGE_NONCE }), file, 'file mode ignores the nonce');

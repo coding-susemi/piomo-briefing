@@ -995,10 +995,10 @@ test('persist uses v2 and restore falls back to v1 without throwing on blocked s
 
 // ---- rail, sidebar views, tab bar ---------------------------------------------------------------------------------
 
-test('rail: home first, then every destination, a spacer and settings; sidebar controls stay in its header and the tab bar', () => {
+test('rail with officeHidden=false: home first, then every destination, a spacer and settings; sidebar controls stay in its header and the tab bar', () => {
   const S = load().BriefShell;
   const st = base(S);
-  const html = S.rail(fixture(), st);
+  const html = S.rail({ ...fixture(), flags: { officeHidden: false } }, st);
   assert.equal(all(marks(html), /class="sh-ri"[^>]*>([^<]*)</g).join(' '),
     '[house] [message-square] [inbox] [list-todo] [layout-grid] [lightbulb] [archive] [users] [settings]');
   assert.equal((html.match(/class="ic ic-rail"/g) || []).length, 8, 'rail-sized icons');
@@ -1015,11 +1015,33 @@ test('rail: home first, then every destination, a spacer and settings; sidebar c
   assert.equal((html.match(/<button /g) || []).length, 9, 'every destination, no rail toggle or second panel');
 });
 
+test('hidden Office uses Home without overwriting the saved destination on unrelated writes', () => {
+  const S = load().BriefShell;
+  const model = { ...fixture(), flags: { officeHidden: true } };
+  let st = S.reduce(null, { type: 'load', json: JSON.stringify({ view: 'office', tabs: ['lead'], active: 'lead' }) });
+  assert.equal(st.view, 'home');
+  assert.equal(st.active, null, 'an old conversation must not cover the Home fallback');
+  assert.equal(st.tabs[0], 'lead', 'the previous conversation is still available');
+  assert.doesNotMatch(S.rail(model, st), /data-key="office"/);
+  const storage = { setItem(k, v) { this[k] = v; }, getItem(k) { return this[k] ?? null; } };
+  for (const action of [{ type: 'known', flags: model.flags }, { type: 'resize', px: 302 },
+    { type: 'view', key: 'settings' }, { type: 'theme', key: 'light' }, { type: 'theme', key: 'dark' }]) {
+    st = S.reduce(st, action);
+    assert.equal(S.persist(storage, st), true);
+    assert.equal(JSON.parse(S.restore(storage)).view, 'office', action.type);
+  }
+  const savedState = S.reduce(null, { type: 'load', json: S.restore(storage) });
+  assert.equal(savedState.theme, 'dark');
+  assert.equal(S.reduce(savedState, { type: 'known', flags: { officeHidden: false } }).view, 'office');
+  assert.match(S.rail(model, S.reduce(st, { type: 'toggleOffice' })), /data-key="office"/);
+  assert.equal(saved(S, S.reduce(st, { type: 'view', key: 'inbox' })).view, 'inbox');
+});
+
 test('regression R4: the inbox tooltip is exactly 수신함 while its badge carries the count', () => {
   const S = load().BriefShell;
   const vm = { sessions: [{ id: 'one', decisions: [{ id: 1, answered: false, closed: false }] }] };
   const html = S.rail(vm, S.defaults());
-  assert.deepEqual(all(html, /class="sh-tip"[^>]*>([^<]*)</g), ['홈', '대화', '수신함', '계획', '사무실', '메멘토', '닫힌 창', '프로필·에이전트', '설정']);
+  assert.deepEqual(all(html, /class="sh-tip"[^>]*>([^<]*)</g), ['홈', '대화', '수신함', '계획', '메멘토', '닫힌 창', '프로필·에이전트', '설정']);
   assert.match(marks(html), /\[inbox\]<\/span><span class="sh-n" aria-hidden="true">1<\/span><span class="sh-tip" aria-hidden="true">수신함<\/span>/);
   assert.doesNotMatch(S.rail({ sessions: [] }, S.defaults()), /sh-n|수신함 0/, 'nothing waiting: no badge, plain label');
 });
@@ -1117,7 +1139,7 @@ test('the other sidebar views: 수신함 groups, 계획, 홈 counts, 닫힌 창 
   assert.deepEqual(all(html, /data-row="([^"]*)"/g), ['f-q', 'e-done', 'p185', 'g-old']);
   assert.deepEqual(all(html, /class="sh-sub">([^<]*)</g), ['45분 전', '2시간 전', '3시간 전', '5일 전']);
   html = view('settings');
-  assert.deepEqual(all(marks(html), /class="sh-seth">([^<]*)</g), ['[bell] 알림 소리', '[info] 표시 뜻']);
+  assert.deepEqual(all(marks(html), /class="sh-seth">([^<]*)</g), ['화면 모드', '탐색 메뉴', '[bell] 알림 소리', '[info] 표시 뜻']);
   assert.match(html, /data-alarm-sound>🔔<\/button>/, 'the sound toggle is BriefAlarm\'s own button');
   assert.match(load().BriefShell.side(model, S.reduce(st, { type: 'view', key: 'settings' })), /알림 모듈이 없어 바꿀 수 없음/);
 });

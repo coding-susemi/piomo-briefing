@@ -86,14 +86,15 @@ export function replaceBoardRecord(store, rel, record) {
   }
 }
 
-const defaults = Object.freeze({
+export const DEFAULT_BOARD_FLAGS = Object.freeze({
   projectBindings: true, visualFeedbackWrite: true, compactHome: true, officeHidden: true,
   notifications: false, projectHub: true, projectAggregation: true, projectDeepLinks: true,
   lessonCandidates: true, lessonPromotion: false, lessonRecommendations: true,
 });
-const safe = Object.freeze(Object.fromEntries(Object.keys(defaults).map(key => [key, false])));
+const safe = Object.freeze(Object.fromEntries(Object.keys(DEFAULT_BOARD_FLAGS).map(key => [key, false])));
 
 export function readBoardFlags(store) {
+  const defaults = DEFAULT_BOARD_FLAGS;
   try {
     const flags = readBoardRecord(store, 'board-v1/flags.json', 16384);
     if (flags === null) return defaults;
