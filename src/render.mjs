@@ -40,6 +40,7 @@ import { rootAndSlugOf } from './plan-schema.mjs';
 import { readProfilesScript } from './profiles-script.mjs';
 import { roadmapModels } from './roadmap-model.mjs';
 import { publishRoadmaps } from './roadmap-publication.mjs';
+import { publishBoardProjects } from './board-projects.mjs';
 
 const PAGE_DIR = join(dirname(fileURLToPath(import.meta.url)), 'page');
 const DAY_MS = 24 * 3600 * 1000;
@@ -243,13 +244,13 @@ export function withReports(store, snap) {
   return snap;
 }
 
-function reportsView(list, decisions) {
+function reportsView(list, decisions, assetPrefix = 'assets/') {
   const byId = new Map(decisions.map((d) => [d.id, d]));
   return arr(list).filter((r) => isObj(r) && typeof r.id === 'string').slice(0, 3).map((r) => {
     const d = Number.isInteger(r.decisionId) ? byId.get(r.decisionId) : undefined;
     const status = !d ? '참고' : d.answered ? '답함' : d.closed ? '참고' : '결정 기다림';
     const images = arr(r.images).filter((i) => isObj(i) && ASSET_RE.test(`${i.sha}.${i.ext}`)).slice(0, 6).map((i) => ({
-      src: `assets/${i.sha}.${i.ext}`,
+      src: `${assetPrefix}${i.sha}.${i.ext}`,
       alt: clipCp(i.alt, 200),
       option: ['A', 'B', 'C'].includes(i.option) && d && isObj(d.options) && d.options[i.option] !== undefined ? i.option : null,
       w: Number.isInteger(i.w) ? i.w : null,
@@ -886,6 +887,7 @@ export function serverInfoOf(store, isAlive = isPidAlive) {
 export function buildViewModel(snapshot, now = Date.now(), opts = {}) {
   const isAlive = opts.isAlive ?? isPidAlive;
   const evidenceFs = opts.fs ?? nodeFs;
+  const assetPrefix = opts.mode === 'server' ? '/assets/' : 'assets/';
   const check = evidenceChecker(evidenceFs);
   const stateDir = typeof opts.stateDir === 'string' && opts.stateDir ? opts.stateDir : null;
   const realCache = realCacheFor(evidenceFs);
@@ -1008,6 +1010,7 @@ export function buildViewModel(snapshot, now = Date.now(), opts = {}) {
         receipt: rc && rc.proven !== false ? { kind: str(rc.kind), mode: str(rc.mode), deliveredAt: isNum(rc.deliveredAt) ? rc.deliveredAt : null, proven: true } : null, // unproven (admitted, not yet confirmed) is not shown as a delivery proof
       };
       if (d.fields !== undefined) out.fields = d.fields;
+      if (typeof d.decisionRef === 'string' && UUID.test(d.decisionRef)) out.decisionRef = d.decisionRef;
       if (ans && ans.values !== undefined) out.answer.values = ans.values;
       // C-HOLD 4: held = {at}, emitted only for a held decision (absent = null), so open decisions spend no bytes on it
       if (closures.get(d.id)?.reason === 'held') out.held = { at: isNum(closures.get(d.id).at) ? closures.get(d.id).at : null };
@@ -1096,7 +1099,7 @@ export function buildViewModel(snapshot, now = Date.now(), opts = {}) {
       decisions,
       notes,
       flow: arr(brief.flow).filter(isObj),
-      reports: reportsView(entry.reports, decisions),
+      reports: reportsView(entry.reports, decisions, assetPrefix),
       alive: hostAlive || runningAlive,
       briefSeq,
       briefPath: briefSeq !== null && stateDir ? join(stateDir, 'sessions', sid, 'briefs', `${pad6(briefSeq)}.json`) : null,
@@ -1450,7 +1453,8 @@ function makeRenderer(store, now, opts) {
         isAlive, fs, pendingDeliveries: opts.pendingDeliveries, generation, server: info.server, serverError: info.error, stateDir: store.root,
         full: true,
       });
-      const vm = projectBoardModel(publishRoadmaps(full, store), now, { fold: opts.fold });
+      const published = publishBoardProjects(publishRoadmaps(full, store), store, now);
+      const vm = projectBoardModel(published, now, { fold: opts.fold });
       vm.seq = seq;
       capSize(vm); // the seq text is part of data.js: confirm the cap on the final text
       if (!canPublish()) throw PAUSED;

@@ -41,6 +41,9 @@ import { join, resolve as resolvePath } from 'node:path';
 import { randomUUID, randomBytes } from 'node:crypto';
 import { createBoardServer as defaultCreateBoardServer } from './server.mjs';
 import { isPidAlive, openStore } from './store.mjs';
+import { BoardError } from './board-ledger.mjs';
+import { publishBoardProjects } from './board-projects.mjs';
+import { reportAssetRefs } from './report-versions.mjs';
 import { publishRoadmaps } from './roadmap-publication.mjs';
 
 export const SERVER_LOCK = 'server.lock';
@@ -193,6 +196,11 @@ export function createServerHost(options) {
     projectsRegistryState,
     projectsRegistry,
     officeTelemetry,
+    resolveBoardRoute,
+    resolveBoardLookup,
+    getBoardReport,
+    boardDecision,
+    canReadProject,
     reclaimStale,
     onError = () => {},
     onRecover = () => {},
@@ -375,6 +383,11 @@ export function createServerHost(options) {
     projectsRegistryState: typeof projectsRegistryState === 'function' ? () => (enabledNow() ? projectsRegistryState() : PAUSED_REPLY) : undefined,
     projectsRegistry: typeof projectsRegistry === 'function' ? (body) => (enabledNow() ? projectsRegistry(body) : PAUSED_REPLY) : undefined,
     officeTelemetry: typeof officeTelemetry === 'function' ? (body) => (enabledNow() ? officeTelemetry(body) : PAUSED_REPLY) : undefined,
+    resolveBoardRoute: typeof resolveBoardRoute === 'function' ? (route) => (enabledNow() ? resolveBoardRoute(route) : { status: 503, code: 'PAUSED' }) : undefined,
+    resolveBoardLookup: typeof resolveBoardLookup === 'function' ? (id, opts) => (enabledNow() ? resolveBoardLookup(id, opts) : PAUSED_REPLY) : undefined,
+    getBoardReport: typeof getBoardReport === 'function' ? (target) => (enabledNow() ? getBoardReport(target) : PAUSED_REPLY) : undefined,
+    boardDecision: typeof boardDecision === 'function' ? (body) => (enabledNow() ? boardDecision(body) : PAUSED_REPLY) : undefined,
+    canReadProject: typeof canReadProject === 'function' ? (projectId) => canReadProject(projectId) === true : undefined,
   };
 
   async function replaceFile(path, text) {
@@ -445,10 +458,12 @@ export function createServerHost(options) {
     const d = e.driver;
     const snap = await d.readSnapshot();
     const now = d.now();
+    const store = openStore(stateDir);
     const full = typeof d.buildFull === 'function' && typeof d.project === 'function'
       ? await d.buildFull(snap, now) : await d.buildViewModel(snap, now);
+    const published = publishBoardProjects(publishRoadmaps(full, store), store, now);
     const vm = typeof d.buildFull === 'function' && typeof d.project === 'function'
-      ? await d.project(publishRoadmaps(full, openStore(stateDir)), now) : publishRoadmaps(full, openStore(stateDir));
+      ? await d.project(published, now) : published;
     const cards = Array.isArray(full?.sessions) ? full.sessions : [];
     e.fullById = new Map(cards.map((s) => [s.id, s]));
     // Asset authorization includes reports hidden by folding or capping in the board projection.
@@ -456,7 +471,10 @@ export function createServerHost(options) {
     for (const s of cards) {
       for (const r of Array.isArray(s?.reports) ? s.reports : []) {
         for (const img of Array.isArray(r?.images) ? r.images : []) {
-          if (typeof img?.src === 'string' && img.src.startsWith('assets/')) refs.add(img.src.slice('assets/'.length));
+          if (typeof img?.src === 'string') {
+            if (img.src.startsWith('assets/')) refs.add(img.src.slice('assets/'.length));
+            else if (img.src.startsWith('/assets/')) refs.add(img.src.slice('/assets/'.length));
+          }
         }
       }
     }
@@ -469,15 +487,24 @@ export function createServerHost(options) {
     return vm;
   }
 
-  // /assets/<name> is served only while the CURRENT model references it: the references of the latest built model are
-  // reused while published.json is unchanged (stat before build, like the poller), otherwise the model is rebuilt first.
+  // /assets/<name> is served when the CURRENT model OR any committed immutable revision in board-v1/reports/
+  // (including v1 and >30d histories of active projects) references it.
   async function assetAllowed(e, name) {
     const k = await statKey();
     if (!e.assetRefs || e.assetKey !== k) {
       await buildVm(e);
       e.assetKey = k;
     }
-    return e.assetRefs.has(name);
+    if (e.assetRefs.has(name)) return true;
+    try {
+      return reportAssetRefs(openStore(stateDir)).has(name);
+    } catch (err) {
+      if (err instanceof BoardError) {
+        entryError(e, 'server:sse', err);
+        return false;
+      }
+      throw err;
+    }
   }
 
   async function getConvo(e, sid) {
@@ -862,6 +889,7 @@ export function createServerHost(options) {
       getViewModel: () => buildVm(e),
       getConvo: (sid) => getConvo(e, sid),
       roadmapStateDir: stateDir,
+      projectStateDir: stateDir,
       token: e.token,
       assetsDir: join(stateDir, 'assets'),
       privateAssetsDir: join(stateDir, 'board-v1', 'assets'),
@@ -882,6 +910,11 @@ export function createServerHost(options) {
       getProjectsRegistry: () => (typeof e.driver.projectsRegistryState === 'function' ? e.driver.projectsRegistryState() : null),
       onProjectsRegistry: phase0Write(e, 'projectsRegistry'),
       onOfficeTelemetry: phase0Write(e, 'officeTelemetry'),
+      resolveBoardRoute: (route) => (typeof e.driver.resolveBoardRoute === 'function' ? e.driver.resolveBoardRoute(route) : null),
+      resolveBoardLookup: (id, opts) => (typeof e.driver.resolveBoardLookup === 'function' ? e.driver.resolveBoardLookup(id, opts) : null),
+      getBoardReport: (target) => (typeof e.driver.getBoardReport === 'function' ? e.driver.getBoardReport(target) : null),
+      onBoardDecision: phase0Write(e, 'boardDecision'),
+      canReadProject: (projectId) => (typeof e.driver.canReadProject === 'function' ? e.driver.canReadProject(projectId) === true : true),
       generation: e.driver.generation,
       portBase,
       portCount: PORT_COUNT,

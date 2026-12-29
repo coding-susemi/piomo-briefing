@@ -16,6 +16,46 @@ const missing = () => new BoardError('NOT_FOUND', 404);
 const positive = rev => Number.isSafeInteger(rev) && rev > 0;
 const directory = id => `${REPORTS}/${requireId(id, UUID)}`;
 const file = (id, rev) => `${directory(id)}/rev-${String(rev).padStart(6, '0')}.json`;
+const pad6 = id => `${String(id).padStart(6, '0')}.json`;
+
+export function reportDecisionIds(payload) {
+  const ids = new Set();
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return ids;
+  if (positive(payload.decisionId)) ids.add(payload.decisionId);
+  if (Array.isArray(payload.decisions)) {
+    for (const entry of payload.decisions) {
+      const id = typeof entry === 'number' ? entry : entry?.id;
+      if (positive(id)) ids.add(id);
+    }
+  }
+  if (Array.isArray(payload.blocks)) {
+    for (const block of payload.blocks) {
+      if (block?.kind === 'compare' && positive(block.decision)) ids.add(block.decision);
+    }
+  }
+  return ids;
+}
+
+function supersedeDroppedDecisions(store, withDecisionClaim, { head, nextPayload, explicit, rev, at }) {
+  const prevIds = reportDecisionIds(head.payload);
+  const nextIds = reportDecisionIds(nextPayload);
+  const candidates = new Set();
+  for (const id of prevIds) if (!nextIds.has(id)) candidates.add(id);
+  if (Array.isArray(explicit)) for (const id of explicit) if (positive(id)) candidates.add(id);
+  for (const id of candidates) {
+    const name = pad6(id);
+    const rec = store.readRecord(`decisions/${name}`);
+    if (!rec || rec.sessionId !== head.source.sourceSessionId
+      || (rec.projectId !== undefined && rec.projectId !== head.source.projectId)) continue;
+    try {
+      withDecisionClaim(id, () => {
+        store.writeNew(`decision-closures/${name}`, { id, reason: 'superseded', at, supersededByRev: rev });
+      });
+    } catch (err) {
+      if (!(err instanceof Error) || !['BUSY', 'ANSWERED', 'CLOSED', 'EEXIST'].includes(err.code)) throw err;
+    }
+  }
+}
 
 function sourceOf(input) {
   return {
@@ -93,6 +133,15 @@ export function readReportHead(store, input) {
   return snapshot(head, head.rev);
 }
 
+export function readReportHeadById(store, reportId, projectId) {
+  const id = requireId(reportId, UUID);
+  if (projectId !== undefined) requireId(projectId, PROJECT_ID);
+  const head = loadHead(store, id);
+  if (!head || (projectId !== undefined && head.source.projectId !== projectId)) return null;
+  resolveProject(readProjectRegistry(store), head.source.projectId);
+  return snapshot(head, head.rev);
+}
+
 // No age filter, implicit latest fallback or dependency on sessions/*/reports.json.
 export function readReportRevision(store, target) {
   const reportId = requireId(target?.reportId, UUID);
@@ -121,7 +170,7 @@ export function appendReportRevision(store, request, at = Date.now()) {
     throw new BoardError('BAD_REPORT');
   }
   if (!json || !isDeepStrictEqual(payload, JSON.parse(json))) throw new BoardError('BAD_REPORT');
-  return withBoardLock(store, () => {
+  return withBoardLock(store, withDecisionClaim => {
     resolveProject(readProjectRegistry(store), source.projectId);
     const bound = bindingFor(store, source);
     if (requested !== undefined && requested !== bound) throw missing();
@@ -151,8 +200,32 @@ export function appendReportRevision(store, request, at = Date.now()) {
     // First publication is discoverable only once the source binding also
     // exists. A failed first write must not strand the source behind a bad ID.
     if (!bound) replaceBoardRecord(store, bindingPath(source), { source, reportId });
+    if (head) supersedeDroppedDecisions(store, withDecisionClaim, {
+      head, nextPayload: payload, explicit: request.supersedeDecisionIds, rev, at,
+    });
     return snapshot(record, rev);
   });
+}
+
+export function listReportRevisions(store, projectId) {
+  if (projectId !== undefined) requireId(projectId, PROJECT_ID);
+  const { projects } = readProjectRegistry(store);
+  const active = new Set(projects.filter(p => !p.deleted).map(p => p.projectId));
+  const out = [];
+  for (const name of boardEntries(store, BINDINGS).filter(n => /^[0-9a-f]{64}\.json$/.test(n))) {
+    const binding = readBoardRecord(store, `${BINDINGS}/${name}`);
+    const id = binding?.reportId;
+    if (typeof id !== 'string' || !UUID.test(id)) throw corrupt();
+    const head = loadHead(store, id);
+    if (!head || bindingPath(head.source) !== `${BINDINGS}/${name}`) throw corrupt();
+    if (!active.has(head.source.projectId)
+      || (projectId !== undefined && head.source.projectId !== projectId)) continue;
+    for (let rev = head.rev; rev > 0; rev--) {
+      const record = rev === head.rev ? head : revision(store, head, rev);
+      out.push(snapshot(record, head.rev));
+    }
+  }
+  return out;
 }
 
 // Unlike conservative GC, authorization includes only actual image fields of
