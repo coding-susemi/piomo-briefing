@@ -680,6 +680,45 @@ export function createBriefingExtension(opts = {}) {
       return boardCanRead(route) === true;
     }
 
+    function readOnlyMementoApi() {
+      const api = getMementoApi();
+      if (api.ok) {
+        return Object.freeze({
+          version: api.value.version,
+          features: Object.freeze([...api.value.features]),
+          state: () => api.value.state(),
+          handle: () => { throw new BoardError('FORBIDDEN_MEMENTO_WRITE', 403); },
+        });
+      }
+      return api.code === 'API_VERSION_UNSUPPORTED' ? Object.freeze({ version: 2 }) : null;
+    }
+
+    function boardLessonActor() {
+      return active && !shuttingDown && typeof sid === 'string' && sid !== ''
+        ? Object.freeze({ sessionId: sid, authorized: true })
+        : null;
+    }
+
+    function onLessonRetracted(info) {
+      hostRecover('lessons');
+      if (!info?.boardEvent?.disabled && outbox && typeof outbox.flush === 'function') {
+        void outbox.flush().catch((err) => hostError('notificationOutbox', err));
+      }
+      if (active && !shuttingDown) refreshSoon(false);
+    }
+
+    function boardLessonsContext() {
+      return {
+        store,
+        memento: readOnlyMementoApi(),
+        canRead: (route) => boardCanRead(route),
+        publicMode: opts.publicMode === true,
+        actor: boardLessonActor(),
+        now: nowFn,
+        onRetracted: onLessonRetracted,
+      };
+    }
+
     const eventToken = (raw) => {
       const clean = String(raw).replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[^A-Za-z0-9]+/, '').slice(0, 128);
       return clean || 'evt';
@@ -1549,6 +1588,7 @@ export function createBriefingExtension(opts = {}) {
           getBoardReport: boardGetReport,
           boardDecision,
           canReadProject: boardCanReadProject,
+          lessons: boardLessonsContext,
           reclaimStale: (rel, rec) => store.reclaimStale(rel, rec),
           onError: hostError,
           onRecover: hostRecover,
