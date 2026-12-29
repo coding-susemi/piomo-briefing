@@ -3,7 +3,7 @@
 import { BoardError, PROJECT_ID, readBoardFlags, requireId } from './board-ledger.mjs';
 import { listLessonCandidates } from './lesson-candidates.mjs';
 import { readLessonLinks, readLessonPromotions } from './lesson-links.mjs';
-import { evaluateCandidateEligibility } from './lesson-live-check.mjs';
+import { evaluateCandidateEligibility, validateQueryFilters } from './lesson-live-check.mjs';
 import { observeMementoState } from './lesson-memento-observe.mjs';
 import { retractLesson } from './lesson-retraction.mjs';
 import {
@@ -61,9 +61,11 @@ export function acceptRecommendationReply(store, reply) {
 export async function recommendLessons(store, query, deps = {}) {
   const now = deps.now ?? Date.now();
   if (!Number.isSafeInteger(now)) throw new BoardError('BAD_TIME');
-  if (!isObj(query) || typeof query.symptomKey !== 'string' || !query.symptomKey.trim()) {
+  if (!isObj(query) || typeof query.symptomKey !== 'string' || !query.symptomKey.isWellFormed()
+    || !query.symptomKey.trim()) {
     throw new BoardError('BAD_QUERY');
   }
+  validateQueryFilters(query);
   const projectId = requireId(query.projectId, PROJECT_ID);
   const safetyBefore = readSafetyState(store);
   const indexBefore = readIndexState(store);

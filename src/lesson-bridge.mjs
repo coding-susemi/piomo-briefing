@@ -12,11 +12,10 @@ import {
   HANDOFF_PACKET_SCHEMA, buildCapturePacket, correlateObservedCard, observeMementoState,
 } from './lesson-memento-observe.mjs';
 import {
-  candidateSubjectIds, commitCardWritten, findPromotion, pausePromotion, repairLinkAndVerify,
+  candidateSubjectIds, checkPromotionGate, commitCardWritten, findPromotion, pausePromotion, repairLinkAndVerify,
 } from './lesson-promotion-steps.mjs';
 import { isSubjectRevoked } from './lesson-revocations.mjs';
 import { readSafetyState } from './lesson-safety.mjs';
-import { readProjectRegistry, resolveProject } from './project-registry.mjs';
 
 export {
   HANDOFF_ID_RE, HANDOFF_PACKET_SCHEMA, LESSON_LINKS_PATH, PROMOTIONS_PATH, PROMOTION_STATES,
@@ -32,19 +31,6 @@ export const PROMOTION_ACTIONS = Object.freeze({
 
 const INELIGIBLE_STATES = new Set(['conflict', 'retracted', 'superseded']);
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
-
-function checkPromotionGate(store, projectId, actor) {
-  if (readBoardFlags(store).lessonPromotion !== true) {
-    return Object.freeze({ ok: false, readOnly: true, code: 'PROMOTION_DISABLED' });
-  }
-  const safety = readSafetyState(store);
-  if (safety.halted) return Object.freeze({ ok: false, readOnly: true, code: 'SAFETY_HALTED', safety });
-  const project = resolveProject(readProjectRegistry(store), projectId);
-  if (actor?.authorized !== true || actor.sessionId !== project.ownerSessionId) {
-    return Object.freeze({ ok: false, readOnly: true, code: 'OWNER_REQUIRED' });
-  }
-  return { ok: true, project };
-}
 
 // Read-only lesson inbox view. Merges each OMO candidate + promotion + Memento card into one item (0 double-counting).
 export async function readLessonInbox(store, deps = {}) {
@@ -148,10 +134,11 @@ export async function reconcileCard(store, request, deps = {}) {
   if (!Number.isSafeInteger(now)) throw new BoardError('BAD_TIME');
   const existing = findPromotion(readLessonPromotions(store), request);
   if (!existing) throw new BoardError('NOT_FOUND', 404);
-  const gate = checkPromotionGate(store, existing.projectId, request.actor);
+  const checkGate = () => checkPromotionGate(store, existing.projectId, request.actor);
+  const gate = checkGate();
   if (!gate.ok) return gate;
   if (existing.state === 'retracted') return Object.freeze({ ok: false, state: 'retracted', code: 'RETRACTED' });
-  if (existing.state !== 'prepared') return repairLinkAndVerify(store, existing.candidateId, now);
+  if (existing.state !== 'prepared') return repairLinkAndVerify(store, { candidateId: existing.candidateId, checkGate }, now);
   const memento = await observeMementoState(deps);
   if (!memento.available) {
     const code = memento.disconnected ? 'PRE_RESPONSE_DISCONNECT' : memento.code;
@@ -173,10 +160,10 @@ export async function reconcileCard(store, request, deps = {}) {
   const commit = commitCardWritten(store, {
     candidateId: existing.candidateId,
     card: match.card,
-    checkGate: () => checkPromotionGate(store, existing.projectId, request.actor),
+    checkGate,
   }, now);
   if (!commit.ok) return commit;
-  return repairLinkAndVerify(store, existing.candidateId, now);
+  return repairLinkAndVerify(store, { candidateId: existing.candidateId, checkGate }, now);
 }
 
 export async function reconcileLink(store, request, deps = {}) {
@@ -184,13 +171,14 @@ export async function reconcileLink(store, request, deps = {}) {
   if (!Number.isSafeInteger(now)) throw new BoardError('BAD_TIME');
   const existing = findPromotion(readLessonPromotions(store), request);
   if (!existing) throw new BoardError('NOT_FOUND', 404);
-  const gate = checkPromotionGate(store, existing.projectId, request.actor);
+  const checkGate = () => checkPromotionGate(store, existing.projectId, request.actor);
+  const gate = checkGate();
   if (!gate.ok) return gate;
   if (existing.state === 'retracted') return Object.freeze({ ok: false, state: 'retracted', code: 'RETRACTED' });
   if (existing.state === 'prepared') {
     return Object.freeze({ ok: false, state: 'prepared', handoffId: existing.handoffId, code: 'CARD_NOT_WRITTEN' });
   }
-  return repairLinkAndVerify(store, existing.candidateId, now);
+  return repairLinkAndVerify(store, { candidateId: existing.candidateId, checkGate }, now);
 }
 
 export function confirmCapture(store, request, deps = {}) {
