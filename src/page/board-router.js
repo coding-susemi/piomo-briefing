@@ -73,6 +73,29 @@
   }
   function registerCatalogue(handler) { catalogue = handler; listen(); }
 
+  // Match offline callbacks to the actual script that invoked them, not just the last requested ID.
+  const offline = new WeakMap();
+  g.__briefProject = body => offline.get(g.document.currentScript)?.(body);
+  function localArtifact({ key, kind, id }, signal) {
+    return new Promise(resolve => {
+      const script = g.document.createElement('script');
+      const timer = g.setTimeout(fail, 15000);
+      function finish(body) {
+        g.clearTimeout(timer);
+        signal?.removeEventListener('abort', fail);
+        offline.delete(script);
+        script.remove();
+        resolve(body);
+      }
+      function fail() { finish(error(404)); }
+      offline.set(script, finish);
+      signal?.addEventListener('abort', fail, { once: true });
+      script.addEventListener('error', fail);
+      script.addEventListener('load', fail);
+      g.BriefRoadmapData.projectScript(script, key, kind, id);
+    });
+  }
+
   const ignored = { ok: false, ignored: true };
   const unavailable = 'LOOPBACK_UNREACHABLE';
   function error(code) {
@@ -84,6 +107,7 @@
   const hasPin = (v, id) => v.payload?.pins?.some(p => (p?.pinId || p) === id);
   function target(model, route) {
     const details = model.projectModel?.details || model.projects?.details || model.details || {};
+    if (route.projectId && !Object.hasOwn(details, route.projectId)) return {};
     const projects = route.projectId ? [details[route.projectId]].filter(Boolean) : Object.values(details);
     for (const project of projects) {
       const decision = route.decisionRef && project.decisions?.find(d => d.decisionRef === route.decisionRef);
@@ -93,7 +117,8 @@
         const version = group.revisions.find(v => route.reportId
           ? v.reportId === route.reportId && v.rev === route.rev
           : route.pinId && (hasPin(v, route.pinId) ||
-            (feedback?.image?.rev === v.rev && v.payload?.images?.some(im => im.sha256 === feedback.image.sha256))));
+            (feedback?.image?.sha256 && feedback.image.rev === v.rev &&
+              v.payload?.images?.some(im => im.sha256 === feedback.image.sha256))));
         if (version) return { project, version, feedback, sid: version.sourceSessionId };
       }
       if (route.kind === 'pin' && feedback) return { project, feedback, sid: feedback.sessionId };
@@ -107,8 +132,8 @@
     const expanded = ui.expanded = { ...ui.expanded };
     expanded[`project:${projectId}`] = true;
     Object.assign(ui, { projectId, sourceSessionId: sid, reportVersion: null, routeError: null,
-      focusPinId: null, decisionRef: null, view: sid ? 'conv' : 'project' });
-    if (!sid) return;
+      focusPinId: null, decisionRef: null, storedOfficeView: false, peek: false, view: sid ? 'conv' : 'project' });
+    if (!sid) { ui.active = null; return; }
     const key = ui.members?.[sid]?.key || sid;
     expanded[`session:${sid}`] = true;
     if (decision) expanded[`cv:${sid}:${decision.held ? 'held' : 'hist'}`] = true;
@@ -126,7 +151,7 @@
 
   function create(options = {}) {
     const { state = { ui: {}, model: {} }, main, render } = options;
-    let navEpoch = 0, controller, rollback;
+    let navEpoch = 0, controller, rollback, indexController;
     function cancel() {
       navEpoch++;
       rollback?.();
@@ -145,7 +170,8 @@
     function remember() {
       const saved = context();
       const entry = g.history?.state;
-      if (g.history?.replaceState && !entry?.briefingCatalogue && (entry?.briefingBoard || parseBoardRoute(locationPath()))) {
+      if (g.history?.replaceState && !entry?.briefingCatalogue && !entry?.briefingShell &&
+          (entry?.briefingBoard || parseBoardRoute(locationPath()) || state.ui.view === 'home')) {
         g.history.replaceState({ ...entry, briefingBoard: true, context: saved }, '');
       }
       return saved;
@@ -160,16 +186,45 @@
         g.location.hash = path;
       }
     }
-    async function request(path) {
+    async function request(path, abort = controller?.signal) {
       if (!http() || g.navigator?.onLine === false) return error(unavailable);
       try {
-        const signal = g.AbortSignal ? g.AbortSignal.any([controller.signal, g.AbortSignal.timeout(15000)]) : undefined;
+        const signal = g.AbortSignal ? g.AbortSignal.any([abort, g.AbortSignal.timeout(15000)]) : undefined;
         const res = await (options.fetcher || g.fetch)(path, { cache: 'no-store', redirect: 'error', mode: 'same-origin', signal });
         if ([403, 404, 410].includes(res?.status)) return error(res.status);
         if (!res || res.ok === false) return error(unavailable);
         const data = res.json ? await res.json() : res;
-        return data?.ok === true || (path.startsWith('/project-data/') && data?.kind === 'detail') ? data : error(404);
+        return data?.ok === true || (path.startsWith('/project-data/') && ['detail', 'index'].includes(data?.kind)) ? data : error(404);
       } catch { return error(unavailable); }
+    }
+    async function artifact(kind, id, signal) {
+      const key = snapshot(), generation = gen();
+      if (!/^[0-9a-f]{64}$/.test(key) || (kind === 'detail' && !fields.projectId.test(id))) return error(404);
+      const body = http() ? await request(`/project-data/${key}/${kind}-${id}.json`, signal)
+        : await localArtifact({ key, kind, id }, signal);
+      if (!body || typeof body !== 'object') return error(404);
+      if (body.ok === false) return body;
+      if (body.schema !== 1 || body.gen !== generation || body.key !== key || body.kind !== kind ||
+          body.id !== id || !Array.isArray(body.items) || (kind === 'detail' && body.items[0]?.projectId !== id)) return ignored;
+      return body;
+    }
+    async function loadIndex(next) {
+      const desc = next.projectCatalogue;
+      if (!desc || !Array.isArray(next.projects) || !(desc.indexPages > 1)) return;
+      indexController = new g.AbortController();
+      const { signal } = indexController;
+      const rows = next.projects.slice();
+      state.ui.loadingIndex = true;
+      for (let i = 1; i < desc.indexPages; ++i) {
+        const page = await artifact('index', String(i), signal);
+        if (signal.aborted || model() !== next) return;
+        if (!page.items?.length || rows.length + page.items.length > desc.total) break;
+        rows.push(...page.items);
+      }
+      state.ui.loadingIndex = false;
+      if (rows.length === desc.total) state.ui.projectRows = rows;
+      else state.ui.indexError = true;
+      render?.();
     }
     function focusTarget(arrival, saved) {
       const { route, decision } = arrival;
@@ -211,19 +266,25 @@
       }
       const previous = pushEntry ? remember() : context();
       if (route.kind === 'office') {
-        Object.assign(state.ui, { view: 'office', routeError: null });
+        if (options.onOffice) options.onOffice();
+        else Object.assign(state.ui, { view: 'office', routeError: null });
         if (pushEntry) push(route);
         render?.();
         return { ok: true, route };
       }
       let found = target(model(), route);
-      if (!found.project && route.projectId && http() && /^[0-9a-f]{64}$/.test(key)) {
-        const detail = await request(`/project-data/${key}/detail-${route.projectId}.json`);
+      if (!found.project && /^[0-9a-f]{64}$/.test(key) && model().projectCatalogue) {
+        if (!route.projectId) await indexReady;
         if (!current()) return ignored;
-        if (detail.ok === false) return fail(detail.code);
-        const project = detail.items?.[0];
-        if (detail.gen !== generation || detail.key !== key || detail.id !== route.projectId || project?.projectId !== route.projectId) return ignored;
-        found = target({ details: { [route.projectId]: project } }, route);
+        const rows = route.projectId ? [route] : state.ui.projectRows || model().projects || [];
+        for (const { projectId } of rows) {
+          if (!allowed({ ...route, projectId })) continue;
+          const detail = await artifact('detail', projectId, controller?.signal);
+          if (!current() || detail.ignored) return ignored;
+          if (detail.ok === false) return fail(detail.code);
+          found = target({ details: { [projectId]: detail.items[0] } }, route);
+          if (found.project) break;
+        }
       }
       const projectId = route.projectId || found.project?.projectId;
       if (!projectId || (route.decisionRef && !found.decision) || (route.kind === 'project' && !found.project)) return fail(404);
@@ -272,11 +333,15 @@
       const ui = state.ui;
       select(ui, arrival);
       ui.projectDetail = found.project;
+      if (!http() && found.project && model().projectCatalogue) {
+        // Keep one local detail outside the serialized, capped first-paint payload.
+        Object.defineProperty(model(), 'details', { configurable: true, value: { [projectId]: found.project } });
+      }
       ui.returnContext = previous;
       if (saved?.hubTab) ui.hubTab = saved.hubTab;
       if (saved?.tab && arrival.sid) ui.sub[arrival.sid] = saved.tab;
       ui.filter = saved?.filter ?? 'all';
-      ui.projectFilter = saved?.projectFilter ?? 'all';
+      ui.projectFilter = saved?.projectFilter ?? previous.projectFilter ?? 'all';
       ui.focusPinId = route.pinId || saved?.pinId || null;
       ui.decisionRef = route.decisionRef || null;
       if (version) ui.reportVersion = { ...version, readOnly: version.readOnly === true || version.rev < version.latestRev };
@@ -289,15 +354,49 @@
     }
     function handleLocation(entry = g.history?.state) {
       const raw = locationPath();
-      if (!raw || raw === '/') { cancel(); return options.onHome?.(); }
+      if (entry?.briefingShell && options.onShell) { cancel(); return options.onShell(entry); }
+      if (!raw || raw === '/') { cancel(); return options.onHome?.(entry?.context); }
       return arrive(raw, false, entry?.briefingBoard ? entry.context : null);
     }
+    let indexReady;
     function applySnapshot(next) {
+      const changed = snapshot() !== (next.snapshotKey ?? next.projectCatalogue?.key) || gen() !== (next.gen ?? next.projectCatalogue?.gen);
+      const previous = model();
       state.model = next;
+      indexController?.abort();
+      if (changed) Object.assign(state.ui, { projectRows: null, loadingIndex: false, indexError: false });
+      if (!state.ui.projectRows && options.enabled?.()) indexReady = loadIndex(next);
+      if (!changed && previous.details && !next.details && next.projectCatalogue && !http()) {
+        Object.defineProperty(next, 'details', { configurable: true, value: previous.details });
+      }
+      const id = state.ui.projectId;
+      const detail = id && target(next, { kind: 'project', projectId: id }).project;
+      if (detail) state.ui.projectDetail = detail;
+      if (changed && id && !detail && next.projectCatalogue && options.enabled?.()) {
+        const epoch = navEpoch, key = snapshot();
+        artifact('detail', id, controller?.signal).then(body => {
+          if (epoch !== navEpoch || key !== snapshot() || state.ui.projectId !== id) return;
+          if (body.items) {
+            state.ui.projectDetail = body.items[0];
+            updateHead(body.items[0]);
+          } else state.ui.routeError = error(404);
+          render?.();
+        });
+      }
+      updateHead(detail);
+    }
+    function updateHead(project) {
       const version = state.ui.reportVersion;
       if (!version) return;
-      const fresh = target(next, { kind: 'report', ...version }).version;
-      if (fresh?.latestRev > version.latestRev) state.ui.reportVersion = { ...version, latestRev: fresh.latestRev, readOnly: true };
+      const group = project?.reports?.find(r => r.reportId === version.reportId);
+      if (!group) return;
+      // A bounded snapshot may retain only the head. Never replace the pinned revision or regress the head.
+      let latestRev = version.latestRev ?? version.rev;
+      for (const row of [group, ...group.revisions]) {
+        const head = row.latestRev ?? row.rev;
+        if (Number.isSafeInteger(head) && head > latestRev) latestRev = head;
+      }
+      if (latestRev > version.rev) state.ui.reportVersion = { ...version, latestRev, readOnly: true };
     }
     function jump(lookupId, event) {
       if (event?.isComposing || event?.keyCode === 229) return Promise.resolve(ignored);
@@ -305,7 +404,7 @@
       return arrive({ kind: 'lookup', lookupId }, true);
     }
     const router = { navigate: raw => arrive(raw, true), handleLocation, remember, jump, applySnapshot, cancel,
-      get navEpoch() { return navEpoch; }, destroy() { cancel(); if (board === router) board = null; } };
+      get navEpoch() { return navEpoch; }, destroy() { cancel(); indexController?.abort(); if (board === router) board = null; } };
     board?.cancel();
     board = router;
     listen();

@@ -57,7 +57,7 @@
   var hooks = { beforeApply: [], afterApply: [] };
   var root, badge, statusEl, linkEl, errEl, applyTimer = null, releaseTimer = null, sessionJson = {}, glowTimers = {};
   var heldForBusy = false;
-  var shell, main, sideList, rail, tabs, trimEl;
+  var shell, main, sideList, rail, tabs, trimEl, router, routeReady = false;
   var profilesCtl = null;
   var profilesSaveAckPending = false;
   var regionHtml = Object.create(null), scrollMemory = Object.create(null), renderedKey = null;
@@ -148,6 +148,38 @@
     trimEl.hidden = true;
     wrap.insertBefore(trimEl, tabs);
     badge.addEventListener('click', guard('badge', apply));
+    if (g.BriefBoardRouter && g.BriefProjectHub) {
+      router = g.BriefBoardRouter.create({
+        state: state, main: main, render: render,
+        enabled: function () { return state.ui.projectBoard; },
+        canRead: function (route) { return route.kind === 'office' || state.ui.projectBoard; },
+        onOffice: function () {
+          clearProject();
+          state.ui = g.BriefShell.reduce(state.ui, { type: 'officeRoute', flags: state.model && state.model.flags });
+          g.BriefShell.persist(undefined, state.ui);
+          if (/^https?:$/.test(g.location.protocol)) g.history.replaceState(null, '', '/');
+        },
+        onHome: function (saved) {
+          if (!routeReady || !state.ui.projectBoard) return;
+          clearProject();
+          state.ui = g.BriefShell.reduce(state.ui, { type: 'view', key: 'home' });
+          state.ui.projectFilter = saved && saved.projectFilter || 'all';
+          render();
+          var focus = saved && saved.focus && doc.getElementById(saved.focus);
+          if (focus) focus.focus({ preventScroll: true });
+          main.scrollTop = saved && saved.scrollTop || 0;
+        },
+        onShell: function (entry) {
+          if (!state.ui.projectBoard) return;
+          state.ui = g.BriefShell.reduce(state.ui, { type: 'view', key: entry.briefingShell });
+          state.ui.peek = false;
+          render();
+        },
+        onError: function (err) {
+          if (state.ui.projectBoard && main.querySelector('#ph-result')) main.querySelector('#ph-result').textContent = err.message;
+        }
+      });
+    }
     if (g.BriefRoadmapNavigation) g.BriefRoadmapNavigation.bind(root, g.BriefPage, main);
     root.addEventListener('click', guard('click', onClick));
     root.addEventListener('keydown', guard('sheet keyboard', function (ev) {
@@ -400,7 +432,13 @@
   }
   function shownSid() { return g.BriefShell.shownOf(state.ui, state.ui.active); }
   function currentSession() {
-    var base = sessionById(shownSid());
+    var sid = shownSid(), base = sessionById(sid);
+    if (!base && sid && sid === state.ui.sourceSessionId && state.ui.reportVersion) {
+      // Historical reports may outlive the 30-day session inventory.
+      var detail = state.ui.projectDetail;
+      return detail && detail.sessions && detail.sessions.find(function (s) { return s.id === sid; }) ||
+        { id: sid, title: sid, project: detail && detail.name };
+    }
     if (!base) return null;
     var full = cachedFull(base);
     return full ? mergeFull(base, full) : base;
@@ -573,6 +611,7 @@
     }
   }
   function mainKey() {
+    if (state.ui.view === 'project') return 'project:' + state.ui.projectId;
     if (state.ui.view === 'profiles') return 'profiles';
     if (state.ui.view === 'plans' && g.BriefRoadmapView) return 'plans:' + (state.ui.roadmapSubView || 'board');
     var sid = shownSid() || state.ui.active;
@@ -615,19 +654,45 @@
     if (!back || side.contains(back)) back = shell.querySelector('.sh-topen');
     if (back) back.focus({ preventScroll: true });
   }
+  function clearProject() {
+    Object.assign(state.ui, { projectId: null, projectDetail: null, sourceSessionId: null,
+      reportVersion: null, focusPinId: null, decisionRef: null, routeError: null, hubTab: null });
+    hubPane = '';
+  }
+  function leaveRoute(action) {
+    if (!router || !state.ui.projectBoard) return;
+    var manual = action.type === 'open' || action.type === 'active' ||
+      action.type === 'close' && action.sid === state.ui.active;
+    if (!manual && action.type !== 'view') return;
+    if (action.type === 'open' && action.sid === state.ui.sourceSessionId && action.sub === state.ui.sub[action.sid]) return;
+    var key = manual ? 'conv' : action.key;
+    // Administration changes the sidebar, not the selected report or pinned historical context.
+    if (key === 'settings') return;
+    var moving = key === 'memento' || key === 'plans';
+    if (moving || state.ui.projectId || g.history?.state?.briefingShell) {
+      router.remember();
+      router.cancel();
+      var entry = moving ? { briefingShell: key } : { briefingBoard: true, context: { projectFilter: state.ui.projectFilter } };
+      if (g.history?.pushState) g.history.pushState(entry, '', state.transport === 'http' ? '/' : '#');
+    } else router.cancel();
+    if (!moving) clearProject();
+  }
   function dispatch(action) {
     var active = doc.activeElement;
     var sideToggle = active && active.getAttribute && active.getAttribute('data-sh') === 'toggleSide';
     var overlay = overlayOpen();
+    leaveRoute(action);
     if (!state.ui.registryFailed && !state.ui.registryPending && ['view', 'open', 'active'].indexOf(action.type) >= 0) {
       state.ui.registryMessage = '';
     }
     if (action.type === 'open' || action.type === 'active' || action.type === 'close' ||
         (action.type === 'view' && action.key !== 'settings')) hubPane = '';
-    if ((state.ui.view === 'memento' || state.ui.view === 'office' || (state.ui.view === 'plans' && g.BriefRoadmapView)) && (action.type === 'open' || action.type === 'active')) {
+    if ((state.ui.view === 'memento' || state.ui.view === 'office' || state.ui.view === 'project' ||
+        (state.ui.projectBoard && state.ui.view === 'home') || (state.ui.view === 'plans' && g.BriefRoadmapView)) && (action.type === 'open' || action.type === 'active')) {
       state.ui = g.BriefShell.reduce(state.ui, { type: 'view', key: 'conv' });
     }
     state.ui = g.BriefShell.reduce(state.ui, action);
+    if (state.ui.projectBoard && ['home', 'plans', 'memento'].includes(state.ui.view)) state.ui.peek = false;
     if (action.type === 'toggleOffice' && state.ui.live && g.BriefAssigneePanel) {
       g.BriefAssigneePanel.telemetry({ action: 'toggle_office', source: 'settings', outcome: 'success' }, { token: boardToken() });
     }
@@ -856,10 +921,20 @@
       region('tabs', tabs, g.BriefShell.tabs(model, state.ui));
       var s = currentSession();
       var cards = state.ui.view === 'memento', office = state.ui.view === 'office';
-      var tools = !cards && !office && state.ui.view !== 'profiles' && state.ui.view !== 'plans' && projectTools(s, model);
+      var project = state.ui.projectBoard && (state.ui.view === 'project' ||
+        state.ui.view === 'settings' && state.ui.projectDetail && !state.ui.sourceSessionId);
+      var routed = s && s.id === state.ui.sourceSessionId;
+      var version = routed && state.ui.reportVersion;
+      var tools = !project && !cards && !office && !version && state.ui.view !== 'profiles' && state.ui.view !== 'plans' && projectTools(s, model);
       if (!cards && cardsView) { cardsView.destroy(); cardsView = null; cardsEpoch++; }
       var html;
-      if (state.ui.view === 'profiles') {
+      if (project) {
+        var detail = state.ui.projectDetail;
+        html = g.BriefProjectHub.render(detail, state.ui, {
+          rows: g.BriefView.projectRows(model, state.ui), comparison: detail && detail.comparison,
+          lessons: detail && detail.lessons || model.lessons, publicMode: !!model.publicMode
+        });
+      } else if (state.ui.view === 'profiles') {
         if (profilesSaveAckPending) return;
         var ps = state.ui.profilesState || null;
         var pfUrl = liveServerUrl(model);
@@ -879,7 +954,10 @@
           else html = html.slice(0, endBoard) + vanishedHost + html.slice(endBoard);
         }
       } else if (tools && tools.pane) html = tools.html + '<section id="hub-panel" data-pane="' + tools.pane + '"></section>';
-      else html = cards ? CARDS_REGION : office ? OFFICE_REGION : s ? (tools ? tools.html : '') + g.BriefConvo.render(s, state.ui, { now: model.generatedAt, decision: findDecision, checked: isChecked, fold: foldStatus(s), windowLive: g.BriefShell.windowLiveOf(model, state.ui) })
+      else html = cards ? CARDS_REGION : office ? OFFICE_REGION : s ? (tools ? tools.html : '') + g.BriefConvo.render(s, state.ui, {
+        now: model.generatedAt, decision: findDecision, checked: isChecked, fold: foldStatus(s),
+        reportVersion: version || null, focusPinId: routed ? state.ui.focusPinId : null,
+        windowLive: g.BriefShell.windowLiveOf(model, state.ui) })
         : state.ui.active ? '<p class="empty">(지금 안 보임)</p>' : g.BriefView.renderOverview(model, state.ui);
       var openGuide = state.ui.view === 'profiles' && main.querySelector('#pf-guide-dlg[open]');
       var guideScroll = openGuide ? openGuide.scrollTop : 0;
@@ -1065,7 +1143,18 @@
   }
 
   function show(model) {
-    state.model = model; state.seq = seqOf(model); state.appliedAt = state.now();
+    var projects = !!router && g.BriefView.hasProjects(model);
+    if (!projects && state.ui.projectBoard) {
+      router.cancel();
+      clearProject();
+      state.ui = g.BriefShell.reduce(state.ui, { type: 'view', key: 'home' });
+      if (g.history?.replaceState) g.history.replaceState(null, '', state.transport === 'http' ? '/' : '#');
+    }
+    if (projects && !state.ui.projectBoard && !state.ui.active && state.ui.view === 'conv') state.ui.view = 'home';
+    state.ui.projectBoard = projects;
+    if (router) router.applySnapshot(model);
+    else state.model = model;
+    state.seq = seqOf(model); state.appliedAt = state.now();
     pruneFull();
     state.ui = g.BriefShell.reduce(state.ui, { type: 'known', flags: model.flags,
       ids: (Array.isArray(model.sessions) ? model.sessions : []).filter(function (s) { return s && typeof s.id === 'string'; }).map(function (s) { return s.id; }),
@@ -1077,6 +1166,12 @@
     refreshRegistry();
     runHooks(hooks.beforeApply, model);
     render();
+    if (router && !routeReady) {
+      g.BriefProjectHub.bind(main, { state: state, router: router, assignee: { token: boardToken() },
+        get publicMode() { return !!(state.model && state.model.publicMode); } });
+      router.handleLocation();
+      routeReady = true;
+    }
     glow(model);
     showLink(model);
     runHooks(hooks.afterApply, model);
@@ -1333,6 +1428,20 @@
     if (t.hasAttribute('data-copy')) { copy(t.getAttribute('data-copy'), t); return; }
     if (t.hasAttribute('data-goto')) { ev.preventDefault(); goTo(t.getAttribute('data-goto')); return; }
     var act = t.getAttribute('data-act');
+    if (act === 'project-filter') {
+      var criterion = t.getAttribute('data-key');
+      state.ui.projectFilter = criterion;
+      render();
+      var selected = main.querySelector('[data-act="project-filter"][aria-pressed="true"]');
+      if (selected) selected.focus({ preventScroll: true });
+      return;
+    }
+    if (act === 'project-retry') {
+      state.ui.indexError = false;
+      router.applySnapshot(state.model);
+      render();
+      return;
+    }
     if (act === 'open-triage') { openTriage(); return; }
     if (act === 'close-triage') { closeTriage(); return; }
     if (act === 'registry-reload') { refreshRegistry(); return; }
@@ -1919,15 +2028,6 @@
     var http = !!(loc && /^https?:$/.test(loc.protocol) && g.EventSource && g.fetch);
     state.transport = http ? 'http' : 'file';
     state.ui.live = http && !!boardToken();
-    function officeRoute() {
-      if (loc && (loc.hash === '#office' || (loc.pathname === '/office' && !loc.hash))) {
-        state.ui = g.BriefShell.reduce(state.ui, { type: 'officeRoute', flags: state.model && state.model.flags });
-        if (g.history && g.history.replaceState && http) g.history.replaceState(null, '', '/');
-        if (state.model) render();
-      }
-    }
-    officeRoute();
-    g.addEventListener('hashchange', guard('office route', officeRoute));
     g.addEventListener('focus', guard('memento focus', refreshMemento));
     doc.addEventListener('visibilitychange', guard('visible', function () {
       if (doc.visibilityState === 'visible') refreshMemento();

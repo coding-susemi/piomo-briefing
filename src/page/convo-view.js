@@ -614,6 +614,9 @@
   // one image of a report: the picture, then the linked decision's option (text, consequence, 추천, 고른 안) and its control
   function reportImage(im, versioned) {
     var src = str(im.src), w = dim(im.w), h = dim(im.h);
+    if (!src && versioned && im.sha256) {
+      src = (g.location?.protocol === 'file:' ? '' : '/') + 'assets/' + im.sha256 + '.' + (im.ext || 'png');
+    }
     return (ASSET_SRC.test(src) || (versioned && src[0] === '/' && ASSET_SRC.test(src.slice(1))))
       ? '<img src="' + esc(src) + '" alt="' + esc(im.alt) + '" loading="lazy" decoding="async"' + (w && h ? ' width="' + w + '" height="' + h + '"' : '') + '>'
       : '<span class="rimg-x">그림을 보여 줄 수 없음</span>';

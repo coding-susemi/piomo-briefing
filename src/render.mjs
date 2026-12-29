@@ -810,6 +810,12 @@ function foldRow(full) {
  */
 export function projectBoardModel(fullVm, now = Date.now(), opts = {}) {
   const vm = structuredClone(fullVm);
+  // A rolled-back board spends the entire wire budget on the original session projection.
+  if (vm.flags?.projectAggregation === false || vm.flags?.projectHub === false || vm.flags?.projectDeepLinks === false) {
+    delete vm.projectModel;
+    delete vm.projects;
+    delete vm.projectCatalogue;
+  }
   // Protection is captured from the unmodified rows before any fold or cut. Symbols never serialize and survive the
   // final-seq cap re-entry.
   for (const s of arr(vm.sessions)) {
@@ -1223,17 +1229,17 @@ function inlineJs(src) {
   return src.replace(/<(\/?script|!--)/gi, '\\x3C$1');
 }
 
-function dataJsText(vm) {
+export function dataJsText(vm) {
   return `/* seq:${vm.seq} */\nwindow.__briefData && window.__briefData(${scriptJson(vm)});\n`;
 }
 
 const attrEscape = (s) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 // tokens.css first: the design tokens every later sheet names.
-const PAGE_CSS = ['tokens.css', 'page.css', 'plan-view.css', 'roadmap-view.css', 'roadmap-index.css', 'workers-view.css', 'alarm.css', 'shell.css', 'profiles-view.css', 'convo.css', 'blocks.css', 'annotate.css', 'cards-view.css', 'office.css', 'feedback.css', 'assignee-panel.css'];
+export const PAGE_CSS = ['tokens.css', 'page.css', 'plan-view.css', 'roadmap-view.css', 'roadmap-index.css', 'workers-view.css', 'alarm.css', 'shell.css', 'profiles-view.css', 'convo.css', 'blocks.css', 'annotate.css', 'cards-view.css', 'office.css', 'feedback.css', 'assignee-panel.css', 'project-hub.css'];
 // icons.js (the icon helper the templates call), view.js, then the block renderers it calls into, then alarm.js, the
 // office scripts (art, scene model, view), then page.js which wires them together.
-export const PAGE_JS = Object.freeze(['icons.js', 'view.js', 'plan-view.js', 'roadmap-search.js', 'roadmap-data.js', 'roadmap-view.js', 'roadmap-index.js', 'roadmap-navigation.js', 'workers-view.js', 'blocks.js', 'convo-view.js', 'shell.js', 'profiles-view.js', 'alarm.js', 'annotate.js', 'cards-view.js', 'office-assets.js', 'office-model.js', 'office-view.js', 'feedback-compose.js', 'feedback-view.js', 'assignee-panel.js', 'page.js']);
+export const PAGE_JS = Object.freeze(['icons.js', 'view.js', 'plan-view.js', 'roadmap-search.js', 'roadmap-data.js', 'board-router.js', 'project-hub.js', 'roadmap-view.js', 'roadmap-index.js', 'roadmap-navigation.js', 'workers-view.js', 'blocks.js', 'convo-view.js', 'shell.js', 'profiles-view.js', 'alarm.js', 'annotate.js', 'cards-view.js', 'office-assets.js', 'office-model.js', 'office-view.js', 'feedback-compose.js', 'feedback-view.js', 'assignee-panel.js', 'page.js']);
 // The icons the page scripts draw (icons.js): Lucide, one file per icon in assets/icons/lucide, vendored from LUCIDE_COMMIT
 // with the upstream LICENSE (ISC; MIT for the icons derived from Feather). pageHtml inlines them once as a hidden sprite of
 // <symbol id="i-<name>"> that keeps only the shapes' geometry: stroke, size and colour are page.css's (.ic).

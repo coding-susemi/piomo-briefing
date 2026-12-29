@@ -283,6 +283,48 @@ details[open] > summary .chev { transform: rotate(90deg); }
 .overview > .proj[open] > .projh::before { content: '\25BE'; }
 .overview > .proj > .sess:first-of-type { border-top: 0; }
 
+/* One identity per row, with independent stage denominators and unabridged failure causes. */
+.ph.project-home { display: block; }
+.project-home .ph-head { margin-bottom: var(--sp-4); }
+.project-filters {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2);
+  padding-block: var(--sp-3); border-top: var(--hair) solid var(--c-line-strong);
+}
+.project-filters .sh-chip { font-size: var(--fs-base); }
+.project-filters .sh-chip b { margin-inline-start: var(--sp-1); }
+.project-filters .ph-meta { margin: 0; }
+.project-empty { display: grid; justify-items: start; gap: var(--sp-3); padding-block: var(--sp-6); }
+.project-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.project-table tr { border-bottom: var(--hair) solid var(--c-line-strong); }
+.project-table :is(th, td) { text-align: start; padding: var(--sp-2); vertical-align: middle; line-height: var(--lh); }
+.project-table thead { background: var(--c-side); color: var(--c-fg-2); font-size: var(--fs-sm); }
+.project-table thead th { font-weight: var(--fw-medium); }
+.project-table thead th:first-child { width: 7rem; }
+.project-table thead th:nth-child(2) { width: 16%; }
+.project-table thead th:nth-child(4) { width: 13%; }
+.project-table thead th:nth-child(5) { width: 6rem; }
+.project-table thead th:last-child { width: 16%; }
+.project-table tr > :last-child { text-align: end; }
+.project-home .project-table button {
+  text-align: start; border: 0; padding-inline: 0; color: var(--c-accent);
+  font-weight: var(--fw-semibold); text-decoration: underline; text-underline-offset: var(--sp-1);
+}
+.project-table .project-action strong { display: block; font-weight: var(--fw-medium); }
+.project-table .project-action span { color: var(--c-fg-2); font-size: var(--fs-sm); }
+.project-table [data-label] { font-size: var(--fs-sm); }
+@media (max-width: 899px) {
+  .project-table, .project-table tbody { display: block; }
+  .project-table thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .project-table tr {
+    display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-1) var(--sp-2);
+    align-items: center; padding-block: var(--sp-3);
+  }
+  .project-table :is(th, td) { padding: 0; }
+  .project-table .project-action, .project-table [data-label] { grid-column: 1 / -1; }
+  .project-table .project-action { margin-bottom: var(--sp-1); }
+  .project-table [data-label]::before { content: attr(data-label) " "; color: var(--c-fg-2); margin-inline-end: var(--sp-1); }
+  .project-table tr > :last-child { text-align: start; }
+}
 /* At tablet widths give the operational reason its own track, not the space left by metadata. */
 @media (min-width: 900px) and (max-width: 1199px) {
   .overview .sess > .sessh { grid-template-columns: var(--sp-5) auto minmax(0, 1fr) minmax(0, .6fr) minmax(0, .6fr) auto; row-gap: var(--sp-1); }
@@ -301,6 +343,10 @@ details[open] > summary .chev { transform: rotate(90deg); }
 }
 
 @media (max-width: 599px) {
+  .project-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .project-filters .ph-meta { grid-column: 1 / -1; }
+  .project-filters .ph-meta:empty { display: none; }
+  .project-home .project-filters .sh-chip { padding-inline: var(--sp-1); font-size: var(--fs-sm); white-space: normal; }
   .app { grid-template-columns: minmax(0, 1fr); }
   .overview :is(.sumline, .note, .sec h2), .overview .sess > .sessh { line-height: var(--lh); }
   .overview .sess > .sessh { grid-template-areas: "c k . time" ". t t t" ". h h h" ". p p p"; }

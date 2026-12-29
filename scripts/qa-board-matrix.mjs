@@ -3,7 +3,7 @@
 // with its committed report images, every state driven through the real page (BriefPage/BriefShell/BriefAnnotate, CDP mouse
 // and keyboard input), and the mockups v5/v6/v7 opened read-only at the same sizes.
 //
-// usage: node scripts/qa-board-matrix.mjs --out <dir> [--inject-overflow] [--inject-csp-violation] [--mockups <dir>]
+// usage: node scripts/qa-board-matrix.mjs --out <dir> [--overhaul] [--inject-overflow] [--inject-csp-violation] [--mockups <dir>]
 //   <dir>/shots/build-<w>x<h>-<nn>-<state>.png   every state at 1440x900, 1024x768 and 390x844
 //   <dir>/shots/mock-<w>x<h>-<mockup>.png         v5 (default, #inbox, #closed), v6 (#sub=ov|plan|wk|dec, #sub=rep&pins) and
 //                                                 v7 (#demo, #demo&pop, #demo&sent, #demo&path, #plan195) at the same sizes
@@ -110,6 +110,13 @@ const MOCKUPS = [
   { file: 'board-structure-v6.html', shots: [['v6-sub-ov', '#sub=ov'], ['v6-sub-plan', '#sub=plan'], ['v6-sub-wk', '#sub=wk'], ['v6-sub-dec', '#sub=dec'], ['v6-sub-rep-pins', '#sub=rep&pins']] },
   { file: 'board-annotate-v7.html', shots: [['v7-demo', '#demo'], ['v7-demo-pop', '#demo&pop'], ['v7-demo-sent', '#demo&sent'], ['v7-demo-path', '#demo&path'], ['v7-plan195', '#plan195']] },
 ];
+// P1 is self-contained: do not initialize the legacy fixture, mockup inventory or server.
+if (argv.includes('--overhaul')) {
+  const { runOverhaul } = await import('./qa-project-matrix.mjs');
+  const mockups = arg('--mockups') ? MOCKUPS.map(m => ({ ...m, file: path.join(MOCKUP_DIR, m.file) })) : [];
+  const ok = await runOverhaul({ out: OUT, injectOverflow: INJECT, injectCsp: INJECT_CSP, mockups });
+  process.exit(ok ? 0 : 1);
+}
 // check (b): the only boxes that may clip their text (follow-up plan row 9: nothing else)
 const ALLOW = [
   { name: '.tb .tt (tab title; the tab carries the full title)', sel: '.tb .tt' },

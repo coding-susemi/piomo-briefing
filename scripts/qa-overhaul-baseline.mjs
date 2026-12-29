@@ -89,8 +89,11 @@ async function selectState({ surface, view, selector, fontScale, sid }) {
   };
 }
 
-async function capture(page, index, vm, deadline) {
-  const csp = await watchCsp(page);
+// Shared camera for BEFORE and the matched portion of --overhaul. Neither caller
+// can change the routes, scroll positions or display conditions of the five legacy cases.
+export async function captureMatched(page, { index, vm, projectCount }, deadline) {
+  const states = projectCount
+    ? [[`Home-${projectCount}`, 'overview', 'home', '#main :is(.overview,.project-home)']] : cases;
   await page.addInitScript(`if (location.protocol === 'file:') {
     localStorage.clear(); sessionStorage.clear(); Date.now = () => ${vm.generatedAt};
   }`);
@@ -103,8 +106,8 @@ async function capture(page, index, vm, deadline) {
       await page.client.send('Emulation.setEmulatedMedia', { features: [
         { name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-motion', value: 'reduce' },
       ] });
-      for (const [surface, state, view, selector] of cases) {
-        if (Date.now() > deadline) throw new Error('BEFORE capture deadline exceeded');
+      for (const [surface, state, view, selector] of states) {
+        if (Date.now() > deadline) throw new Error('Matched capture deadline exceeded');
         await page.goto(index); // fresh storage and scale, independent of case order
         const input = { surface, view, selector, fontScale, sid: vm.sessions[0].id };
         const actual = await page.eval(`(${selectState})(${JSON.stringify(input)})`);
@@ -128,8 +131,7 @@ async function capture(page, index, vm, deadline) {
       }
     }
   }
-  if (csp.violations.length) throw new Error(`CSP violations: ${csp.violations.length}`);
-  if (new Set(shots.map(s => s.info.sha256)).size !== shots.length) throw new Error('Duplicate BEFORE pixels');
+  if (new Set(shots.map(s => s.info.sha256)).size !== shots.length) throw new Error('Duplicate matched pixels');
   return shots;
 }
 
@@ -150,7 +152,9 @@ async function main() {
     fs.writeFileSync(path.join(dir, 'data.js'), `/* seq:${vm.seq} */\nwindow.__briefData && window.__briefData(${data});\n`);
     fs.cpSync(path.join(root, 'test/fixtures/board-assets'), path.join(dir, 'assets'), { recursive: true });
     page = await launch();
-    shots = await capture(page, index, vm, deadline);
+    const csp = await watchCsp(page);
+    shots = await captureMatched(page, { index, vm }, deadline);
+    if (csp.violations.length) throw new Error(`CSP violations: ${csp.violations.length}`);
   } finally {
     try { await page?.close(); }
     finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -174,8 +178,10 @@ async function main() {
   console.log(JSON.stringify({ headSha, count: shots.length, cleanup, manifest: path.join(out, 'manifest.json') }));
 }
 
-try { await main(); }
-catch (error) {
-  console.error(error.code === 'LIVE_HOME_WRITE_REFUSED' ? error.code : error.message);
-  process.exitCode = 1;
+if (import.meta.main) {
+  try { await main(); }
+  catch (error) {
+    console.error(error.code === 'LIVE_HOME_WRITE_REFUSED' ? error.code : error.message);
+    process.exitCode = 1;
+  }
 }

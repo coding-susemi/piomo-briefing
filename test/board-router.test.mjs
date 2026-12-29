@@ -39,7 +39,7 @@ function browser(protocol = 'https:') {
     addEventListener(type, fn) { (listeners[type] ||= []).push(fn); } });
   grammar.runInContext(ctx);
   const key = 'w:w2:t301';
-  const model = { ...buildProjectModel(fixture), gen: fixture.gen, snapshotKey: 'a'.repeat(64) };
+  const model = { ...buildProjectModel(plain(fixture)), gen: fixture.gen, snapshotKey: 'a'.repeat(64) };
   const ui = { expanded: {}, members: { [old.sourceSessionId]: { key }, [latest.sourceSessionId]: { key } },
     tabs: [key], shown: { [key]: latest.sourceSessionId }, follow: { [key]: true }, sub: {}, filter: 'blocked' };
   const state = { model, ui };
@@ -234,6 +234,40 @@ test('published detail requires exact generation, key and project identity befor
   assert.equal((await router.navigate(project)).ignored, true);
 });
 
+test('offline navigation never opens a project inherited from the detail prototype', async () => {
+  const { create, state, entries } = browser('file:');
+  state.model.details = Object.create(state.model.details);
+  assert.equal((await create().navigate(project)).code, 404);
+  assert.deepEqual(entries, []);
+});
+
+test('non-object offline detail callbacks return 404 without navigating', async () => {
+  const { create, state, entries, ctx } = browser('file:');
+  state.model = { projectCatalogue: projectPublication({ gen: fixture.gen, projectModel: state.model }).descriptor };
+  Object.assign(ctx, { setTimeout, clearTimeout });
+  ctx.document.createElement = () => ({ addEventListener() {}, remove() {} });
+  const router = create();
+  for (const body of [null, 'invalid']) {
+    ctx.BriefRoadmapData = { projectScript(script) {
+      ctx.document.currentScript = script;
+      ctx.__briefProject(body);
+    } };
+    assert.equal((await router.navigate(project)).code, 404);
+  }
+  assert.deepEqual(entries, []);
+});
+
+test('catalogue-only generations preserve offline detail on refresh but invalidate it on change', () => {
+  const { create, state } = browser('file:');
+  const { details, snapshotKey: key, gen } = state.model;
+  state.model = { details, projectCatalogue: { key, gen } };
+  const router = create();
+  router.applySnapshot({ projectCatalogue: { key, gen } });
+  assert.equal(state.model.details, details);
+  router.applySnapshot({ projectCatalogue: { key, gen: gen + 1 } });
+  assert.equal(state.model.details, undefined);
+});
+
 test('a pin recorded against r2 cannot focus r1 or survive a deletion', async () => {
   const { state, create, ui } = browser('file:');
   const router = create();
@@ -257,7 +291,27 @@ test('a live snapshot may update the latest action but cannot replace the histor
   assert.equal(ui.reportVersion.payload.title, old.payload.title);
   assert.equal(ui.reportVersion.readOnly, true);
   assert.equal(ui.reportVersion.latestRev, 3);
+  const group = fresh.details[old.projectId].reports[0];
+  group.revisions = [{ ...latest, rev: 4, latestRev: 4 }];
+  group.latestRev = 4;
+  router.applySnapshot(fresh);
+  assert.equal(ui.reportVersion.latestRev, 4, 'new heads survive pruning the viewed revision');
+  assert.equal(ui.reportVersion.payload.title, old.payload.title);
+  group.latestRev = 2;
+  group.revisions = [{ ...latest, latestRev: 2 }];
+  router.applySnapshot(fresh);
+  assert.equal(ui.reportVersion.latestRev, 4, 'an old snapshot cannot lower the observed head');
   assert.deepEqual(requests, [`/board/report/${old.reportId}/v/1.json`]);
+});
+
+test('an image without a digest cannot associate an unrelated revision with a feedback pin', async () => {
+  const { create, state, ui } = browser('file:');
+  const detail = state.model.details[old.projectId];
+  delete detail.feedback[0].image.sha256;
+  delete detail.reports[0].revisions[0].payload.images[0].sha256;
+  assert.equal((await create().navigate(`/pin/${pinId}`)).ok, true);
+  assert.equal(ui.reportVersion, null);
+  assert.equal(ui.sourceSessionId, detail.feedback[0].sessionId);
 });
 
 test('explicit jump rejects malformed/IME input, validates lookup envelope and rechecks scope before resolution', async () => {

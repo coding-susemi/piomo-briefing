@@ -43,8 +43,15 @@
         ${row.projectId === p.projectId ? 'aria-current="page"' : ''}${path('/p/' + row.projectId)}>${esc(row.name)}</button>`).join('')}</nav>`;
   }
   function progress(p) {
-    const stages = list(p.stageProgress).map(s => `<li><span>${esc(s.label)}</span>
-      <strong>${esc(s.display || '미집계')}</strong></li>`).join('');
+    const stages = list(p.stageProgress).map(s => {
+      const plans = list(p.plans).filter(plan => plan.stageId === s.stageId);
+      const label = `<span>${esc(s.label)}</span><strong>${esc(s.display || '미집계')}</strong>`;
+      if (!plans.length) return `<li>${label}</li>`;
+      return `<li><details data-stage="${esc(s.stageId)}"><summary>${label}</summary>` +
+        plans.map(plan => `<details data-plan="${esc(plan.planInstanceId)}"><summary>${esc(plan.slug || plan.planId || '계획')}</summary>
+          <p>${esc(plan.path)}</p>${list(p.reports).filter(group => group.sourceSessionId === plan.ownerSessionId)
+            .flatMap(group => list(group.revisions).map(v => source(p, v))).join(' ')}</details>`).join('') + '</details></li>';
+    }).join('');
     return `<h2>단계별 진행</h2><div class="ph-label"><span>단계</span><span>완료/전체</span></div>
       ${stages ? `<ul class="ph-stages">${stages}</ul>` : '<p>계획 미작성</p>'}
       <details><summary>대화와 작업자 ${list(p.sessions).length}</summary>
@@ -59,13 +66,17 @@
     const route = `/p/${project.projectId}/r/${version.reportId}/v/${version.rev}`;
     return `<button type="button"${path(route)}>원본 r${esc(version.rev)} 보기</button>`;
   }
+  function statusChip(labels, state) {
+    const known = typeof state === 'string' && Object.hasOwn(labels, state);
+    return `<span class="ph-status" data-status="${known ? esc(state) : 'unknown'}">${known ? labels[state] : '미확인'}</span>`;
+  }
   function decisions(p) {
     const labels = { open: '결정 대기', held: '보류', answered: '답변 완료', closed: '종료', superseded: '대체됨' };
     return '<h2>결정 기록</h2>' + (list(p.decisions).map(d => {
       const state = d.supersededBy ? 'superseded' : d.answered ? 'answered' : d.closed ? 'closed' : d.held ? 'held' : d.status || 'open';
       const ref = `/p/${p.projectId}/decision/${d.decisionRef}`;
       return `<article data-decision-ref="${esc(d.decisionRef)}" tabindex="-1">
-        <span class="ph-status">${Object.hasOwn(labels, state) ? labels[state] : '미확인'}</span>
+        ${statusChip(labels, state)}
         <h3>${esc(d.question)}</h3><p>${esc(d.answer?.text || d.reason)}</p>
         <button type="button"${path(ref)}>원본 결정 보기</button>${source(p, d.sourceRevision || d)}</article>`;
     }).join('') || '<p>결정 기록이 없습니다.</p>');
@@ -86,14 +97,15 @@
     const image = version?.payload?.images?.[0];
     return image && { ...image, rev: version.rev, reportId: version.reportId };
   }
-  function pinRow(pin, i) {
+  function pinRow(pin, i, route) {
     const r = pin.receipt || {};
     const receipt = r.proven && r.acknowledgedAt ? '수신 확인됨' : r.failed ? '전송 실패'
       : r.dispatchedAt ? '전송됨' : r.acceptedAt ? '접수됨' : '접수 대기';
     const status = { queued: '접수', in_progress: '작업 중', review_requested: '검토 요청', resolved: '해결' };
     return `<li><button type="button" data-pin-id="${esc(pin.pinId)}" id="ph-pin-${i}" aria-pressed="false">
       핀 ${i + 1} · ${esc(pin.text)}</button>
-      <span class="ph-status">${Object.hasOwn(status, pin.status) ? status[pin.status] : '미확인'}</span> ${receipt}</li>`;
+      ${statusChip(status, pin.status)} ${receipt}
+      <button type="button"${path(route + '/pin/' + pin.pinId)}>핀 ${i + 1} 원본 보기</button></li>`;
   }
   function compare(p, ui, ctx) {
     const pair = ctx.comparison || p.comparison, versions = p.reports?.find(r => capture(r.revisions?.[0]))?.revisions;
@@ -108,7 +120,8 @@
       const src = image.src || (g.location?.protocol === 'file:' ? '' : '/') + `assets/${image.sha256}.${image.ext}`;
       const img = g.BriefConvo?.reportImage({ ...image, src, alt: image.alt || label + ' 화면' }, true);
       const markers = image === after ? g.BriefFeedbackView?.markers(pins) : '';
-      return `<figure><figcaption>${label} r${esc(image.rev)} · ${esc([c.viewport, c.theme, c.fontScale, c.dpr, c.buildId].filter(Boolean).join(' · '))}</figcaption>
+      const info = [c.viewport, c.theme, c.fontScale, c.dpr, c.buildId].filter(Boolean);
+      return `<figure><figcaption>${label} r${esc(image.rev)}${info.length ? ' · ' + esc(info.join(' · ')) : ''}</figcaption>
         <div class="ph-media fb">${img || '그림을 보여 줄 수 없음'}${markers || ''}</div>${source(p, image)}</figure>`;
     }
     return `<h2>화면 비교</h2><div class="ph-compare" data-side="after">
@@ -117,7 +130,7 @@
       <button type="button" data-compare="after" aria-pressed="true">현재 보기</button>
       <button type="button" data-compare="zoom" aria-pressed="false">확대</button>
       <div class="ph-frames">${frame(before, '이전')}${frame(after, '현재')}</div>
-      <ol>${pins.map(pinRow).join('')}</ol></div>`;
+      <ol>${pins.map((pin, i) => pinRow(pin, i, `/p/${p.projectId}/r/${after.reportId}/v/${after.rev}`)).join('')}</ol></div>`;
   }
   function results(p) {
     const items = p.artifacts || list(p.reports).flatMap(group => list(group.revisions));

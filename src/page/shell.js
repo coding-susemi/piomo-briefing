@@ -833,14 +833,19 @@
     if (!list.length) return empty(q ? '검색에 맞는 닫힌 창 없음' : '닫힌 창 없음');
     return '<div class="sh-nav">' + list.map(function (s) { return row(s, st, c, { flat: true, sub: ago(s.lastActivityAt, c.now) }); }).join('') + '</div>';
   }
-  function settingsView(st) {
-    var alarm = g.BriefAlarm;
-    return '<div class="sh-set"><p class="sh-seth">화면 모드</p><div class="sh-setr" role="group" aria-label="화면 모드">' +
+  function themes(st) {
+    return '<div class="sh-setr" role="group" aria-label="화면 모드">' +
       [['system', '기기 설정'], ['light', '라이트'], ['dark', '다크']].map(function (mode) {
         var on = st.theme === mode[0];
         return '<button type="button" class="sh-chip' + (on ? ' on' : '') + '" data-sh="theme" data-key="' + mode[0] +
           '" aria-pressed="' + on + '">' + mode[1] + '</button>';
-      }).join('') + '</div>' +
+      }).join('') + '</div>';
+  }
+  function settingsView(st) {
+    var alarm = g.BriefAlarm;
+    return '<div class="sh-set">' + (st.projectBoard ? '<p class="sh-seth">관리</p><div class="sh-setr">' +
+      '<button type="button" class="sh-chip" data-sh="view" data-key="profiles">프로필·에이전트</button></div>' : '') +
+      '<p class="sh-seth">화면 모드</p>' + themes(st) +
       (st.officeHidden ? '<p class="sh-seth">탐색 메뉴</p><p class="sh-setr"><button type="button" class="sh-chip' +
         (st.showOffice ? ' on' : '') + '" data-sh="toggleOffice" aria-pressed="' + st.showOffice + '">사무실 표시</button></p>' : '') +
       '<p class="sh-seth">' + ic('bell') + ' 알림 소리</p><p class="sh-setr">' +
@@ -881,14 +886,17 @@
     };
     var html = '';
     RAIL.forEach(function (r) {
+      if (st.projectBoard && r[0] === 'profiles') return;
       if (r[0] === 'office' && !st.showOffice && !(model && model.flags && model.flags.officeHidden === false)) return;
       var count = r[0] === 'inbox' && n ? '<span class="sh-n" aria-hidden="true">' + (n > 99 ? '99+' : n) + '</span>' : '';
       html += btn(r[0], r[1], r[2], st.view === r[0], count, count ? r[2] + ' 기다리는 것 ' + n + '개' : '');
     });
-    return html + '<span class="sh-rsp" aria-hidden="true"></span>' + btn('settings', 'settings', '설정', st.view === 'settings');
+    return html + '<span class="sh-rsp" aria-hidden="true"></span>' +
+      btn('settings', 'settings', st.projectBoard ? '관리 · 설정' : '설정', st.view === 'settings' || st.projectBoard && st.view === 'profiles');
   }
 
   function tabs(model, st) {
+    if (st.projectBoard && (st.view === 'project' || st.view === 'home')) return themes(st);
     var c = context(model);
     var html = '<button type="button" class="sh-topen" data-sh="toggleSide" title="사이드바 열기 (Ctrl+\\)" aria-label="사이드바 열기">' + ic('panel-left-open', 'ic-md') + '</button>';
     order(st).forEach(function (id) {
@@ -918,7 +926,7 @@
     }).join('');
   }
   function width(st) { return typeof st.sideWidth === 'number' && isFinite(st.sideWidth) ? clampW(st.sideWidth) : DEF_W; }
-  function viewOf(st) { return VIEWS.indexOf(st.view) >= 0 ? st.view : 'conv'; }
+  function viewOf(st) { return st.projectBoard && st.view === 'project' ? 'project' : VIEWS.indexOf(st.view) >= 0 ? st.view : 'conv'; }
 
   function sideFrame(state) {
     var st = obj(state) || defaults();
@@ -970,11 +978,14 @@
 
   function sync(root, st) {
     if (!root || typeof root.setAttribute !== 'function') return;
+    if (st.projectBoard) root.classList.add('sh-projects');
+    else root.classList.remove('sh-projects');
     var page = root.ownerDocument && root.ownerDocument.documentElement;
     if (page && page.setAttribute) page.setAttribute('data-theme', st.theme || 'system');
     var view = viewOf(st);
     var side0 = root.getAttribute('data-side'), peek0 = root.getAttribute('data-peek');
-    var catalogue = view === 'plans' && Boolean(g.BriefRoadmapIndex);
+    var catalogue = view === 'plans' && Boolean(g.BriefRoadmapIndex) ||
+      st.projectBoard && (view === 'project' || view === 'home' || view === 'memento');
     var side = catalogue || st.sideOpen === false ? 'closed' : 'open', peek = !catalogue && st.peek === true ? 'true' : 'false';
     root.setAttribute('data-side', side);
     root.setAttribute('data-peek', peek);
@@ -985,7 +996,7 @@
     if (root.style && typeof root.style.setProperty === 'function') root.style.setProperty('--sw', width(st) + 'px');
     cover(root, narrowNow());
     var title = root.querySelector('[data-sh-part="title"]');
-    if (title) title.textContent = VIEW_TITLE[view];
+    if (title) title.textContent = view === 'project' ? '프로젝트' : VIEW_TITLE[view];
     var input = root.querySelector('[data-sh="search"]');
     if (input) {
       input.setAttribute('placeholder', searchHint(view));
