@@ -649,7 +649,7 @@
 .pf-guide-label { display: none; }
 
 /* profiles: Concept A elevated cards matching Home .panel.project; disjoint hit boxes for select / edit / apply */
-.pf-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); border-bottom: 1px solid var(--c-line-card); padding-bottom: var(--sp-2); }
+.pf-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); border-bottom: 1px solid var(--c-line-card); padding-bottom: var(--sp-2); }
 .pf-card {
   position: relative;
   display: grid;
@@ -1101,7 +1101,7 @@ button.pf-card-b:disabled { cursor: not-allowed; color: var(--b-dim); }
   .pf-chain li { font-size: 13px; }
   .pf-rec [data-pf="guide-row-toggle"] { min-height: var(--hit); }
   .pf-guide-label { display: block; font-weight: var(--fw-semibold); margin-bottom: var(--sp-1); }
-  .pf { padding: var(--sp-3) var(--sp-4) var(--sp-8); gap: var(--sp-4); }
+  .pf { padding: var(--sp-3) calc(var(--sp-4) + 2px) var(--sp-8); gap: var(--sp-4); }
   .pf-detail, .pf-status, .pf-web { padding: var(--sp-3) var(--sp-2); }
   .pf-agent { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .pf-agent-id { grid-column: 1 / -1; }
