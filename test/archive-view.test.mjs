@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { buildDirectionModel } from '../src/direction-model.mjs';
+import { makeDirectionSources } from './helpers/direction-sources.mjs';
 import { scanSinks } from './helpers/sink-scan.mjs';
 
 const source = path => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -23,8 +24,8 @@ const projectId = 'prj_11111111-1111-4111-8111-111111111111';
 const model = buildDirectionModel({
   now, registry: { projects: [{ projectId, name: '기록실' }] },
   snapshot: { sessions: [{ sid: 'studio', meta: { projectId }, briefs: [{ seq: 1, data: { at: now, brief: {} } }] }] },
-  sources: { queue: { activeLanes: [], queue: ['인덱스 완성', '리서치', '작업 계획', '보류'].map((title, i) =>
-    ({ key: `item${i}`, title, projectId, status: 'completed', closedAt: now, commit: 'cafead0' })) } },
+  sources: makeDirectionSources({ queue: ['인덱스 완성', '리서치', '작업 계획', '보류'].map((title, i) =>
+    ({ key: `item${i}`, title, projectId, status: 'completed', closedAt: now, commit: 'cafead0' })) }),
   committedReports: [{ projectId, reportId: 'design', sourceSessionId: 'studio', sourceReportId: 'weekly', rev: 1, at: now,
     payload: { title: '디자인 시안', summary: '상단 검색 개선', images: [{ sha256: key }] } }],
 });
@@ -35,7 +36,7 @@ const writes = /data-dh-(?:action|target|draft|version)=|<textarea\b|data-act="f
 
 test('model output: five category badges and filters, Korean search, project, periods, count and reset', () => {
   const html = render(model);
-  assert.match(html, /<h1>보관함<\/h1>.*data-dh-search.*보관함에서 프로젝트·결정·결과 검색…/s);
+  assert.match(html, /<h1>보관함<\/h1>.*data-dh-search.*프로젝트·결정·결과 검색/s);
   assert.match(html, /data-dh-project>.*전체 프로젝트.*기록실.*data-dh-date-range>.*전체.*최근 7일.*최근 30일.*30일 이전/s);
   assert.match(html, /북마크만 보기.*기록 5건.*data-dh-reset.*조건 초기화.*<article/s);
   assert.match(html, /<time datetime="2026-12-30.*<code class="dh-id"><bdi>cafead0<\/bdi>/s);
@@ -143,6 +144,38 @@ test('readOnly and offline remove writes and focus but not the resume context', 
     const html = render({ ...page([live]), ...mode }, {}, http);
     assert.match(html, /읽기 전용.*data-copy=/s);
     assert.doesNotMatch(html, writes);
+  }
+});
+
+test('UUID and opaque report ids stay out of evidence pills and copy context; commits still render', () => {
+  const uuid = 'e7733871-edb1-41a7-9f8d-7e465987864a';
+  const compact = 'b87ba34772ab4fab4869f97ae9338750';
+  const opaqueId = `prj_${'a'.repeat(16)}`;
+  for (const opaque of [uuid, compact, opaqueId]) {
+    const html = render(page([{ ...report, deliverable: opaque, reportId: opaque }]));
+    assert.doesNotMatch(html, /<code class="dh-id">/);
+    assert.doesNotMatch(html, new RegExp(opaque, 'i'));
+    assert.doesNotMatch(html, /결과물: /);
+  }
+  const fallback = render(page([{ ...report, deliverable: uuid, reportId: 'design' }]));
+  assert.doesNotMatch(fallback, /e7733871/);
+  assert.match(fallback, /<code class="dh-id"><bdi>design<\/bdi><\/code>/);
+  const withCommit = render(page([{ ...report, commit: 'cafead0', deliverable: uuid, reportId: uuid }]));
+  assert.doesNotMatch(withCommit, /e7733871/);
+  assert.match(withCommit, /<code class="dh-id"><bdi>cafead0<\/bdi><\/code>/);
+  assert.match(withCommit, /커밋: cafead0/);
+});
+
+test('opaque synthetic project keys remain filter keys but never surface as project labels', () => {
+  const cwd = 'cwd_2254a3c8950c9ad9259096411296cda0';
+  const state = { ...page([{ ...report, projectKey: cwd, projectName: undefined, title: undefined }]),
+    projects: [{ projectKey: cwd, title: '' }] };
+  for (const ui of [{}, { projectKey: cwd }]) {
+    const html = render(state, ui, http);
+    assert.match(html, new RegExp(`<option value="${cwd}"(?: selected)?>프로젝트 미확인</option>`));
+    assert.match(html, /<bdi>프로젝트 미확인<\/bdi>/);
+    assert.equal(html.match(new RegExp(cwd, 'gi'))?.length, 1);
+    assert.match(html, /기록 1건/);
   }
 });
 

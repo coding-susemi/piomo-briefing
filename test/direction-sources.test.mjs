@@ -5,7 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { buildDirectionModel } from '../src/direction-model.mjs';
-import { createSourceCache, readDirectionSources, readDirectionSourcesSync, sameDirectionSources, sanitizeHubText } from '../src/direction-sources.mjs';
+import {
+  createSourceCache, hasCompleteDenyContext, readDirectionSources, readDirectionSourcesSync, sameDirectionSources,
+  sanitizeHubText, sourceSanitizer,
+} from '../src/direction-sources.mjs';
 
 const fixture = join(import.meta.dirname, 'fixtures', 'direction-hub');
 const serialize = ({ queue, lanes, coverage }) => JSON.stringify({ queue, lanes: [...lanes], coverage });
@@ -288,7 +291,7 @@ for (const read of [readDirectionSources, readDirectionSourcesSync]) {
       writeQueue(doriStateDir, { queue: [{ title: 'torn' }] });
       let first = true;
       function changed(stat) {
-        if (!first) stat[field] += 10;
+        if (!first) stat[field] += Math.max(10, Math.abs(stat[field]));
         first = false;
         return stat;
       }
@@ -302,6 +305,123 @@ for (const read of [readDirectionSources, readDirectionSourcesSync]) {
       const result = await read({ doriStateDir, fs: injected });
       assert.equal(result.coverage.queue, 'error');
       assert.deepEqual(result.queue.queue, []);
+    });
+  }
+
+  test(`${prefix}: deny context fails closed unless authoritative queue and lane metadata are complete`, async t => {
+    const forged = { coverage: { queue: 'ok', lanes: 'ok' }, queue: { activeLanes: [] }, lanes: new Map() };
+    assert.equal(hasCompleteDenyContext(forged), false);
+    assert.equal(hasCompleteDenyContext(undefined), false);
+    assert.equal(sourceSanitizer(forged)('plain text'), '[REDACTED]');
+    assert.equal(sourceSanitizer(forged)('  '), '');
+
+    const disabled = await read({ doriStateDir: null });
+    assert.equal(hasCompleteDenyContext(disabled), false);
+    assert.equal(sourceSanitizer(disabled)('plain text'), '[REDACTED]');
+
+    const dir = sandbox(t);
+    writeQueue(dir, { serial: 'SYNTH_DENY_01', activeLanes: [] });
+    const healthy = await read({ doriStateDir: dir });
+    assert.equal(hasCompleteDenyContext(healthy), true);
+    assert.equal(sourceSanitizer(healthy)('ok'), 'ok');
+    assert.equal(sourceSanitizer(healthy)('SYNTH_DENY_01'), '[REDACTED]');
+
+    const queueOnlyDir = fs.mkdtempSync(join(tmpdir(), 'direction-sources-qonly-'));
+    t.after(() => fs.rmSync(queueOnlyDir, { recursive: true, force: true }));
+    writeQueue(queueOnlyDir, { serial: 'SYNTH_DENY_02', activeLanes: [] });
+    const queueOnly = await read({ doriStateDir: queueOnlyDir });
+    assert.deepEqual(queueOnly.coverage, { queue: 'ok', lanes: 'missing' });
+    assert.equal(hasCompleteDenyContext(queueOnly), true);
+    assert.equal(sourceSanitizer(queueOnly)('SYNTH_DENY_02'), '[REDACTED]');
+
+    fs.mkdirSync(join(dir, 'lanes', 'long'));
+    fs.writeFileSync(join(dir, 'lanes', 'long', 'report.md'), 'x'.repeat(20 * 1024));
+    const clippedReport = await read({ doriStateDir: dir });
+    assert.deepEqual(clippedReport.coverage, { queue: 'ok', lanes: 'partial' });
+    assert.equal(hasCompleteDenyContext(clippedReport), true);
+
+    fs.writeFileSync(join(dir, 'lanes', 'corrupt.json'), '{"broken":');
+    const corruptLane = await read({ doriStateDir: dir });
+    assert.deepEqual(corruptLane.coverage, { queue: 'ok', lanes: 'partial' });
+    assert.equal(hasCompleteDenyContext(corruptLane), false);
+    assert.equal(sourceSanitizer(corruptLane)('plain text'), '[REDACTED]');
+    fs.unlinkSync(join(dir, 'lanes', 'corrupt.json'));
+
+    writeQueue(dir, { activeLanes: 'not-a-list' });
+    const partialQueue = await read({ doriStateDir: dir });
+    assert.equal(partialQueue.coverage.queue, 'partial');
+    assert.equal(hasCompleteDenyContext(partialQueue), false);
+    assert.equal(sourceSanitizer(partialQueue)('plain text'), '[REDACTED]');
+
+    fs.writeFileSync(join(dir, 'work-queue.json'), '{"broken":');
+    const brokenQueue = await read({ doriStateDir: dir });
+    assert.equal(brokenQueue.coverage.queue, 'error');
+    assert.equal(hasCompleteDenyContext(brokenQueue), false);
+    assert.equal(sameDirectionSources(healthy, brokenQueue), false);
+  });
+
+  test(`${prefix}: reports.jsonl deny scanning covers lines >32 and fails closed on clipped, malformed, or unterminated lines`, async t => {
+    const dir = sandbox(t);
+    writeQueue(dir, { activeLanes: [] });
+    const laneDir = join(dir, 'lanes', 'r1');
+    fs.mkdirSync(laneDir);
+    const reportsFile = join(laneDir, 'reports.jsonl');
+
+    // (1) Line 1 of a 33-line <64KB file carries a secret: denySet must include it while keeping only 32 display rows.
+    const headSecret = 'SYNTH_HEAD_33';
+    const tailRows = Array.from({ length: 32 }, (_, i) => JSON.stringify({ status: 'done', text: `row-${i}` }));
+    fs.writeFileSync(reportsFile, [JSON.stringify({ serial: headSecret, status: 'done' }), ...tailRows].join('\n') + '\n');
+    const over32 = await read({ doriStateDir: dir });
+    assert.deepEqual(over32.coverage, { queue: 'ok', lanes: 'partial' });
+    assert.equal(hasCompleteDenyContext(over32), true);
+    assert.equal(over32.lanes.get('r1').reports.length, 32);
+    assert.equal(sourceSanitizer(over32)(`echo ${headSecret}`), '[REDACTED]');
+    assert.equal(sourceSanitizer(over32)('clean text'), 'clean text');
+    assert.doesNotMatch(serialize(over32), new RegExp(headSecret));
+
+    // (2) Secret before the last 64KB tail (clipped = true): must fail closed.
+    const clippedSecret = 'SYNTH_CLIP_64K';
+    fs.writeFileSync(reportsFile, JSON.stringify({ serial: clippedSecret, status: 'done' }) + '\n' + 'x'.repeat(70 * 1024) + '\n');
+    const clipped = await read({ doriStateDir: dir });
+    assert.deepEqual(clipped.coverage, { queue: 'ok', lanes: 'partial' });
+    assert.equal(hasCompleteDenyContext(clipped), false);
+    assert.equal(sourceSanitizer(clipped)('clean text'), '[REDACTED]');
+
+    // (3) Malformed JSONL line: must fail closed.
+    fs.writeFileSync(reportsFile, '{"serial":"SYNTH_BAD_JSON"\n' + JSON.stringify({ status: 'done' }) + '\n');
+    const malformed = await read({ doriStateDir: dir });
+    assert.deepEqual(malformed.coverage, { queue: 'ok', lanes: 'partial' });
+    assert.equal(hasCompleteDenyContext(malformed), false);
+    assert.equal(sourceSanitizer(malformed)('clean text'), '[REDACTED]');
+
+    // (4) Unterminated trailing line without '\\n': must fail closed.
+    fs.writeFileSync(reportsFile, JSON.stringify({ status: 'done' }) + '\n' + JSON.stringify({ serial: 'SYNTH_NO_NL' }));
+    const unterminated = await read({ doriStateDir: dir });
+    assert.deepEqual(unterminated.coverage, { queue: 'ok', lanes: 'partial' });
+    assert.equal(hasCompleteDenyContext(unterminated), false);
+    assert.equal(sourceSanitizer(unterminated)('clean text'), '[REDACTED]');
+  });
+
+  for (const stage of ['realpath', 'readdir']) {
+    test(`${prefix}: TOCTOU ENOENT during lanes/ ${stage} fails closed`, async t => {
+      const dir = sandbox(t);
+      writeQueue(dir, { activeLanes: [{ key: 'lane1' }] });
+      const lanesPath = join(dir, 'lanes');
+      const enoent = () => Object.assign(new Error('gone'), { code: 'ENOENT' });
+      const injected = {
+        ...fs,
+        realpathSync: p => { if (stage === 'realpath' && p === lanesPath) throw enoent(); return fs.realpathSync(p); },
+        readdirSync: (p, opts) => { if (stage === 'readdir' && p === lanesPath) throw enoent(); return fs.readdirSync(p, opts); },
+        promises: {
+          ...fs.promises,
+          realpath: async p => { if (stage === 'realpath' && p === lanesPath) throw enoent(); return fs.promises.realpath(p); },
+          readdir: async (p, opts) => { if (stage === 'readdir' && p === lanesPath) throw enoent(); return fs.promises.readdir(p, opts); },
+        },
+      };
+      const result = await read({ doriStateDir: dir, fs: injected });
+      assert.deepEqual(result.coverage, { queue: 'ok', lanes: 'missing' });
+      assert.equal(hasCompleteDenyContext(result), false);
+      assert.equal(sourceSanitizer(result)('clean text'), '[REDACTED]');
     });
   }
 

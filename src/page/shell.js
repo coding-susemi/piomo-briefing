@@ -904,8 +904,16 @@
     var name = profile?.name || active?.name || active?.key || (view ? '선택 없음' : '프로필에서 확인');
     return '<footer class="sh-profile"><small>현재 프로필</small><strong>' + esc(name) + '</strong></footer>';
   }
+  function effectiveTheme(st, page) {
+    var theme = st.theme === 'light' || st.theme === 'dark' ? st.theme : 'system';
+    if (st.themeChosen || theme !== 'system') return theme;
+    var host = page || g.document?.documentElement;
+    var preset = host?.getAttribute?.('data-theme');
+    return preset === 'light' || preset === 'dark' ? preset : 'system';
+  }
   function workspaceRail(model, st, buttons) {
-    var dark = st.theme === 'dark' || st.theme === 'system' && g.matchMedia?.('(prefers-color-scheme: dark)').matches;
+    var theme = effectiveTheme(st);
+    var dark = theme === 'dark' || theme === 'system' && Boolean(g.matchMedia?.('(prefers-color-scheme: dark)').matches);
     var mode = dark ? '라이트' : '다크';
     return '<div class="sh-brand">' + (g.BriefIcons ? g.BriefIcons.brand('ic-brand') : '') + '<strong>PiOMO</strong><small>상황판</small></div>' +
       buttons.home + buttons.profiles +
@@ -1009,6 +1017,8 @@
   // tokens.css --dur. A fade a new flip interrupts goes on from the opacity it had reached, never from 0 again.
   function crossFade(root, docked, shown) {
     if (typeof g.matchMedia !== 'function' || !g.matchMedia(CALM).matches) return;
+    var side = root.querySelector && root.querySelector('#side');
+    if (side && typeof g.getComputedStyle === 'function' && g.getComputedStyle(side).display === 'none') return;
     var raw = typeof g.getComputedStyle === 'function' ? String(g.getComputedStyle(root).getPropertyValue('--dur')).trim() : '';
     var dur = /ms$/.test(raw) ? parseFloat(raw) : parseFloat(raw) * 1000;
     var ms = isFinite(dur) && dur > 0 ? dur : 150;
@@ -1036,10 +1046,7 @@
     if (rail) rail.classList[mark]('sh-rail-hybrid');
     var page = root.ownerDocument && root.ownerDocument.documentElement;
     // An implicit default must not reset a theme supplied by the host between renders.
-    var preset = page?.getAttribute?.('data-theme');
-    if (page && page.setAttribute && (st.themeChosen || st.theme !== 'system' || !['light', 'dark'].includes(preset))) {
-      page.setAttribute('data-theme', st.theme || 'system');
-    }
+    if (page && page.setAttribute) page.setAttribute('data-theme', effectiveTheme(st, page));
     var view = viewOf(st);
     var side0 = root.getAttribute('data-side'), peek0 = root.getAttribute('data-peek');
     var panel = panelState(st), side = panel.side, peek = String(panel.peek);

@@ -434,7 +434,7 @@
       html += '<p class="kv"><span class="sym">' + ic('circle-check', 'ic-sm') + '</span>#' + esc(d.id) + ' 답 받음' +
         (rc ? ' · 전달됨 ' + ic('clock', 'ic-xs') + ' ' + esc(when(rc.deliveredAt, now)) : ' · ' + timed(str(d.delivery) || '전달 기다림')) + '</p>';
     });
-    if (str(s.cwd)) html += '<p class="kv path"><span class="sym">' + ic('folder', 'ic-sm') + '</span><code>' + esc(s.cwd) + '</code>' + copyBtn(s.cwd) + '</p>';
+    if (str(s.cwd)) html += '<p class="kv path"><span class="sym">' + ic('folder', 'ic-sm') + '</span><code>' + esc(str(s.cwd).replace(/^[a-zA-Z]:[\\/]+Users[\\/]+[^\\/]+/i, '~').replace(/^\/(?:Users|home)\/[^/]+/, '~')) + '</code>' + copyBtn(s.cwd) + '</p>';
     return html + '</div>';
   }
 

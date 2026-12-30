@@ -15,6 +15,27 @@
   const normalize = text => String(text ?? '').trim().normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '').toLowerCase();
   const offline = (state, ctx) => state.offline === true || ctx.mode === 'file';
   const validQuery = q => [...q].length <= 100 && q.split(/\s+/).length <= 8;
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const OPAQUE_ID_RE = /^(?:[0-9a-f]{24,}|(?:prj|rep|ses|snap|run|tab|dh)_[a-z0-9_-]{8,})$/i;
+  const OPAQUE_PROJECT_RE = /^(?:cwd|isolated)_[0-9a-f]{16,}$/i;
+  const isOpaqueId = value => typeof value === 'string' &&
+    (UUID_RE.test(value.trim()) || OPAQUE_ID_RE.test(value.trim()) || OPAQUE_PROJECT_RE.test(value.trim()));
+  const projectLabel = (...values) => {
+    for (const value of values) {
+      if (typeof value === 'string' && value.trim() && !isOpaqueId(value)) return value;
+    }
+    return '프로젝트 미확인';
+  };
+  const visibleCommit = item => typeof item.commit === 'string' &&
+    /^[a-f0-9]{7,40}$/i.test(item.commit.trim()) ? item.commit.trim() : '';
+  const visibleDeliverable = item => {
+    for (const value of [item.deliverable, item.reportId]) {
+      if (typeof value !== 'string') continue;
+      const label = value.trim();
+      if (label && !isOpaqueId(label)) return label;
+    }
+    return '';
+  };
   function conditions(ui) {
     return {
       q: normalize(ui.q ?? ui.query),
@@ -63,14 +84,14 @@
 
   function options(choices, selected) {
     return Array.from(choices, ([key, title]) =>
-      `<option value="${esc(key)}"${key === selected ? ' selected' : ''}>${esc(title)}</option>`).join('');
+      `<option value="${esc(key)}"${key === selected ? ' selected' : ''}>${esc(isOpaqueId(title) ? '프로젝트 미확인' : title)}</option>`).join('');
   }
 
   function filters(view, ui) {
     const { params, projects } = view;
     return `<section class="dh-ar-facets" aria-label="보관함 검색 조건"><div class="dh-ar-fields">` +
       `<label class="dh-ar-search">${icon('search')}<input type="search" data-dh-search maxlength="100" ` +
-      `aria-label="보관함 검색" placeholder="보관함에서 프로젝트·결정·결과 검색…" value="${esc(ui.q ?? ui.query ?? '')}"></label>` +
+      `aria-label="보관함 검색" placeholder="프로젝트·결정·결과 검색" value="${esc(ui.q ?? ui.query ?? '')}"></label>` +
       `<label>프로젝트<select data-dh-project>${options([['', '전체 프로젝트'], ...projects], params.projectKey)}</select></label>` +
       `<label>날짜 범위<select data-dh-date-range>${options(periods, params.dateRange)}</select></label></div>` +
       `<div class="dh-ar-filters">${filterRow(categories, params.category, '기록 분류')}` +
@@ -130,7 +151,7 @@
     }
     body += `<div class="dh-ar-count"><p role="status">${count}</p>` +
       `<button type="button" class="dh-button${empty ? ' dh-ar-primary' : ''}" data-dh-reset>` +
-      `${icon('rotate-ccw-clock')}<span>조건 초기화</span></button></div>`;
+      `<span>조건 초기화</span></button></div>`;
     return `<div class="dh dh-archive">${body}${result}</div>`;
   }
 
@@ -148,8 +169,8 @@
 
   function evidence(item) {
     if (!publicRecord(item)) return '';
-    const commit = typeof item.commit === 'string' && /^[a-f0-9]{7,40}$/i.test(item.commit) ? item.commit.slice(0, 12) : '';
-    const deliverable = commit || item.deliverable || item.reportId;
+    const commit = visibleCommit(item);
+    const deliverable = commit ? commit.slice(0, 12) : visibleDeliverable(item);
     let html = deliverable ? idPill(deliverable) : '';
     for (const image of rows(item.kind === 'report' ? item.previews : [])) {
       if (!publicRecord(image) || !/^rep\/[a-z0-9][a-z0-9_-]{0,63}\/img\/\d+$/.test(image.block)) continue;
@@ -163,18 +184,19 @@
 
   function card(item, view) {
     const category = categories.find(c => c.tone && c.value === item.category);
-    const project = view.projects.get(item.projectKey) || item.projectName || '프로젝트 미확인';
+    const project = projectLabel(view.projects.get(item.projectKey), item.projectName);
     const title = item.title || '제목 미확인';
     const badge = statusBadge(category?.tone, category?.label ?? '분류 미확인');
     const summary = item.summary && item.summary !== title ? `<p>${esc(item.summary)}</p>` : '';
     const context = [`프로젝트: ${project}`, `작업: ${title}`, `결과: ${item.summary || '미확인'}`];
     if (publicRecord(item)) {
-      if (item.commit) context.push(`커밋: ${item.commit}`);
-      if (item.deliverable || item.reportId) context.push(`결과물: ${item.deliverable || item.reportId}`);
+      const commit = visibleCommit(item);
+      if (commit) context.push(`커밋: ${commit}`);
+      const deliverable = visibleDeliverable(item);
+      if (deliverable) context.push(`결과물: ${deliverable}`);
       const url = safeHref(item.href ?? item.url);
       if (/^https?:\/\//i.test(url)) context.push(`원본: ${url}`);
     }
-    if (item.id) context.push(`기록: ${item.id}`);
     return `<article class="dh-panel"><div class="dh-ar-body"><div class="dh-meta">${badge}` +
       `${projectDot(item.emblem)}<bdi>${esc(project)}</bdi>${dateLabel(item)}</div>` +
       `<h2><bdi>${esc(title)}</bdi></h2>${summary}${evidence(item)}</div>${resume(item, view, context.join('\n'))}</article>`;

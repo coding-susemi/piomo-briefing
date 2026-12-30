@@ -86,6 +86,11 @@
     if (typeof v === 'number' && isFinite(v)) return String(v);
     return '';
   }
+  function displayPath(v) {
+    return str(v)
+      .replace(/^[a-zA-Z]:[\\/]+Users[\\/]+[^\\/]+/i, '~')
+      .replace(/^\/(?:Users|home)\/[^/]+/, '~');
+  }
   function arr(v) { return Array.isArray(v) ? v : []; }
   function obj(v) { return v && typeof v === 'object' && !Array.isArray(v) ? v : null; }
   // own-property lookup: model strings like 'constructor' must not hit Object.prototype
@@ -260,7 +265,7 @@
       numHtml +
       '<span class="time meta num">' + ic('clock', 'ic-xs') + ' ' + esc(when(s.lastActivityAt != null ? s.lastActivityAt : s.lastBriefAt, now)) + '</span>' +
       focusBtn(s, U) + '</div></div>';
-    if (str(s.cwd)) html += '<p class="kv path cv-cwd"><span class="sym">' + ic('folder', 'ic-sm') + '</span><code>' + esc(s.cwd) + '</code>' + K.copyBtn(s.cwd) + '</p>';
+    if (str(s.cwd)) html += '<p class="kv path cv-cwd"><span class="sym">' + ic('folder', 'ic-sm') + '</span><code>' + esc(displayPath(s.cwd)) + '</code>' + K.copyBtn(s.cwd) + '</p>';
     return html + '</header>';
   }
 
@@ -367,7 +372,7 @@
     var html = withBlock(K.row(kind, ev ? Object.assign({}, item, { evidence: '' }) : item), block);
     if (!ev) return html;
     return html.slice(0, -'</li>'.length) + '<details class="dt"' + openAttr(U, sid, 'dt/' + key, false) + '><summary>상세 · 증거 파일</summary>' +
-      '<div class="path"><span class="sym">' + ic('file-text', 'ic-sm') + '</span><code>' + esc(ev) + '</code>' + K.copyBtn(ev) + '</div></details></li>';
+      '<div class="path"><span class="sym">' + ic('file-text', 'ic-sm') + '</span><code>' + esc(displayPath(ev)) + '</code>' + K.copyBtn(ev) + '</div></details></li>';
   }
   function rowsSection(s, kind, U) {
     var sid = str(s.id), seq = seqOf(s), chg = kind === 'chg';
@@ -405,7 +410,7 @@
     var K = kit(), sid = str(s.id), rows = [];
     s.attachments.forEach(function (a, n) {
       if (!obj(a) || !str(a.path)) return;
-      rows.push('<div class="path srow-li"' + blockAttr('att/' + n) + '><span class="lb">' + esc(str(a.label) || '자료') + '</span><code>' + esc(a.path) + '</code>' + K.copyBtn(a.path) + '</div>');
+      rows.push('<div class="path srow-li"' + blockAttr('att/' + n) + '><span class="lb">' + esc(str(a.label) || '자료') + '</span><code>' + esc(displayPath(a.path)) + '</code>' + K.copyBtn(a.path) + '</div>');
     });
     if (!rows.length) return '';
     return '<details class="fold cv-sec att"' + openAttr(U, sid, 'att', false) + '><summary>' + ic('chevron-right', 'ic-xs chev') + ' <span>' + ic('paperclip', 'ic-sm') + ' 이 대화 자료 ' + rows.length + ' (AI에게 "이거 고쳐줘" 할 때 같이 붙음)</span></summary>' +
@@ -807,10 +812,17 @@
       `<summary>${ic('chevron-right', 'ic-xs chev')} 내부 작업 로그 보기 <span class="cv-n">${detailCount}</span></summary>` +
       (logs.length ? `<ul>${logs.join('')}</ul>` : `<p>도구 호출·상태 기록 ${detailCount}건</p>`) + '</details></section>';
   }
+  function projectLabel(key, title) {
+    const opaque = /^(?:cwd_[0-9a-f]{16,}|isolated_[0-9a-f]{16,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{24,}|(?:prj|rep|ses|snap|run|tab|dh)_[a-z0-9_-]{8,})$/i;
+    const name = str(title);
+    if (name && !opaque.test(name.trim())) return name;
+    const fallback = str(key);
+    return fallback ? (opaque.test(fallback.trim()) ? '프로젝트 미확인' : fallback) : '미분류';
+  }
   function projectIndex(hub, ctx, selected) {
     const projects = new Map(), sessions = new Map();
     function group(key, title) {
-      if (!projects.has(key)) projects.set(key, { key, title: str(title) || key || '미분류', rows: [] });
+      if (!projects.has(key)) projects.set(key, { key, title: projectLabel(key, title), rows: [] });
       return projects.get(key);
     }
     function add(row, parent) {
@@ -845,7 +857,8 @@
   function badge(row) {
     const status = row.statusKey || row.status;
     const [key, label] = ['done', 'done_no_evidence', 'completed'].includes(status) ? ['s3', '완료']
-      : ['waiting', 'needs_decision', 'awaiting_owner', 'blocked'].includes(status) ? ['s0', '대기']
+      : status === 'blocked' || row.blocked === true ? ['s1', '막힘']
+      : ['waiting', 'needs_decision', 'awaiting_owner'].includes(status) ? ['s0', '대기']
       : ['active', 'in_progress'].includes(status) ? ['s3', '진행 중'] : ['s2', '미확인'];
     return g.BriefDirectionUI?.statusBadge(key, label) || chip('s-' + key, label);
   }
@@ -1006,15 +1019,35 @@
   function detailPane(entry, U, hub) {
     const { session: s, project, track } = entry;
     const related = relatedItems(hub, entry);
-    const windows = project.rows.flatMap(row => {
+    const rawWindows = [];
+    const seenPeers = new Set();
+    for (const row of project.rows) {
       const peer = row.session;
       if (!peer || (!peer.tabId && !peer.paneId) || (peer.id !== s.id &&
-          (!project.key || (track && track.trackKey !== row.track?.trackKey)))) return [];
+          (!project.key || (track && track.trackKey !== row.track?.trackKey)))) continue;
       const label = str(peer.tabLabel) || titleOf(peer);
-      const eligible = peer.alive === true && !peer.tabClosed && !peer.closed && peer.tabLive !== false && peer.status !== 'closed';
-      const action = eligible ? focusBtn(peer, { live: U.live, focus: U.focus }) : '';
-      return [`<li><span>${esc(label)}${peer.paneId ? ' · ' + esc(peer.paneId) : ''}</span>${action}</li>`];
-    });
+      const pane = str(peer.paneId);
+      const key = str(peer.id) || `${label}|${str(peer.tabId)}|${pane}`;
+      if (seenPeers.has(key)) continue;
+      seenPeers.add(key);
+      const base = pane ? `${label} · ${pane}` : label;
+      rawWindows.push({ peer, base, tabNumber: whole(peer.tabNumber), id: str(peer.id) });
+    }
+    const baseCounts = new Map();
+    for (const w of rawWindows) baseCounts.set(w.base, (baseCounts.get(w.base) || 0) + 1);
+    const seenDisplay = new Set();
+    const windows = [];
+    for (const w of rawWindows) {
+      const eligible = w.peer.alive === true && !w.peer.tabClosed && !w.peer.closed && w.peer.tabLive !== false && w.peer.status !== 'closed';
+      const suffix = (baseCounts.get(w.base) || 0) > 1
+        ? (w.tabNumber !== null ? ` (#${w.tabNumber})` : w.id ? ` (${w.id.slice(0, 6)})` : '')
+        : '';
+      const text = w.base + suffix;
+      if (seenDisplay.has(text)) continue;
+      seenDisplay.add(text);
+      const action = eligible ? focusBtn(w.peer, { live: U.live, focus: U.focus }) : '';
+      windows.push(`<li><span>${esc(text)}</span>${action}</li>`);
+    }
     const results = reportsOf(s).map(r => reportLink(s, r));
     const seen = new Set();
     for (const item of related) {

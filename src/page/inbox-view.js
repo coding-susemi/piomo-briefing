@@ -30,6 +30,7 @@
   const validTarget = (id, version) => typeof id === 'string' && /^dh_[a-f0-9]{32}$/.test(id)
     && typeof version === 'string' && /^[a-f0-9]{64}$/.test(version);
   const validMemo = id => typeof id === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id);
+  const opaqueKey = value => /^(?:cwd_[0-9a-f]{16,}|isolated_[0-9a-f]{16,}|[0-9a-f]{24,}|(?:prj|rep|ses|snap|run|tab|dh)_[a-z0-9_-]{8,}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i.test(value);
 
   function render(hubState = {}, ui = {}, ctx = {}) {
     const { inbox, latest, loading } = hubState;
@@ -85,14 +86,15 @@
     const sub = row.kind === 'planQuestion' && !row.decisionId ? 'plan' : row.decisionId || row.kind === 'decision' ? 'dec' : 'ov';
     const text = sub === 'plan' ? '계획 보기' : sub === 'dec' ? '결정 열기' : '대화 열기';
     return `<button type="button" class="dh-button${primary ? ' dh-in-primary' : ''}" data-sh="open" ` +
-      `data-sid="${esc(row.sessionId)}" data-sub="${sub}">${icon('message-square')}<span>${text}</span></button>`;
+      `data-sid="${esc(row.sessionId)}" data-sub="${sub}"><span>${text}</span></button>`;
   }
 
   function item(row, position, view) {
     const { n, index } = position;
     const blocking = n === 1 && blocked(row);
     const editable = !view.readOnly && row.mutable !== false && validTarget(row.id, row.version);
-    const project = row.projectName || view.projects.get(row.projectKey) || row.projectKey;
+    const rawProject = row.projectName || view.projects.get(row.projectKey) || row.projectKey;
+    const project = typeof rawProject === 'string' && !opaqueKey(rawProject) ? rawProject : '';
     const tone = n === 1 ? (blocking ? 's1' : 's0') : n === 2 ? 's2' : 's3';
     const kind = kinds.get(row.kind) ?? tiers[n - 1].short;
     let meta = statusBadge(tone, blocking ? `막힘 · ${kind}` : kind);

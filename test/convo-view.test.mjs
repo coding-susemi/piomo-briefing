@@ -294,7 +294,7 @@ test('page header: one h1 title, one summary line (chips, project, plan, tab num
   assert.deepEqual(chipsOf(cls(head, 'cv-chips')[0]), chipsOf(oldHead));
   assert.equal(chipsOf(head).length, 7);
   const cwd = cls(head, 'cv-cwd')[0];
-  assert.equal(text(els(cwd, (e) => e.tag === 'code')[0]), A.cwd);
+  assert.equal(text(els(cwd, (e) => e.tag === 'code')[0]), A.cwd.replace(/^[a-zA-Z]:[\\/]+Users[\\/]+[^\\/]+/i, '~'));
   assert.equal(attrs(cwd, 'data-copy', A.cwd).length, 1);
   // a conversation outside a herdr tab: grey dot, the pane, no focus button
   const loose = parse(render(ctx, { ...clone(C), tabNumber: null, tabId: '' }, 'ov'));
@@ -383,7 +383,7 @@ test('개요: 최근 변화 and 한 일 start collapsed inside 근거와 기록;
       assert.ok(!Object.hasOwn(dts[0].attrs, 'open'), id + ' 상세 starts collapsed');
       assert.equal(text(dts[0].kids[0]), '상세 · 증거 파일');
       const pathEl = cls(dts[0], 'path')[0];
-      assert.equal(text(els(pathEl, (e) => e.tag === 'code')[0]), item.evidence);
+      assert.equal(text(els(pathEl, (e) => e.tag === 'code')[0]), item.evidence.replace(/^[a-zA-Z]:[\\/]+Users[\\/]+[^\\/]+/i, '~'));
       assert.equal(attrs(pathEl, 'data-copy', item.evidence).filter((b) => hasCls(b, 'copy')).length, 1, id + ' copy button');
       assert.equal(cls(li, 'path').length, 1, id + ' path only inside the 상세');
     } else {
@@ -443,7 +443,7 @@ test('개요: 보낸 피드백 lists notes[] with their delivery strings; 이 �
   assert.deepEqual(rows.map((r) => r.attrs['data-block']), A.attachments.map((_, n) => 'att/' + n), 'C-VM order');
   rows.forEach((r, n) => {
     assert.equal(text(cls(r, 'lb')[0]), A.attachments[n].label);
-    assert.equal(text(els(r, (e) => e.tag === 'code')[0]), A.attachments[n].path);
+    assert.equal(text(els(r, (e) => e.tag === 'code')[0]), A.attachments[n].path.replace(/^[a-zA-Z]:[\\/]+Users[\\/]+[^\\/]+/i, '~'));
     assert.equal(attrs(r, 'data-copy', A.attachments[n].path).length, 1);
   });
 });

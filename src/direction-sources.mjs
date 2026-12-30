@@ -113,21 +113,32 @@ function parseRecord(bytes) {
 
 function readTail({ bytes, clipped }) {
   const reports = [];
+  const denyReports = [];
   let end = bytes.lastIndexOf(10) + 1;
   let partial = clipped || end !== bytes.length;
-  for (let count = 0; end > 0 && count < 32; count++) {
+  let denyPartial = clipped || end !== bytes.length;
+  let count = 0;
+  while (end > 0) {
     if (bytes[end - 1] === 10) end--;
     if (!end) break;
     const start = bytes.lastIndexOf(10, end - 1) + 1;
     if (!start && clipped) break;
-    try { reports.push(parseRecord(bytes.subarray(start, end))); }
-    catch (error) {
+    try {
+      const record = parseRecord(bytes.subarray(start, end));
+      if (count < 32) reports.push(record);
+      else {
+        partial = true;
+        denyReports.push(record);
+      }
+    } catch (error) {
       if (!(error instanceof SyntaxError || error instanceof TypeError)) throw error;
       partial = true;
+      denyPartial = true;
     }
+    count++;
     end = start;
   }
-  return { reports: reports.reverse(), partial };
+  return { reports: reports.reverse(), denyReports, partial, denyPartial };
 }
 
 const validKey = key => /^[\p{L}\p{N}_-][\p{L}\p{N}_.-]*$/u.test(key)
@@ -143,7 +154,7 @@ function* lanePart(io, parent, entry) {
     if (!directory) return { key, data: parseRecord((yield* bounded(io, parent, { name, kind: 'lane' })).bytes) };
     const dir = yield* checked(io.fs, parent, name);
     if (!dir.stat.isDirectory()) return 'partial';
-    const part = { key, report: '', reports: [], partial: false };
+    const part = { key, report: '', reports: [], partial: false, denyPartial: false };
     for (const [kind, file] of [['report', 'report.md'], ['reports', 'reports.jsonl']]) {
       try {
         const piece = yield* bounded(io, dir.path, { name: file, kind });
@@ -153,9 +164,16 @@ function* lanePart(io, parent, entry) {
         } else {
           const tail = readTail(piece);
           part.reports = tail.reports;
+          part.denyReports = tail.denyReports;
           part.partial ||= tail.partial;
+          part.denyPartial ||= tail.denyPartial;
         }
-      } catch (error) { part.partial ||= status(error) !== 'missing'; }
+      } catch (error) {
+        if (status(error) !== 'missing') {
+          part.partial = true;
+          part.denyPartial = true;
+        }
+      }
     }
     return part;
   } catch (error) { return status(error); }
@@ -165,6 +183,7 @@ function* load(io, root) {
   const coverage = { queue: 'missing', lanes: 'missing' };
   const lanes = new Map();
   let queue = {};
+  let lanesDenyOk = false;
   if (root) {
     let base;
     try {
@@ -178,23 +197,46 @@ function* load(io, root) {
         queue = parseRecord(piece.bytes);
         coverage.queue = 'ok';
       } catch (error) { coverage.queue = status(error); }
+      let lanesMissing = false;
       try {
-        const dir = yield* checked(io.fs, base, 'lanes');
-        if (!dir.stat.isDirectory()) throw new TypeError('invalid lanes');
-        const entries = yield io.fs.readdir(dir.path, { withFileTypes: true });
-        coverage.lanes = 'ok';
-        for (let index = 0; index < entries.length; index += 8) {
-          const jobs = entries.slice(index, index + 8).map(entry => run(lanePart(io, dir.path, entry)));
-          for (const part of io.sync ? jobs : yield Promise.all(jobs)) {
-            if (!part) continue;
-            if (!part.key || part.partial) coverage.lanes = 'partial';
-            if (part.key) lanes.set(part.key, { ...lanes.get(part.key), ...part });
+        const lanesPath = join(base, 'lanes');
+        let stat;
+        try {
+          stat = yield io.fs.lstat(lanesPath);
+        } catch (error) {
+          if (status(error) === 'missing') {
+            lanesMissing = true;
+            coverage.lanes = 'missing';
+            lanesDenyOk = true;
+          } else {
+            throw error;
           }
         }
-      } catch (error) { coverage.lanes = status(error); }
+        if (!lanesMissing) {
+          if (stat.isSymbolicLink()) throw new TypeError('link');
+          const real = yield io.fs.realpath(lanesPath);
+          if (relative(base, real) !== 'lanes') throw new TypeError('containment');
+          if (!stat.isDirectory()) throw new TypeError('invalid lanes');
+          const entries = yield io.fs.readdir(real, { withFileTypes: true });
+          coverage.lanes = 'ok';
+          lanesDenyOk = true;
+          for (let index = 0; index < entries.length; index += 8) {
+            const jobs = entries.slice(index, index + 8).map(entry => run(lanePart(io, real, entry)));
+            for (const part of io.sync ? jobs : yield Promise.all(jobs)) {
+              if (!part) continue;
+              if (!part.key || part.partial) coverage.lanes = 'partial';
+              if (!part.key || part.denyPartial) lanesDenyOk = false;
+              if (part.key) lanes.set(part.key, { ...lanes.get(part.key), ...part });
+            }
+          }
+        }
+      } catch (error) {
+        coverage.lanes = status(error);
+        lanesDenyOk = false;
+      }
     }
   }
-  return snapshot(queue, lanes, coverage);
+  return snapshot(queue, lanes, coverage, { lanesDenyOk });
 }
 
 const groups = `activeLanes completedLanes recentCompleted completedRecent deferredMemos pendingActions
@@ -230,15 +272,26 @@ export function sanitizeHubText(raw, denySet = []) {
   return sanitize(raw, Array.from(denySet, foldToken));
 }
 
-// Keep normalized tokens private, even when a source snapshot is inspected or serialized.
-const deniedByQueue = new WeakMap();
-export function sourceSanitizer({ queue }) {
-  const deny = deniedByQueue.get(queue) ?? [];
-  return text => sanitize(text, deny);
+// Keep normalized tokens and coverage provenance private, even when a source snapshot is inspected or serialized.
+const denyContextByQueue = new WeakMap();
+export function hasCompleteDenyContext(sources) {
+  const context = denyContextByQueue.get(sources?.queue);
+  return Boolean(context?.complete) && sources?.coverage?.queue === 'ok';
+}
+export function sourceSanitizer(sources = {}) {
+  const context = denyContextByQueue.get(sources?.queue);
+  if (!context?.complete || sources?.coverage?.queue !== 'ok') {
+    return text => (normalize(text).trim() ? '[REDACTED]' : '');
+  }
+  return text => sanitize(text, context.deny);
 }
 
 export function sameDirectionSources(a, b) {
-  return isDeepStrictEqual(a, b) && isDeepStrictEqual(deniedByQueue.get(a?.queue), deniedByQueue.get(b?.queue));
+  const ctxA = denyContextByQueue.get(a?.queue);
+  const ctxB = denyContextByQueue.get(b?.queue);
+  return isDeepStrictEqual(a, b)
+    && isDeepStrictEqual(ctxA?.deny, ctxB?.deny)
+    && Boolean(ctxA?.complete) === Boolean(ctxB?.complete);
 }
 
 function secrets(queue, lanes) {
@@ -268,7 +321,7 @@ function hasLaneIdentifier(row) {
   return typeof key === 'string' && key.trim() !== '' && key.trim() !== '[REDACTED]';
 }
 
-function snapshot(source, parts, coverage) {
+function snapshot(source, parts, coverage, { lanesDenyOk = false } = {}) {
   const deny = secrets(source, parts);
   const clean = text => sanitize(text, deny);
   function project(record, allowed = fields) {
@@ -322,7 +375,8 @@ function snapshot(source, parts, coverage) {
   }
   const reject = () => { throw new TypeError('read-only lanes'); };
   for (const method of ['set', 'delete', 'clear']) Object.defineProperty(lanes, method, { value: reject });
-  deniedByQueue.set(queue, deny);
+  const complete = coverage.queue === 'ok' && lanesDenyOk;
+  denyContextByQueue.set(queue, { deny, complete });
   return freeze({ queue: freeze(queue), lanes: freeze(lanes), coverage: freeze(coverage) });
 }
 

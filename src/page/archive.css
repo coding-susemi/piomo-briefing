@@ -102,8 +102,12 @@
 .dh-ar-resume textarea { resize: vertical; }
 .dh-ar-resume [data-dh-action="memo_add"] { justify-self: start; }
 @container (max-width: 30rem) {
-  .dh-ar-filters .dh-filters { display: flex; width: 100%; }
-  .dh-ar-filters .dh-button { padding-inline: var(--sp-2); }
+  .dh-ar-facets { gap: var(--sp-2); padding-bottom: var(--sp-2); }
+  .dh-ar-fields { gap: var(--sp-2); }
+  .dh-ar-fields label { font-size: var(--small); }
+  .dh-ar-filters { gap: var(--sp-2); }
+  .dh-ar-filters .dh-filters { display: flex; flex-wrap: wrap; width: 100%; }
+  .dh-ar-filters .dh-button { flex: none; padding-inline: var(--sp-2); }
 }
 @container (max-width: 18rem) {
   .dh-ar-fields { grid-template-columns: minmax(0, 1fr); }

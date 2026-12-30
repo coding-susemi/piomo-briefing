@@ -18,8 +18,8 @@ table.t th, table.t td, .held-decs p, .rep-t, .rep-dq, .rep-sum, .rb2 .nm, .rb2 
 .cv-page .ans-q, .cv-page .ans-opt, .cv-page .dsent { overflow-wrap: anywhere; }
 .cv-sub, .cv-cwd, .cv-hl, .cv-next, .cv-goal, .cv-empty, .cv-plink, .rep-t, .rep-dq, .rep-closed, .rep-sum, .rep-hint, .rb2 .nm, .rb2 .nt { margin: 0; }
 .cv-page [data-block].flash { box-shadow: inset 0 0 0 2px var(--accent); }
-.cv-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-4); margin-bottom: var(--sp-2); }
-.cv-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-4); width: 100%; min-width: 0; }
+.cv-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-3) var(--sp-4); margin-bottom: var(--sp-2); }
+.cv-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2) var(--sp-4); width: 100%; min-width: 0; }
 .cv-ico {
   flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: var(--cv-ico); height: 20px; padding: 0 6px; border-radius: var(--r-xs);
   background: var(--sh-hue-bg, var(--fill-soft)); color: var(--sh-hue, var(--muted)); font-size: var(--cv-fs-xs); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums;
@@ -40,7 +40,7 @@ table.t th, table.t td, .held-decs p, .rep-t, .rep-dq, .rep-sum, .rb2 .nm, .rb2 
 /* Filled pills, not accent underlines. The count remains readable over the selected fill. */
 .stabs {
   position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: var(--sp-1); height: var(--stabs-h);
-  margin: 0 calc(-1 * var(--cv-pad-x)) var(--sp-1); padding: 0 var(--cv-pad-x); overflow-x: auto; overflow-y: hidden;
+  margin: 0 calc(-1 * var(--cv-pad-x)) var(--sp-3); padding: 0 var(--cv-pad-x); overflow-x: auto; overflow-y: hidden;
   background: var(--b-paper); box-shadow: inset 0 -1px var(--b-edge); scrollbar-width: none;
 }
 .stabs .st {
@@ -183,7 +183,7 @@ table.t th { color: var(--muted); font-size: var(--cv-fs-s); font-weight: var(--
 .cv-workspace :is(button, summary, input, textarea):focus-visible,
 .cv-inventory :is(button, summary, input):focus-visible { outline: 2px solid var(--b-accent); outline-offset: -2px; }
 .cv-workspace :is(.cv-panel, .sec, .cv-page) { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
-.cv-workspace .stabs { height: auto; flex-wrap: wrap; padding: 0; overflow: visible; position: static; }
+.cv-workspace .stabs { height: auto; flex-wrap: wrap; padding: 0; margin-bottom: var(--sp-3); overflow: visible; position: static; }
 .cv-workspace .stabs .st { height: auto; min-height: var(--hit); box-sizing: border-box; padding: 0 var(--sp-2); white-space: normal; overflow-wrap: anywhere; }
 .cv-workspace .stabs .c { line-height: 1.5; overflow-wrap: anywhere; }
 .cv-workspace .cv-page :is(.ans-opt, .ans-write, .ans-go, .ans-cancel, .copy, .more, .cv-pick), .cv-detail .focusbtn {
@@ -198,7 +198,7 @@ table.t th { color: var(--muted); font-size: var(--cv-fs-s); font-weight: var(--
 .cv-workspace .scard-go { display: flex; align-items: center; height: auto; gap: var(--sp-1); font-weight: var(--fw-semibold); }
 .cv-workspace .scard p { color: var(--b-dim); font-size: var(--cv-fs-s); padding: 0 var(--sp-2) var(--sp-2); }
 .cv-workspace .stabs::after { display: none; }
-.cv-workspace .cv-head { gap: var(--sp-1); }
+.cv-workspace .cv-head { gap: var(--sp-3) var(--sp-4); }
 .cv-workspace .cv-top { align-items: center; }
 .cv-workspace .cv-sumline { flex-basis: 100%; }
 .cv-workspace .cv-h1 { line-height: 1.35; }
@@ -220,12 +220,16 @@ table.t th { color: var(--muted); font-size: var(--cv-fs-s); font-weight: var(--
 .cv-search input::placeholder, .cv-memo textarea::placeholder { color: var(--b-dim); }
 .cv-switcher { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .cv-switch, .cv-entry { display: flex; align-items: start; gap: var(--sp-1); max-width: 100%; }
-.cv-switch { border: 1px solid var(--b-line); border-radius: var(--r-md); background: var(--b-card); }
+.cv-switch { align-items: center; border: 1px solid var(--b-line); border-radius: var(--r-md); background: var(--b-card); }
 .cv-switch > button:first-child, .cv-open > button, .cv-result {
   background: none; border: 0; text-align: left; color: inherit; padding: var(--sp-2); border-radius: var(--r-md);
   font: inherit; overflow-wrap: anywhere;
 }
-.cv-switch > button:first-child, .cv-open { flex: 1; }
+.cv-switch > button:first-child {
+  flex: 1; min-width: 0; align-self: stretch; padding: var(--sp-2) var(--sp-3); line-height: 1.45;
+  word-break: keep-all; overflow-wrap: break-word; border-radius: calc(var(--r-md) - 1px) 0 0 calc(var(--r-md) - 1px);
+}
+.cv-open { flex: 1; }
 .cv-workspace .cv-switch { width: 100%; font-size: var(--cv-fs-s); }
 .dh :is(.cv-switch, .cv-entry) .dh-button { padding: 0; border: 0; }
 .cv-switch > button:first-child:hover, .cv-open:has(button:hover), .cv-result:hover { background: var(--b-hover); }

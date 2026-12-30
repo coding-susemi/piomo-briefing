@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import { PROJECT_ID } from './board-ledger.mjs';
-import { sourceSanitizer } from './direction-sources.mjs';
+import { hasCompleteDenyContext, sourceSanitizer } from './direction-sources.mjs';
 import { decisionValueErrors } from './schema.mjs';
 import { waitingItems } from './waiting.mjs';
 
@@ -191,10 +191,11 @@ function reconcileLanes(ctx, sources) {
     for (const [identity, result] of runs) {
       const run = result.row;
       const planned = state(run) === approved;
-      const commit = /^[0-9a-f]{7,40}$/i.test(str(run.commit)) ? run.commit.slice(0, 12) : null;
+      const commit = ctx.denyComplete && /^[0-9a-f]{7,40}$/i.test(str(run.commit)) ? run.commit.slice(0, 12) : null;
+      const revision = ctx.denyComplete ? (typeof result.revision === 'string' ? clean(result.revision) : result.revision) : null;
       const base = { ...reference, at: result.at, seed: [key, identity] };
       ctx.emit({ ...base, kind: planned ? 'plan' : 'completion', tier: 3, title: label(run) || title,
-        summary: clean(run.summary || run.notes || run.text), commit, revision: result.revision });
+        summary: clean(run.summary || run.notes || run.text), commit, revision });
       const sameActiveRun = rank === 0 && at === result.at && started(group[0]) === started(result)
         && (row.revision ?? row.rev ?? null) === result.revision;
       if (sameActiveRun || run.resolved || run.followUpResolved || run.nextActionResolved) continue;
@@ -269,7 +270,7 @@ function committed(ctx, revisions) {
       if (current) reported.add(JSON.stringify([projectId, sourceSessionId]));
       ctx.emit({ projectKey: projectId, kind: 'report', seed: [reportId, rev], reportId, rev, at: timestamp(at),
         sessionId: sourceSessionId, title: ctx.label(payload) || '보고서', summary: payload.summary || payload.headline,
-        previews: reportImages(payload, sourceReportId ?? payload.id), tier: current ? 3 : null });
+        previews: ctx.denyComplete ? reportImages(payload, sourceReportId ?? payload.id) : [], tier: current ? 3 : null });
     }
   }
   return reported;
@@ -363,7 +364,8 @@ function questions(ctx, snapshot, sessions) {
 }
 
 const noise = /^(?:tool(?:[ _-]?(?:call|result|trace|use))?|rpc|jsonrpc|worker[ _-]?heartbeat|heartbeat)$/i;
-function conversation(entry, projectKey, readError, clean) {
+function conversation(entry, projectKey, readError, ctx) {
+  const { clean, denyComplete } = ctx;
   const meta = entry.meta ?? {};
   const briefs = records(entry.briefs);
   const last = briefs.at(-1);
@@ -382,7 +384,7 @@ function conversation(entry, projectKey, readError, clean) {
         count++;
         return;
       }
-      if (text) blocks.push({ block, text, truth: clean(item.truth) || 'unverified' });
+      if (text) blocks.push({ block, text, truth: denyComplete ? clean(item.truth) || 'unverified' : 'unverified' });
     });
   }
   const view = { sessionId: entry.sid, title: clean(brief.title || meta.title || entry.sid), blocks,
@@ -460,6 +462,7 @@ export function searchArchive(index, { q, query, projectKey, category, bookmarke
 export function buildDirectionModel({ snapshot = {}, committedReports = [], registry = {}, sources = {}, ownerState = {},
   now, canReadProject = () => true }) {
   if (!Number.isFinite(now)) throw new TypeError('Missing or invalid direction clock');
+  const denyComplete = hasCompleteDenyContext(sources);
   const sanitize = sourceSanitizer(sources);
   const clean = value => sanitize(str(value)).replace(/\s+/g, ' ').slice(0, 1024);
   const label = row => clean(row.title || row.name || row.task || row.summary || row.text || row.note || row.items?.[0] || row.key);
@@ -470,7 +473,7 @@ export function buildDirectionModel({ snapshot = {}, committedReports = [], regi
     const text = clean(value);
     if (key && text && (!confirmed.has(key) || (at ?? -Infinity) > (confirmed.get(key).at ?? -Infinity))) confirmed.set(key, { text, at });
   }
-  const ctx = { ...eventStore(ownerState, now, clean), clean, label, now, ownerState, scope, confirmed, confirm };
+  const ctx = { ...eventStore(ownerState, now, clean), clean, label, denyComplete, now, ownerState, scope, confirmed, confirm };
   const queue = sources.queue ?? {};
   const lanes = reconcileLanes(ctx, sources);
   const { tracks } = lanes;
@@ -486,7 +489,7 @@ export function buildDirectionModel({ snapshot = {}, committedReports = [], regi
     const sessionId = entry.sid;
     const projectKey = scope.sessionKeys.get(sessionId);
     if (!projectKey) continue;
-    const s = conversation(entry, projectKey, errors.has(sessionId), clean);
+    const s = conversation(entry, projectKey, errors.has(sessionId), ctx);
     sessions.set(sessionId, s);
     if (completed.has(state(s.brief)) && !reported.has(JSON.stringify([projectKey, sessionId]))) {
       ctx.emit({ kind: 'brief', projectKey, sessionId, seed: [sessionId, entry.briefs.at(-1).seq], tier: 3,
@@ -502,8 +505,20 @@ export function buildDirectionModel({ snapshot = {}, committedReports = [], regi
     tier3: events.filter(e => e.tier === 3 && !e.deferred && e.at !== null && now - e.at <= 7 * day).slice(0, 50),
   };
   const projects = projectViews(ctx, sessions, { tracks, inbox });
+  const opaqueKey = value => /^(?:prj_[a-f0-9-]{36}|(?:cwd|isolated)_[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i.test(value);
+  const projectNames = new Map(projects.map(p => [p.projectKey, p.title]));
+  const sessionTitles = new Map([...sessions.values()]
+    .filter(s => s.view.title && s.view.title !== s.view.sessionId && !opaqueKey(s.view.title))
+    .map(s => [s.view.sessionId, s.view.title]));
+  for (const row of [...events, ...tracks]) {
+    const candidate = clean(scope.projects.get(row.projectKey)?.name)
+      || (row.sessionId ? sessionTitles.get(row.sessionId) : '')
+      || projectNames.get(row.projectKey);
+    if (candidate && !opaqueKey(candidate) && candidate !== row.sessionId) row.projectName = candidate;
+  }
   const counts = { projects: projects.length, tracks: tracks.length, archive: archive.length,
     tier1: inbox.tier1.length, tier2: inbox.tier2.length, tier3: inbox.tier3.length };
-  return { generatedAt: now, coverage: { ...sources.coverage, active: lanes.active }, tracks, projects, inbox, archive,
-    counts, index: archiveIndex(archive, now) };
+  return { generatedAt: now, coverage: { ...sources.coverage, active: lanes.active },
+    ...(denyComplete ? {} : { readOnly: true }),
+    tracks, projects, inbox, archive, counts, index: archiveIndex(archive, now) };
 }

@@ -1,12 +1,13 @@
 // allow: SIZE_OK — the assigned single-file regression suite covers the full direction model.
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { readDirectionSourcesSync } from '../src/direction-sources.mjs';
 import {
   buildDirectionModel, directionId, directionVersion, normalizeProjectKey, searchArchive, trackKey,
 } from '../src/direction-model.mjs';
+import { makeDirectionSources } from './helpers/direction-sources.mjs';
 import { tempDir } from './helpers/temp.mjs';
 
 const now = 1798582115000;
@@ -16,10 +17,9 @@ const b = 'prj_22222222-2222-4222-8222-222222222222';
 const registry = { projects: [{ projectId: a, name: '첫째' }, { projectId: b, name: '둘째' }] };
 const session = (sid, meta = {}, brief = {}) => ({ sid, meta, briefs: [{ seq: 7, data: { at: now, brief } }] });
 const decision = (id, extra = {}) => ({ id, question: `Q${id}`, sessionId: 's', createdAt: now, ...extra });
-const sources = (queue, lanes = []) => ({
-  coverage: { queue: 'ok', lanes: 'ok' }, lanes: new Map(lanes.map(l => [l.key, l])), queue: { activeLanes: [], ...queue },
-});
-const build = (input) => buildDirectionModel({ now, registry, ...input });
+const sources = (queue, lanes = []) => makeDirectionSources(queue, lanes);
+const emptySources = makeDirectionSources();
+const build = (input) => buildDirectionModel({ now, registry, sources: emptySources, ...input });
 const titles = rows => rows.map(r => r.title).sort();
 const approved = 'completed_plan_okay_awaiting_execute';
 
@@ -343,4 +343,148 @@ test('an open required mirror survives its only timeout being superseded by a re
     { required: true, requestId: 'r', questions: [{ question: 'required' }], at: now - 10 }] } }],
     decisions: [decision(1, { source: 'question-timeout', requestId: 'r', blocks: false, createdAt: now - 1 })] };
   assert.deepEqual(build({ snapshot }).inbox.tier1.map(d => [d.title, d.blocking, d.decisionId]), [['required', true, undefined]]);
+});
+
+test('missing private denySet fails closed across inbox, tracks, archive, projects and search', () => {
+  const secret = 'SYNTHETIC_UNIT_9911';
+  const brief = {
+    status: 'done', title: `Brief ${secret}`, headline: `Headline ${secret}`, next: `Next ${secret}`,
+    changes: [{ text: `Change ${secret}` }], done: [{ text: `Done ${secret}` }],
+  };
+  const snapshot = {
+    sessions: [session('s', { projectId: a, title: `Meta ${secret}` }, brief)],
+    decisions: [decision(1, { question: `Decide ${secret}` })],
+  };
+  const committedReports = [{
+    projectId: a, reportId: '11111111-1111-4111-8111-111111111111', rev: 1, at: now,
+    sourceSessionId: 'other', sourceReportId: 'demo',
+    payload: { title: `Report ${secret}`, summary: `Summary ${secret}`, images: [{ sha: 'a'.repeat(64), ext: 'png' }] },
+  }];
+  const ownerState = { memos: [{ key: 'm1', projectId: a, text: `Memo ${secret}`, status: 'active' }] };
+  const plainSources = {
+    coverage: { queue: 'ok', lanes: 'ok' },
+    queue: {
+      activeLanes: [{ key: 'lane-a', projectId: a, title: `Track ${secret}`, summary: `TrackSum ${secret}` }],
+      completedLanes: [{ key: 'lane-b', projectId: a, title: `Done ${secret}`, closedAt: now, commit: 'abcdef123456' }],
+      ownerDecisions: [{ key: 'od1', projectId: a, choice: `Choice ${secret}`, decidedAt: now }],
+      ownerNotes: [{ key: 'on1', projectId: a, orderedFollowups: [`Note ${secret}`] }],
+    },
+    lanes: new Map([['lane-a', { key: 'lane-a', projectId: a, report: `LaneReport ${secret}`, reports: [] }]]),
+  };
+  for (const untrusted of [undefined, {}, plainSources]) {
+    const model = buildDirectionModel({ now, registry, snapshot, committedReports, ownerState, sources: untrusted });
+    assert.equal(model.readOnly, true);
+    assert.doesNotMatch(JSON.stringify(model), new RegExp(secret, 'i'));
+    assert.deepEqual(searchArchive(model.index, { q: secret }), []);
+    for (const row of [...model.inbox.tier1, ...model.inbox.tier2, ...model.inbox.tier3, ...model.archive]) {
+      assert.equal(row.title, '[REDACTED]');
+      if (row.summary) assert.equal(row.summary, '[REDACTED]');
+      assert.equal(row.commit ?? null, null);
+      if (row.previews) assert.deepEqual(row.previews, []);
+    }
+    for (const track of model.tracks) {
+      assert.equal(track.title, '[REDACTED]');
+      if (track.summary) assert.equal(track.summary, '[REDACTED]');
+    }
+    for (const project of model.projects) {
+      assert.equal(project.title, '[REDACTED]');
+      for (const view of project.sessions) {
+        assert.equal(view.title, '[REDACTED]');
+        assert.ok(view.blocks.every(block => block.text === '[REDACTED]'));
+      }
+    }
+  }
+});
+
+test('degraded queue or lane deny coverage suppresses free text while preserving exact coverage status', t => {
+  const secret = 'SYNTHETIC_UNIT_9922';
+  const snapshot = {
+    sessions: [session('s', { projectId: a }, { status: 'done', title: `Title ${secret}`, headline: `Head ${secret}` })],
+    decisions: [decision(1, { question: `Question ${secret}` })],
+  };
+  const ownerState = { memos: [{ key: 'm1', projectId: a, text: `Memo ${secret}`, status: 'active' }] };
+  const cases = [
+    {
+      name: 'corrupt work-queue.json',
+      make: () => {
+        const { dir } = tempDir(t, 'brief-model-corrupt-q-');
+        mkdirSync(join(dir, 'lanes'));
+        writeFileSync(join(dir, 'work-queue.json'), '{"broken":');
+        return readDirectionSourcesSync({ doriStateDir: dir });
+      },
+      expected: { queue: 'error', lanes: 'ok', active: 'unknown' },
+    },
+    {
+      name: 'partial work-queue.json group',
+      make: () => {
+        const { dir } = tempDir(t, 'brief-model-partial-q-');
+        mkdirSync(join(dir, 'lanes'));
+        writeFileSync(join(dir, 'work-queue.json'), JSON.stringify({ activeLanes: 'bad' }));
+        return readDirectionSourcesSync({ doriStateDir: dir });
+      },
+      expected: { queue: 'partial', lanes: 'ok', active: 'unknown' },
+    },
+    {
+      name: 'missing doriStateDir',
+      make: () => readDirectionSourcesSync({ doriStateDir: join(tempDir(t, 'brief-model-missing-').dir, 'absent') }),
+      expected: { queue: 'missing', lanes: 'missing', active: 'unknown' },
+    },
+    {
+      name: 'corrupt lane metadata JSON',
+      make: () => {
+        const { dir } = tempDir(t, 'brief-model-corrupt-lane-');
+        mkdirSync(join(dir, 'lanes'));
+        writeFileSync(join(dir, 'work-queue.json'), JSON.stringify({ activeLanes: [] }));
+        writeFileSync(join(dir, 'lanes', 'bad.json'), '{"broken":');
+        return readDirectionSourcesSync({ doriStateDir: dir });
+      },
+      expected: { queue: 'ok', lanes: 'partial', active: 'ok' },
+    },
+    {
+      name: 'unreadable queue coverage fixture',
+      make: () => ({ coverage: { queue: 'unreadable', lanes: 'ok' }, queue: {} }),
+      expected: { queue: 'unreadable', lanes: 'ok', active: 'unknown' },
+    },
+  ];
+  for (const { name, make, expected } of cases) {
+    const model = buildDirectionModel({ now, registry, snapshot, ownerState, sources: make() });
+    assert.deepEqual(model.coverage, expected, name);
+    assert.equal(model.readOnly, true, name);
+    assert.doesNotMatch(JSON.stringify(model), new RegExp(secret, 'i'), name);
+    assert.deepEqual(searchArchive(model.index, { q: secret }), [], name);
+    assert.ok(model.inbox.tier1.every(r => r.title === '[REDACTED]'), name);
+    assert.ok(model.inbox.tier2.every(r => r.title === '[REDACTED]'), name);
+    assert.ok(model.inbox.tier3.every(r => r.title === '[REDACTED]' && r.summary === '[REDACTED]'), name);
+  }
+});
+
+test('events attach human-readable projectName from registry or session title without leaking opaque keys', () => {
+  const regId = 'prj_22222222-2222-4222-8222-222222222222';
+  const model = buildDirectionModel({
+    now,
+    registry: { projects: [{ projectId: regId, name: 'piomo-briefing' }] },
+    snapshot: {
+      sessions: [
+        { sid: 's-reg', meta: { projectId: regId, title: '등록 세션' }, briefs: [{ seq: 1, data: { at: now, brief: {} } }] },
+        { sid: 's-cwd', meta: { cwd: 'C:/unregistered/repo-x', title: '미등록 작업 세션' }, briefs: [{ seq: 1, data: { at: now, brief: {} } }] },
+        { sid: 's-iso', meta: { title: '격리 세션 제목' }, briefs: [{ seq: 1, data: { at: now, brief: {} } }] },
+        { sid: 's-bare', meta: {}, briefs: [{ seq: 1, data: { at: now, brief: {} } }] },
+      ],
+      decisions: [
+        { sessionId: 's-reg', id: 1, question: 'q1', createdAt: now },
+        { sessionId: 's-cwd', id: 2, question: 'q2', createdAt: now },
+        { sessionId: 's-iso', id: 3, question: 'q3', createdAt: now },
+        { sessionId: 's-bare', id: 4, question: 'q4', createdAt: now },
+      ],
+    },
+    sources: makeDirectionSources({
+      ownerNotes: [{ key: 'orphan', followUp: '독립 후속 작업', createdAt: now }],
+    }),
+  });
+  const byTitle = new Map([...model.inbox.tier1, ...model.inbox.tier2].map(r => [r.title, r]));
+  assert.equal(byTitle.get('q1').projectName, 'piomo-briefing');
+  assert.equal(byTitle.get('q2').projectName, '미등록 작업 세션');
+  assert.equal(byTitle.get('q3').projectName, '격리 세션 제목');
+  assert.equal(byTitle.get('q4').projectName, undefined);
+  assert.equal(byTitle.get('독립 후속 작업').projectName, undefined);
 });

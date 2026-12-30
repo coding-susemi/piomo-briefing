@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -243,7 +244,9 @@ test('null Dori reads only briefing records and stop cancels polling, debounce a
   await hub.refreshNow();
   const latest = committed(store);
   assert.deepEqual(latest.coverage, { queue: 'missing', lanes: 'missing', active: 'unknown' });
-  assert.deepEqual(hub.queryInbox({ key: latest.key }).json.items.map(item => item.title), ['Choose']);
+  assert.equal(latest.readOnly, true);
+  assert.deepEqual(hub.queryInbox({ key: latest.key }).json.items.map(item => [item.kind, item.decisionId, item.title]),
+    [['decision', 1, '[REDACTED]']]);
   waiting = true;
   const pending = hub.refreshNow();
   await ready.promise;
@@ -300,4 +303,97 @@ test('the server owner activates a single hub and pause cancels a pending update
   await hub.refreshNow();
   assert.deepEqual(committed(store), first);
   assert.equal(hub.getLatest().status, 503);
+});
+
+test('outage after healthy publish retains verified safe output read-only and recovers once work-queue returns', async t => {
+  const { controller, store, doriStateDir } = fixture(t);
+  const serial = 'SYNTH_OUTAGE_7788';
+  mkdirSync(join(doriStateDir, 'lanes'), { recursive: true });
+  const writeHealthy = (n) => openStore(doriStateDir).replace('work-queue.json', {
+    s25Installs: [{ serial }],
+    activeLanes: [{ key: 'lane', title: `Healthy ${n}` }],
+    pendingActions: [{ key: 'request', title: `Review ${n}` }],
+  });
+  writeHealthy(0);
+  store.replace('sessions/s1/meta.json', { title: 'Clean session' });
+  store.replace('sessions/s1/briefs/000001.json', {
+    at: now - 10, brief: { status: 'done', title: `Echo ${serial}`, headline: 'Clean headline' },
+  });
+  const hub = controller();
+  assert.equal((await hub.refreshNow()).ok, true);
+  const healthyDesc = committed(store);
+  const healthyJson = store.readText(DIRECTION_LATEST_JSON);
+  const healthyJs = store.readText(DIRECTION_LATEST_JS);
+  assert.equal(hub.getLatest().json.readOnly, false);
+  assert.equal(hub.queryTracks({ key: healthyDesc.key }).json.items[0].title, 'Healthy 0');
+  const [initialBrief] = hub.queryInbox({ key: healthyDesc.key, tier: 3 }).json.items;
+  assert.deepEqual([initialBrief.title, initialBrief.summary], ['[REDACTED]', 'Clean headline']);
+  assert.doesNotMatch(healthyJson + healthyJs + store.readText(`direction-hub/data/${healthyDesc.key}/inbox-0.json`), new RegExp(serial));
+
+  // Outage 1 (corrupt work-queue.json) + new unmasked session brief echoing the serial.
+  store.replace('sessions/s2/meta.json', { title: 'Outage session' });
+  store.replace('sessions/s2/briefs/000001.json', {
+    at: now - 5, brief: { status: 'done', title: `Outage ${serial}`, headline: `Leak ${serial}` },
+  });
+  writeFileSync(join(doriStateDir, 'work-queue.json'), '{"broken":');
+  const corruptRes = await hub.refreshNow();
+  assert.deepEqual([corruptRes.ok, corruptRes.skipped], [false, 'deny_context_unavailable']);
+  assert.equal(store.readText(DIRECTION_LATEST_JSON), healthyJson);
+  assert.equal(store.readText(DIRECTION_LATEST_JS), healthyJs);
+  assert.equal(hub.getLatest().json.readOnly, true);
+  const [row] = hub.queryInbox({ key: healthyDesc.key, tier: 1 }).json.items;
+  assert.equal((await hub.onAction(action(row, 0, { action: 'ack' }))).status, 503);
+
+  // Outage 2 (deleted work-queue.json) still retains the prior verified safe snapshot.
+  unlinkSync(join(doriStateDir, 'work-queue.json'));
+  const missingRes = await hub.refreshNow({ polling: true });
+  assert.deepEqual([missingRes.ok, missingRes.skipped], [false, 'deny_context_unavailable']);
+  assert.equal(store.readText(DIRECTION_LATEST_JSON), healthyJson);
+
+  // Recovery 1 (identical data via polling): must bypass the polling shortcut and clear readOnlyOutage.
+  writeHealthy(0);
+  const pollRecovered = await hub.refreshNow({ polling: true });
+  assert.equal(pollRecovered.ok, true);
+  assert.equal(pollRecovered.skipped, undefined);
+  assert.equal(hub.getLatest().json.readOnly, false);
+  assert.equal(hub.queryTracks({ key: committed(store).key }).json.items[0].title, 'Healthy 0');
+
+  // Re-enter outage briefly, then recover with updated data and authoritative denySet.
+  unlinkSync(join(doriStateDir, 'work-queue.json'));
+  assert.deepEqual([(await hub.refreshNow()).ok, hub.getLatest().json.readOnly], [false, true]);
+  writeHealthy(1);
+  const recovered = await hub.refreshNow();
+  assert.equal(recovered.ok, true);
+  const nextDesc = committed(store);
+  assert.ok(nextDesc.publishSeq > healthyDesc.publishSeq);
+  assert.equal(hub.getLatest().json.readOnly, false);
+  assert.equal(hub.queryTracks({ key: nextDesc.key }).json.items[0].title, 'Healthy 1');
+  const inboxJson = store.readText(`direction-hub/data/${nextDesc.key}/inbox-0.json`);
+  assert.doesNotMatch(store.readText(DIRECTION_LATEST_JSON) + store.readText(DIRECTION_LATEST_JS) + inboxJson, new RegExp(serial));
+  assert.match(inboxJson, /Clean headline/);
+  const [recoveredRow] = hub.queryInbox({ key: nextDesc.key, tier: 1 }).json.items;
+  assert.equal(recoveredRow.title, 'Review 1');
+  assert.equal((await hub.onAction(action(recoveredRow, 0, { action: 'ack' }))).status, 200);
+});
+
+test('cold start with missing doriStateDir publishes degraded read-only snapshot without leaking brief text', async t => {
+  const { dir, controller, store } = fixture(t);
+  const secret = 'SYNTH_COLD_5544';
+  store.replace('sessions/cold/meta.json', { title: `Cold ${secret}` });
+  store.replace('sessions/cold/briefs/000001.json', {
+    at: now - 10, brief: { status: 'done', title: `Title ${secret}`, headline: `Headline ${secret}` },
+  });
+  const hub = controller({ doriStateDir: join(dir, 'does-not-exist-dori') });
+  assert.equal((await hub.refreshNow()).ok, true);
+  const latest = committed(store);
+  assert.deepEqual(latest.coverage, { queue: 'missing', lanes: 'missing', active: 'unknown' });
+  assert.equal(latest.readOnly, true);
+  assert.equal(hub.getLatest().status, 200);
+  const inboxItems = hub.queryInbox({ key: latest.key }).json.items;
+  assert.equal(inboxItems.length, 1);
+  assert.deepEqual([inboxItems[0].title, inboxItems[0].summary], ['[REDACTED]', '[REDACTED]']);
+  const published = store.readText(DIRECTION_LATEST_JSON) + store.readText(DIRECTION_LATEST_JS)
+    + store.readText(`direction-hub/data/${latest.key}/inbox-0.json`)
+    + store.readText(`direction-hub/data/${latest.key}/archive-0.json`);
+  assert.doesNotMatch(published, new RegExp(secret));
 });

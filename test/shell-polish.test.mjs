@@ -44,6 +44,40 @@ test('polish: bootstrap respects a preset theme until an explicit choice, includ
   }
 });
 
+test('hybrid: rail theme toggle matches effective host preset even when matchMedia disagrees', () => {
+  for (const [preset, mediaDark, nextKey, nextLabel] of [
+    ['dark', false, 'light', '라이트 모드'],
+    ['light', true, 'dark', '다크 모드'],
+  ]) {
+    const e = makeController({ abort: true, modules: ['icons', 'view', 'plan-view', 'board-router', 'convo-view', 'shell', 'annotate'] });
+    const page = e.app.ownerDocument.documentElement;
+    e.ctx.matchMedia = q => ({ matches: q.includes('prefers-color-scheme: dark') ? mediaDark : e.ctx.innerWidth < 900 });
+    page.setAttribute('data-theme', preset);
+    e.page.receive({ ...fixture, flags: { ...(fixture.flags || {}), directionHub: true } });
+    assert.equal(page.getAttribute('data-theme'), preset);
+    const modeBtn = () => e.byId.rail.querySelector('.sh-mode');
+    assert.ok(modeBtn(), `rail mode button rendered for preset=${preset}`);
+    assert.equal(modeBtn().getAttribute('data-key'), nextKey);
+    assert.equal(modeBtn().getAttribute('aria-label'), `${nextLabel}로 전환`);
+    assert.equal(modeBtn().textContent, nextLabel);
+
+    // Clicking the rail toggle records an explicit choice and flips both document theme and button target.
+    e.fire(modeBtn(), 'click');
+    assert.equal(e.page.state.ui.themeChosen, true);
+    assert.equal(e.page.state.ui.theme, nextKey);
+    assert.equal(page.getAttribute('data-theme'), nextKey);
+    assert.equal(modeBtn().getAttribute('data-key'), preset);
+
+    // Explicit 'system' choice overrides a host preset and follows matchMedia again.
+    page.setAttribute('data-theme', preset);
+    e.fire(e.byId.rail.querySelector('[data-key="settings"]'), 'click');
+    e.fire(e.byId.side.querySelector('[data-sh="theme"][data-key="system"]'), 'click');
+    assert.equal(page.getAttribute('data-theme'), 'system');
+    assert.equal(modeBtn().getAttribute('data-key'), mediaDark ? 'light' : 'dark');
+    assert.deepEqual(e.errors, []);
+  }
+});
+
 test('hybrid: the same rail switches modes and only contextual destinations open the side panel', () => {
   const e = env();
   e.page.receive(fixture);

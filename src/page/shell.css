@@ -99,6 +99,10 @@
 .sh-rail-hybrid .sh-rb::before { content: none; }
 .sh-rail-hybrid .sh-n { position: static; order: 1; margin-left: auto; background: var(--warm); box-shadow: none; }
 .sh-rail-hybrid .sh-mode { border: 1px solid var(--b-line); gap: var(--sp-1); }
+@media (min-width: 900px) {
+  /* 4 px flex gap + 8 px margin = 12 px from the selected row above (HB7) */
+  .sh-rail-hybrid .sh-mode { margin-top: var(--sp-2); }
+}
 .sh-rail-hybrid .sh-menu { display: none; }
 #sh-global { display: flex; flex: 1; flex-direction: column; gap: var(--sp-3); overflow-y: auto; scrollbar-width: thin; }
 .sh-destinations { display: grid; flex: none; }
@@ -122,7 +126,7 @@
 .sh-rail-hybrid :is(button, .sh-proj-link):active { background: var(--press); }
 .sh-rail-hybrid :is(button, .sh-proj-link):focus-visible { outline: 2px solid var(--b-accent); outline-offset: 2px; }
 #sh-global :focus-visible { outline-offset: -2px; }
-.sh-projects:is([data-view="home"], [data-view="project"], [data-view="conv"], [data-view="inbox"], [data-view="archive"]) .sh-tabs,
+.sh-projects:is([data-view="home"], [data-view="project"], [data-view="conv"], [data-view="inbox"], [data-view="archive"], [data-view="profiles"]) .sh-tabs,
 .sh-projects:is([data-view="home"], [data-view="project"], [data-view="plans"], [data-view="memento"], [data-view="conv"], [data-view="inbox"], [data-view="archive"]) :is(.sh-side, .sh-edge, .sh-topen) { display: none; }
 @media (min-width: 900px) {
   .sh-projects[data-view="profiles"] :is(.sh-tabs, .sh-side, .sh-edge, .sh-topen) { display: none; }
@@ -407,7 +411,7 @@ button.sh-tg:hover { background: var(--hov); color: var(--tx); }
     grid-area: 2 / 1; left: 0; top: 0; bottom: 0; width: min(var(--sw), calc(100% - var(--sp-6)));
   }
   .sh-rail-hybrid {
-    flex-flow: row wrap; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-2);
+    flex-flow: row wrap; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-2) var(--sp-4);
     width: 100%; max-height: 75dvh; border: 0; border-bottom: 1px solid var(--b-edge);
   }
   .sh-rail-hybrid :is(.sh-brand, .sh-mode span), .sh-rail-hybrid > .sh-rb .sh-ri,

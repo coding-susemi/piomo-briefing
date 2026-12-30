@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { readProjectRegistry } from './project-registry.mjs';
 import { listReportRevisions } from './report-versions.mjs';
-import { createSourceCache, readDirectionSources, readDirectionSourcesSync, sameDirectionSources } from './direction-sources.mjs';
+import { createSourceCache, hasCompleteDenyContext, readDirectionSources, readDirectionSourcesSync, sameDirectionSources } from './direction-sources.mjs';
 import { buildDirectionModel, directionId, searchArchive } from './direction-model.mjs';
 import { applyDirectionAction, DirectionStateError, readDirectionOwnerState } from './direction-state.mjs';
 import { DIRECTION_LATEST_JSON, publishDirectionHubLocked, readDirectionArtifact } from './direction-publication.mjs';
@@ -31,13 +31,15 @@ function project(store, sources, { now, snapshot = store.readSnapshot(now), canR
     for (const { memoId, text, targetId, createdAt } of active) {
       const target = byId.get(targetId);
       if (!target) continue;
-      const { projectKey } = target;
+      const { projectKey, projectName } = target;
       // For non-registry targets the model derives an isolated key from the
       // memo UUID. Authorize that key against the original target, not the UUID.
       const projectId = projectKey.startsWith('prj_') ? projectKey : undefined;
       const scope = projectId ?? `isolated_${directionId(['memo', memoId]).slice(3)}`;
       if (!projectId) memoScopes.set(scope, projectKey);
-      links.set(directionId([scope, 'memo', memoId]), { memoId, targetId, targetVersion: target.version, projectKey });
+      links.set(directionId([scope, 'memo', memoId]), {
+        memoId, targetId, targetVersion: target.version, projectKey, ...(projectName ? { projectName } : {}),
+      });
       notes.push({ key: memoId, text, createdAt, projectId });
     }
     model = buildDirectionModel({ ...input, ownerState: { items, memos: notes },
@@ -102,9 +104,9 @@ export function createDirectionHubController({
     timer = poll = current = null;
   }
 
-  function accept(descriptor, model) {
+  function accept(descriptor, model, meta = {}) {
     const { key: snapshotKey, gen, publishSeq } = descriptor;
-    current = { snapshotKey, gen, publishSeq, descriptor, model, byId: targets(model) };
+    current = { snapshotKey, gen, publishSeq, descriptor, model, byId: targets(model), ...meta };
   }
 
   function generationFailure(installed) {
@@ -117,30 +119,41 @@ export function createDirectionHubController({
     }
   }
 
+  async function checkGeneration() {
+    const installed = await readInstalledGeneration();
+    if (!active()) return { failed: skipped('stopped') };
+    const invalid = generationFailure(installed);
+    if (invalid) { current = null; return { failed: invalid }; }
+    return { installed };
+  }
+
   async function rebuild(forced, polling) {
     const at = clock();
     const sources = await read(at);
     if (!active()) return skipped('stopped');
+    const denyComplete = hasCompleteDenyContext(sources);
+    if (current?.verifiedSafe && !denyComplete) {
+      const gen = await checkGeneration();
+      if (gen.failed) return gen.failed;
+      if (!isDeepStrictEqual(verified(stateDir), current.descriptor)) { current = null; return skipped('deny_context_unavailable'); }
+      current.readOnlyOutage = true;
+      return { ok: false, skipped: 'deny_context_unavailable', descriptor: current.descriptor };
+    }
     const board = store.readText('published.json');
-    if (polling && current && current.board === board && at - current.model.generatedAt < 60000
+    if (polling && current && !current.readOnlyOutage && current.board === board && at - current.model.generatedAt < 60000
       && sameDirectionSources(current.sources, sources) && current.model.ownerRevision === readDirectionOwnerState(store).revision
       && isDeepStrictEqual(verified(stateDir), current.descriptor)) {
-      const installed = await readInstalledGeneration();
-      if (!active()) return skipped('stopped');
-      const invalid = generationFailure(installed);
-      if (invalid) { current = null; return invalid; }
-      return { ok: true, skipped: 'unchanged', descriptor: current.descriptor };
+      const gen = await checkGeneration();
+      return gen.failed ?? { ok: true, skipped: 'unchanged', descriptor: current.descriptor };
     }
     const model = project(store, sources, { now: at, canReadProject });
-    const installedGen = await readInstalledGeneration();
-    if (!active()) return skipped('stopped');
-    const invalid = generationFailure(installedGen);
-    if (invalid) { current = null; return invalid; }
+    const gen = await checkGeneration();
+    if (gen.failed) return gen.failed;
     const prior = current?.model;
-    const same = prior && prior.ownerRevision === model.ownerRevision && isDeepStrictEqual(prior.inbox, model.inbox)
-      && isDeepStrictEqual(prior.tracks, model.tracks) && isDeepStrictEqual(prior.archive, model.archive)
-      && isDeepStrictEqual(prior.coverage, model.coverage);
-    const result = publishDirectionHubLocked(store, model, { gen: ownGeneration, installedGen,
+    const same = prior && prior.ownerRevision === model.ownerRevision && prior.readOnly === model.readOnly
+      && isDeepStrictEqual(prior.inbox, model.inbox) && isDeepStrictEqual(prior.tracks, model.tracks)
+      && isDeepStrictEqual(prior.archive, model.archive) && isDeepStrictEqual(prior.coverage, model.coverage);
+    const result = publishDirectionHubLocked(store, model, { gen: ownGeneration, installedGen: gen.installed,
       sourceCapturedAt: same && !forced ? current.descriptor.sourceCapturedAt : at, force: forced });
     if (!result.ok) {
       current = null;
@@ -148,8 +161,9 @@ export function createDirectionHubController({
       if (result.skipped === 'stale_revision') {
         const descriptor = verified(stateDir);
         if (descriptor?.gen === ownGeneration) {
-          const fresh = project(store, readDirectionSourcesSync({ doriStateDir }), { now: descriptor.generatedAt, canReadProject });
-          if (matchesPages(stateDir, descriptor, fresh)) accept(descriptor, fresh);
+          const freshSources = readDirectionSourcesSync({ doriStateDir });
+          const fresh = project(store, freshSources, { now: descriptor.generatedAt, canReadProject });
+          if (matchesPages(stateDir, descriptor, fresh)) accept(descriptor, fresh, { sources: freshSources, board, verifiedSafe: hasCompleteDenyContext(freshSources) });
         }
       }
       return result;
@@ -157,8 +171,7 @@ export function createDirectionHubController({
     const descriptor = verified(stateDir);
     if (!isDeepStrictEqual(result.descriptor, descriptor)) { current = null; return skipped('unverified'); }
     const changed = current?.publishSeq !== descriptor.publishSeq;
-    accept(descriptor, model);
-    Object.assign(current, { sources, board });
+    accept(descriptor, model, { sources, board, verifiedSafe: denyComplete });
     if (changed && active()) onChanged?.({ schema: 1, revision: descriptor.publishSeq, snapshotKey: descriptor.key });
     return result;
   }
@@ -198,12 +211,13 @@ export function createDirectionHubController({
   }
 
   async function onAction(payload) {
-    if (!active() || !current) return unavailable();
+    if (!active() || !current || current.readOnlyOutage) return unavailable();
     try {
       const installed = await readInstalledGeneration();
-      if (!active() || !current || generationFailure(installed)) return unavailable();
+      if (!active() || !current || current.readOnlyOutage || generationFailure(installed)) return unavailable();
       const disk = verified(stateDir);
-      if (!disk || disk.gen !== ownGeneration || disk.readOnly) return unavailable();
+      if (!disk || disk.gen !== ownGeneration || disk.readOnly
+        || !hasCompleteDenyContext(readDirectionSourcesSync({ doriStateDir, now: clock() }))) return unavailable();
       const { revision, memoId, duplicate } = applyDirectionAction(store, payload, {
         now: clock, canReadProject,
         resolveAuthoritativeTarget(id) {
@@ -240,7 +254,8 @@ export function createDirectionHubController({
   }
   return {
     get stale() { return stale; },
-    getLatest: () => active() && current ? reply(current.descriptor) : unavailable(),
+    getLatest: () => active() && current
+      ? reply(current.readOnlyOutage ? { ...current.descriptor, readOnly: true } : current.descriptor) : unavailable(),
     queryInbox: opts => query('inbox', opts, model => {
       const rows = opts.filter === 'deferred'
         ? model.archive.filter(row => row.deferred || (row.kind === 'deferred' && row.tier === 2))

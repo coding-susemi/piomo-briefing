@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { buildDirectionModel, directionId, directionVersion } from '../src/direction-model.mjs';
+import { makeDirectionSources } from './helpers/direction-sources.mjs';
 import { scanSinks } from './helpers/sink-scan.mjs';
 
 const source = path => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -22,14 +23,11 @@ const model = buildDirectionModel({
     sessions: [{ sid: 's', meta: { projectId }, briefs: [{ seq: 1, data: { at: now, brief: {} } }] }],
     decisions: [{ sessionId: 's', id: 1, question: '적용 범위 결정', createdAt: now, blocks: true }],
   },
-  sources: {
-    coverage: { queue: 'ok', lanes: 'ok' },
-    queue: {
-      activeLanes: [], s25Installs: [{ title: '설치 테스트', status: 'pending' }],
-      savedRoadmaps: [{ title: '계획 이어받기', projectId }],
-      queue: [{ key: 'ship', title: '배포 검증', status: 'completed_and_pushed', closedAt: now, commit: '1234abcdef5678' }],
-    },
-  },
+  sources: makeDirectionSources({
+    s25Installs: [{ title: '설치 테스트', status: 'pending' }],
+    savedRoadmaps: [{ title: '계획 이어받기', projectId }],
+    queue: [{ key: 'ship', title: '배포 검증', status: 'completed_and_pushed', closedAt: now, commit: '1234abcdef5678' }],
+  }),
   committedReports: [{ projectId, reportId: 'r', sourceSessionId: 's', sourceReportId: 'weekly', rev: 1, at: now,
     payload: { title: '검증 보고서', images: [{ sha256: sha }, { private: true, sha256: 'b'.repeat(64) }] } }],
 });
@@ -148,6 +146,22 @@ test('queue errors preserve native decisions; unavailable snapshots never claim 
   assert.doesNotMatch(error, /0건|표시할 항목이 없습니다/);
   assert.match(render({ loading: true, inbox: null }), /불러오는 중/);
   assert.match(render(page([])), /표시할 항목이 없습니다/);
+});
+
+test('inbox hides raw opaque scope/UUID keys and omits decorative icons on open-session CTAs', () => {
+  const opaqueRows = [
+    { ...decision, projectName: undefined, projectKey: 'prj_e00ae185-f9fe-4fbb-ad05-f346d1966f3b' },
+    { ...decision, id: directionId('cwd-row'), projectName: undefined, projectKey: 'cwd_19ad9e63c3ef291d80fbbd877c2d6996', kind: 'question' },
+    { ...decision, id: directionId('iso-row'), projectName: undefined, projectKey: 'isolated_347decfff425a4edb2ca5fe88e0e7112', kind: 'planQuestion', decisionId: undefined },
+    { ...decision, id: directionId('named-row'), projectName: '기록실', projectKey: 'prj_11111111-1111-4111-8111-111111111111' },
+  ];
+  const html = render(page(opaqueRows));
+  assert.doesNotMatch(html, /prj_e00ae185-f9fe-4fbb-ad05-f346d1966f3b|cwd_19ad9e63c3ef291d80fbbd877c2d6996|isolated_347decfff425a4edb2ca5fe88e0e7112/);
+  assert.match(html, /<bdi>기록실<\/bdi>/);
+  assert.doesNotMatch(html, /#i-message-square/);
+  for (const [, btn] of html.matchAll(/<button[^>]*data-sh="open"[^>]*>([\s\S]*?)<\/button>/g)) {
+    assert.doesNotMatch(btn, /<svg\b/);
+  }
 });
 
 test('refresh preserves the matching draft including leading whitespace and textarea delimiters', () => {

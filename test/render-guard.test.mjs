@@ -129,7 +129,7 @@ const REVIEWED_ROWS = [
   ["shell.js","setAttribute","chips[i].setAttribute('aria-pressed', on ? 'true' : 'false')","boolean, not model text"],
   ["shell.js","setAttribute","input.setAttribute('aria-label', searchHint(view))","searchHint(): our own words"],
   ["shell.js","setAttribute","input.setAttribute('placeholder', searchHint(view))","searchHint(): our own words"],
-  ["shell.js","setAttribute","page.setAttribute('data-theme', st.theme || 'system')","allowlisted theme state ('light' | 'dark' | 'system'), not model text"],
+  ["shell.js","setAttribute","page.setAttribute('data-theme', effectiveTheme(st, page))","allowlisted theme state ('light' | 'dark' | 'system'), not model text"],
   ["shell.js","setAttribute","root.setAttribute('data-peek', peek)","internal UI state, not model text"],
   ["shell.js","setAttribute","root.setAttribute('data-side', side)","internal UI state, not model text"],
   ["shell.js","setAttribute","root.setAttribute('data-view', view)","internal UI state, not model text"],
