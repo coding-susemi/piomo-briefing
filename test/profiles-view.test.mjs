@@ -1716,9 +1716,10 @@ test('selected card: a green wash marks the shown card; a check glyph joins curr
   assert.match(/<article class="pf-card on">[\s\S]*?<\/article>/.exec(other)[0], /data-profile="experimental-custom"/, 'the wash follows the shown card');
   assert.equal((other.match(/pf-current/g) || []).length, 1, 'current stays on the active card only');
   const css = read('src/page/profiles-view.css');
-  assert.match(css, /\.pf-card\.on \{[^}]*border-color: var\(--b-accent\)/);
+  assert.match(css, /\.pf-card\.on \{[^}]*border-top-color: var\(--c-line-card\)/);
   assert.match(css, /\.pf-card\.on \{[^}]*background: var\(--fill-sel\)/);
-  assert.match(css, /\.pf-card\.on \{[^}]*outline: none/);
+  assert.match(css, /\.pf-card\.on \{[^}]*outline: 1\.5px solid var\(--b-accent\)/);
+  assert.match(css, /\.pf-card\.on \{[^}]*outline-offset: 0/);
   assert.match(css, /\.pf-card\.on \{[^}]*box-shadow: none/);
   assert.match(css, /\.pf-card\.on \.pf-card-name \{[^}]*font-weight: var\(--fw-semibold\)/);
 });
