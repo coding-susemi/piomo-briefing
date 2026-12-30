@@ -819,7 +819,10 @@
     }
   }
   function privateBoard(model) {
-    return !!(state.ui.live && model && !model.publicMode && !state.ui.publicMode && model.flags);
+    var f = model && model.flags;
+    if (!state.ui.live || !model || model.publicMode || state.ui.publicMode || !f) return false;
+    var keys = Object.keys(f);
+    return keys.length > 0 && !(keys.length === 1 && keys[0] === 'directionHub');
   }
   // The modal is a sibling of the shell, never a scroll anchor or child of Home.
   // Keep the dialog itself mounted when selections or registry publications replace its rows.

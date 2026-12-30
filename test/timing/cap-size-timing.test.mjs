@@ -41,7 +41,7 @@ function buildModel(target) {
     .sort((a, b) => Buffer.byteLength(JSON.stringify(a)) - Buffer.byteLength(JSON.stringify(b)));
   assert.ok(tpl, 'fixture has a card with decisions');
   const sessions = Array.from({ length: CARDS }, (_, i) => ({ ...structuredClone(tpl), id: `syn-${i}`, decisions: [] }));
-  const vm = { schema: FIXTURE.schema, seq: BASE_SEQ, generatedAt: FIXTURE.generatedAt, sessions, pad: '' };
+  const vm = { schema: FIXTURE.schema, seq: BASE_SEQ, generatedAt: FIXTURE.generatedAt, flags: FIXTURE.flags, sessions, pad: '' };
   let size = Buffer.byteLength(dataText(vm));
   for (let n = 0; ; n++) {
     const i = n % CARDS;

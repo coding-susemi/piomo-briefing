@@ -35,7 +35,6 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openStore, isPidAlive } from '../src/store.mjs';
 import { renderPage } from '../src/render.mjs';
-import { publishDirectionSnapshotSync } from '../src/direction-refresh.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = dirname(HERE);
@@ -275,11 +274,12 @@ async function main(argv) {
   // Plan todo 13/17: a STATE that already has a board or stored records is handed
   // to the renderer, so the installer only plans its own empty page for a bare STATE.
   const stateHasBoard = hasStateToRender(stateDir);
+  const renderWithRenderer = stateHasBoard || doriStateDir !== undefined;
   const planned = [
     genDir + '/',
     currentFile,
     shimFile,
-    ...(stateHasBoard
+    ...(renderWithRenderer
       ? ['index.html', 'data.js', 'published.json'].map((n) => join(stateDir, n) + ' (re-render via renderer)')
       : emptyPage(stateDir).map(([f]) => f)),
   ];
@@ -303,7 +303,7 @@ async function main(argv) {
   replaceWrite(currentFile, JSON.stringify({
     generation, installedAt: new Date().toISOString(), sha256,
   }, null, 2) + '\n');
-  if (stateHasBoard) {
+  if (renderWithRenderer) {
     // Plan todo 17: re-draw the existing board through the renderer
     // (renderPage: render.lock, seq = published.json seq + 1, republication). A
     // live-owner lock makes renderPage skip and report; a stale lock that cannot
@@ -346,7 +346,6 @@ async function main(argv) {
           // The next install re-renders it through the renderer.
           console.log(`installed ${generation} -> ${shimFile} (board appeared during install - kept)`);
         } else {
-          if (doriStateDir) publishDirectionSnapshotSync(openStore(stateDir), { ...renderOptions, now: Date.now() });
           for (const [file, data] of emptyPage(stateDir)) replaceWrite(file, data);
           console.log(`installed ${generation} -> ${shimFile}`);
         }
