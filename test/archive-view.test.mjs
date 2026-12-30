@@ -235,3 +235,22 @@ test('Archive uses shared palette, control edges, type weights and responsive gr
   const widths = [...css.matchAll(/min-width: (\d+)px\) \{\s+\.dh-ar-grid\.dh-grid \{ grid-template-columns: repeat\((\d),/g)];
   assert.deepEqual(widths.map(m => m.slice(1)), [['1024', '2'], ['1440', '3'], ['1920', '4']]);
 });
+
+test('Archive resolves live-tab focus eligibility from ctx.model.sessions', () => {
+  const rowLive = { ...report, id: 'dh_' + 'a'.repeat(32), sessionId: 'sess-open-tab', title: 'Live tab record' };
+  const rowDead = { ...report, id: 'dh_' + 'b'.repeat(32), sessionId: 'sess-closed-tab', title: 'Closed tab record' };
+  const rowNoTab = { ...report, id: 'dh_' + 'c'.repeat(32), sessionId: 'sess-no-tab', title: 'No tabId record' };
+  const rowMarkedClosed = { ...report, id: 'dh_' + 'd'.repeat(32), sessionId: 'sess-open-tab', status: 'closed', title: 'Closed row' };
+  const liveModel = {
+    sessions: [
+      { id: 'sess-open-tab', alive: true, tabId: 'tab-42' },
+      { id: 'sess-closed-tab', alive: false, tabId: 'tab-43' },
+      { id: 'sess-no-tab', alive: true },
+    ],
+  };
+  const liveHtml = render(page([rowLive, rowDead, rowNoTab, rowMarkedClosed]), {}, { ...http, model: liveModel });
+  assert.equal((liveHtml.match(/data-act="focus"/g) || []).length, 1);
+  assert.match(liveHtml, /data-act="focus" data-session="sess-open-tab"/);
+  const offlineHtml = render(page([rowLive]), {}, { mode: 'file', readOnly: true, model: liveModel });
+  assert.doesNotMatch(offlineHtml, /data-act="focus"/);
+});

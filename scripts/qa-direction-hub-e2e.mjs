@@ -791,6 +791,7 @@ function buildSeeded15bFixture(rootDir, now) {
   fs.mkdirSync(path.join(stateDir, 'sessions', 'sess-live-01', 'briefs'), { recursive: true });
   fs.mkdirSync(path.join(stateDir, 'sessions', 'sess-live-01', 'reports'), { recursive: true });
   fs.mkdirSync(path.join(stateDir, 'sessions', 'sess-closed-02', 'briefs'), { recursive: true });
+  fs.mkdirSync(path.join(stateDir, 'sessions', 'sess-live-archive-03', 'briefs'), { recursive: true });
   fs.mkdirSync(path.join(stateDir, 'decisions'), { recursive: true });
   fs.mkdirSync(path.join(stateDir, 'answers'), { recursive: true });
   fs.mkdirSync(path.join(doriDir, 'lanes'), { recursive: true });
@@ -799,6 +800,7 @@ function buildSeeded15bFixture(rootDir, now) {
   const projId = 'prj_11111111-1111-4111-8111-111111111111';
   const inc1 = '22222222-2222-4222-8222-222222222221';
   const inc2 = '22222222-2222-4222-8222-222222222222';
+  const inc3 = '22222222-2222-4222-8222-222222222223';
   const req1 = '33333333-3333-4333-8333-333333333331';
   const demoCwd = 'C:\\Users\\TESTUSER\\projects\\demo-hub';
   fs.writeFileSync(path.join(stateDir, 'board-v1', 'registry.json'), JSON.stringify({
@@ -810,6 +812,7 @@ function buildSeeded15bFixture(rootDir, now) {
     bindings: [
       { projectId: projId, stageId: null, assigneeSessionId: 'sess-live-01', incarnationId: inc1 },
       { projectId: projId, stageId: null, assigneeSessionId: 'sess-closed-02', incarnationId: inc2 },
+      { projectId: projId, stageId: null, assigneeSessionId: 'sess-live-archive-03', incarnationId: inc3 },
     ],
     triage: [],
   }, null, 2));
@@ -854,6 +857,19 @@ function buildSeeded15bFixture(rootDir, now) {
   fs.writeFileSync(path.join(stateDir, 'sessions', 'sess-closed-02', 'briefs', '000001.json'), JSON.stringify({
     seq: 1, at: now - 2 * DAY_MS,
     brief: { title: '종료된 디자인 시안 대화', status: 'done', headline: '디자인 시안 검토 종료' },
+  }, null, 2));
+
+  // Live session with a completed brief (appears in Archive AND exposes /focus on HTTP)
+  fs.writeFileSync(path.join(stateDir, 'sessions', 'sess-live-archive-03', 'meta.json'), JSON.stringify({
+    sessionId: 'sess-live-archive-03', projectId: projId, incarnationId: inc3, cwd: demoCwd,
+    title: '아카이브 라이브 포커스 테스트', status: 'done', alive: true, closed: false,
+    hostPid: process.pid, running: true, pid: process.pid,
+    tabId: 'tab-live-3', paneId: 'pane-03', tabLabel: '아카이브 작업창', tabLive: true,
+    lastBriefAt: now - 120_000, lastActivityAt: now - 60_000,
+  }, null, 2));
+  fs.writeFileSync(path.join(stateDir, 'sessions', 'sess-live-archive-03', 'briefs', '000001.json'), JSON.stringify({
+    seq: 1, at: now - 120_000,
+    brief: { title: '아카이브 라이브 포커스 테스트', status: 'done', headline: '열린 탭에서 완료된 작업 기록' },
   }, null, 2));
 
   // Decisions: 1 blocking open decision (blocks: true), 1 answered owner decision (for pinned direction)
@@ -1112,18 +1128,52 @@ async function run15bSeededAndOffline(ctx) {
       document.querySelector('#main .dh-archive [data-dh-reset]')?.click();
       await new Promise((r) => setTimeout(r, 200));
 
-      const dummyVer = 'a'.repeat(64);
-      const dummyId1 = 'dh_' + '1'.repeat(32);
-      const dummyId2 = 'dh_' + '2'.repeat(32);
-      const liveHtml = window.BriefArchive.render({
-        snapshotKey: dummyVer, offline: false, readOnly: false,
-        archive: { key: dummyVer, page: 0, totalPages: 1, items: [
-          { id: dummyId1, version: dummyVer, title: 'Live Item', category: 'implementation', at: Date.now(), sessionId: 'sess-live-01', liveTab: true },
-          { id: dummyId2, version: dummyVer, title: 'Closed Item', category: 'implementation', at: Date.now(), sessionId: 'sess-closed-02', liveTab: true, closed: true },
-        ] },
-      }, {}, { mode: 'http' });
-      const archiveLiveHasFocus = liveHtml.includes('data-act="focus" data-session="sess-live-01"');
-      const archiveClosedHidesFocus = !liveHtml.includes('data-session="sess-closed-02"');
+      const projSelect = document.querySelector('#main .dh-archive select[data-dh-project]');
+      let projectFilterOk = false;
+      if (projSelect && projSelect.options.length > 1) {
+        const optVal = [...projSelect.options].find((o) => o.value)?.value || '';
+        projSelect.value = optVal;
+        projSelect.dispatchEvent(new Event('change', { bubbles: true }));
+        const filtered = await wait(() => document.querySelectorAll('#main .dh-archive .dh-ar-grid .dh-panel').length >= 1, 3000);
+        projSelect.value = '';
+        projSelect.dispatchEvent(new Event('change', { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 200));
+        projectFilterOk = Boolean(optVal && filtered);
+      }
+
+      // Verify live-tab /focus and closed suppression on REAL assembled Archive rows (zero mock render)
+      searchInput.value = '아카이브 라이브 포커스 테스트';
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+      const archiveLiveCard = await wait(() => {
+        const cards = [...document.querySelectorAll('#main .dh-archive .dh-ar-grid .dh-panel')];
+        return cards.find((c) => c.innerText.includes('아카이브 라이브 포커스 테스트')) || null;
+      }, 4000);
+      let archiveLiveHasFocus = false, archiveLiveFocusClicked = false;
+      if (archiveLiveCard) {
+        const det = archiveLiveCard.querySelector('details.dh-ar-resume');
+        if (det) det.open = true;
+        const focusBtn = archiveLiveCard.querySelector('button[data-act="focus"][data-session="sess-live-archive-03"]');
+        archiveLiveHasFocus = Boolean(focusBtn);
+        if (focusBtn) {
+          focusBtn.click();
+          await new Promise((r) => setTimeout(r, 300));
+          archiveLiveFocusClicked = true;
+        }
+      }
+      searchInput.value = '종료된 디자인 시안 대화';
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+      const archiveClosedCard = await wait(() => {
+        const cards = [...document.querySelectorAll('#main .dh-archive .dh-ar-grid .dh-panel')];
+        return cards.find((c) => c.innerText.includes('종료된 디자인 시안 대화')) || null;
+      }, 4000);
+      let archiveClosedHidesFocus = false;
+      if (archiveClosedCard) {
+        const det = archiveClosedCard.querySelector('details.dh-ar-resume');
+        if (det) det.open = true;
+        archiveClosedHidesFocus = !archiveClosedCard.querySelector('button[data-act="focus"]');
+      }
+      document.querySelector('#main .dh-archive [data-dh-reset]')?.click();
+      await new Promise((r) => setTimeout(r, 200));
 
       clickRail('inbox');
       const memosInInbox = await wait(() => {
@@ -1131,7 +1181,7 @@ async function run15bSeededAndOffline(ctx) {
         return t.includes('분할 메모 테스트 15b') && t.includes('보관함 재개 메모 15b');
       });
       return {
-        archive: { catCounts, dateCounts, paginationOk, archiveBookmarkOk, archiveResumeMemoOk, nfkcMatched: Boolean(nfkcMatched), archiveLiveHasFocus, archiveClosedHidesFocus },
+        archive: { catCounts, dateCounts, paginationOk, archiveBookmarkOk, archiveResumeMemoOk, nfkcMatched: Boolean(nfkcMatched), projectFilterOk, archiveLiveHasFocus, archiveLiveFocusClicked, archiveClosedHidesFocus },
         memosInInbox: Boolean(memosInInbox),
         pwned: globalThis.pwned ?? null,
         errors: window.__dhQaErrors,
@@ -1163,7 +1213,11 @@ async function run15bSeededAndOffline(ctx) {
       archiveBookmark: workflow.archive.archiveBookmarkOk,
       archiveResumeMemo: workflow.archive.archiveResumeMemoOk,
       archiveNfkc: workflow.archive.nfkcMatched,
-      archiveFocusContract: workflow.archive.archiveLiveHasFocus && workflow.archive.archiveClosedHidesFocus,
+      archiveFocusContract: workflow.archive.projectFilterOk
+        && workflow.archive.archiveLiveHasFocus
+        && workflow.archive.archiveLiveFocusClicked
+        && workflow.archive.archiveClosedHidesFocus
+        && workerStats.focusCalls.includes('sess-live-archive-03'),
       memosInInbox: workflow.memosInInbox,
       xssClean: workflow.pwned === null,
       noErrors: (workflow.errors?.consoleErrors?.length || 0) === 0
@@ -1435,6 +1489,7 @@ async function run15bSeededAndOffline(ctx) {
       document.querySelector('#rail [data-sh="view"][data-key="archive"]')?.click();
       await wait(() => document.querySelector('#main .dh-archive .dh-ar-grid .dh-panel'));
       const archiveCards = document.querySelectorAll('#main .dh-archive .dh-ar-grid .dh-panel').length;
+      const archiveFocusBtns = document.querySelectorAll('#main .dh-archive button[data-act="focus"]').length;
       const archiveRedaction = redactionStats('#main .dh-archive .dh-ar-grid .dh-panel h2');
 
       document.querySelector('#rail [data-sh="view"][data-key="conv"]')?.click();
@@ -1471,6 +1526,7 @@ async function run15bSeededAndOffline(ctx) {
         inboxItemsCount: st0.inbox?.items?.length || 0,
         inboxRedaction,
         archiveCards,
+        archiveFocusBtns,
         archiveRedaction,
         coverage: st0.latest?.coverage ?? null,
         latestReadOnly: st0.latest?.readOnly ?? null,
@@ -1491,7 +1547,7 @@ async function run15bSeededAndOffline(ctx) {
     results.offlineFileMirror = {
       pass: offlineCheck.protocol === 'file:'
         && offlineCheck.offlineFlag === true && offlineCheck.readOnlyFlag === true
-        && offlineCheck.readOnlyBadgeVisible && offlineCheck.inboxWriteBtns === 0
+        && offlineCheck.readOnlyBadgeVisible && offlineCheck.inboxWriteBtns === 0 && offlineCheck.archiveFocusBtns === 0
         && offlineCheck.inboxItemsCount > 0 && offlineCheck.archiveCards > 0 && offlineCheck.convEntries > 0
         && offlineCheck.postRefusedCode === 'READ_ONLY'
         && offlineCheck.fetchCallsCount === 0 && offlineCheck.httpOrLocalhostReqsCount === 0

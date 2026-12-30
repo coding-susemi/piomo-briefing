@@ -112,6 +112,16 @@
     return terms.every(term => text.includes(term));
   }
 
+  function liveSessionsFor(model) {
+    const live = new Set();
+    for (const s of rows(model?.sessions)) {
+      if (s && s.alive === true && typeof s.tabId === 'string' && s.tabId && typeof s.id === 'string' && s.id) {
+        live.add(s.id);
+      }
+    }
+    return live;
+  }
+
   function render(archiveState = {}, ui = {}, ctx = {}) {
     const { latest, status, error } = archiveState;
     const page = Array.isArray(archiveState.archive) ? { items: archiveState.archive } : archiveState.archive ?? archiveState;
@@ -122,6 +132,7 @@
     const items = rows(local && Array.isArray(page.items) ? page.items.slice(0, 50) : page.items);
     const view = {
       params, projects: projectsFor(archiveState, items, params.projectKey), drafts: ui.drafts, focus: ui.focus,
+      liveSessions: liveSessionsFor(ctx.model),
       now: ctx.now ?? archiveState.generatedAt ?? latest?.generatedAt ?? latest?.sourceCapturedAt,
       readOnly: local || archiveState.readOnly === true || latest?.readOnly === true || ctx.readOnly === true,
       http: ctx.mode === 'http' || ctx.mode === 'https' || archiveState.offline === false,
@@ -220,7 +231,8 @@
         `${icon('plus')}<span>메모 추가</span></button>`;
     }
     const sid = item.liveTab?.sessionId ?? item.sessionId;
-    const live = item.liveTab === true || (item.liveTab?.tabId && item.liveTab.alive !== false && !item.liveTab.closed);
+    const live = item.liveTab === true || Boolean(item.liveTab?.tabId && item.liveTab.alive !== false && !item.liveTab.closed)
+      || Boolean(typeof sid === 'string' && view.liveSessions?.has(sid));
     const closed = item.closed || item.archived || item.alive === false || ['closed', 'archived'].includes(item.status);
     if (!view.readOnly && view.http && live && !closed && typeof sid === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(sid)) {
       tools += `<button type="button" class="dh-button" data-act="focus" data-session="${esc(sid)}">` +

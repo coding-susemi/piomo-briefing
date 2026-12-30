@@ -422,9 +422,11 @@ test('reinstall re-renders a seeded seq-42 board through the renderer at seq 43'
   assert.equal(pub.dataHash, createHash('sha256').update(data).digest('hex'));
   // The old board was replaced by the renderer shell, but its conversation card is kept.
   const html = readFileSync(join(state, 'index.html'), 'utf8');
+  const htmlMarkup = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
   assert.ok(html.includes('<div id="app">'), 'renderer shell, got: ' + html.slice(0, 120));
   assert.ok(data.includes('OWNER-BOARD-42'), 'existing card kept');
-  assert.ok(!html.includes('<article>'), 'the old page is not kept verbatim');
+  assert.ok(!html.includes('<article>OWNER-BOARD-42</article>'), 'the old page is not kept verbatim');
+  assert.ok(!htmlMarkup.includes('<article>'), 'no rendered <article> shell left from the old page');
   assert.ok(readFileSync(join(agent, 'extensions', 'omo-briefing.js'), 'utf8').includes('generation-000002'));
   assert.ok(!existsSync(join(state, 'render.lock')), 'lock released after publishing');
   rmSync(agent, { recursive: true, force: true });
