@@ -1,13 +1,14 @@
 /* omo-briefing conversation page: one full-width page per conversation with the sub-tabs 개요 / 계획 / 작업자 / 결정 /
  * 보고서 (board v6, path details v7). Classic script (file:// safe, no modules), loaded after view.js, plan-view.js and
- * workers-view.js. Pure: no DOM, storage or clock access (the worker rows read Date.now() only without ui.wallNow, as
- * view.js does).
+ * workers-view.js. Rendering returns markup. Only the delegated memo controller below interacts with the document
+ * and the existing Direction Hub client.
  *   g.BriefConvo.render(session, ui, ctx) -> html   the page header, the sub-tab bar with counts, the annotation tray slot
  *     and the panel of the shown sub-tab.
  *     session = one vm.sessions[] entry. Untrusted model data: every string goes through esc(), attributes too.
  *     ui = the page state view.js renders with: {sub, expanded, answers, live, focus, wallNow}. sub = the shown sub-tab
  *       (ov|plan|wk|dec|rep, anything else = ov), as the key itself or as the C-UI map {<sessionId>: key}.
- *     ctx = {now}: vm.generatedAt, the clock the times are written against.
+ *     ctx = {now}: vm.generatedAt, the clock the times are written against. In project mode also pass
+ *       {model, hub}: the page VM and BriefDirectionData snapshot. renderInventory(hub, ui, ctx) needs no active tab.
  *   g.BriefConvo.SUBS = [[key, name], ...] in tab order.
  * Reused, not redrawn: view.js BriefView.kit (decision cards with their answer boxes, the answer box's confirm row, sent
  * lines, change/done rows with their truth/applied chips, copy buttons, the conversation label), plan-view.js
@@ -227,7 +228,7 @@
   // = view.js focusBtn: [그 창으로 이동] on the server page, for a conversation in a herdr tab
   function focusBtn(s, U) {
     var sid = str(s.id);
-    if (!U.live || !str(s.tabId) || !sid) return '';
+    if (!U.live || !str(s.tabId) || !sid || U.hybrid) return '';
     var res = U.focus ? own(U.focus, sid) : null;
     return '<button type="button" class="focusbtn" data-act="focus" data-session="' + esc(sid) + '">그 창으로 이동</button>' +
       (res ? ' <span class="focus-res ' + (res.ok ? 'ok' : 'err') + '">' + esc(res.ok ? '이동했어요' : '이동 실패 - herdr에서 직접 열어 주세요') + '</span>' : '');
@@ -303,9 +304,12 @@
       return '<span class="cv-fs is-' + st + '" role="listitem" title="' + FLOW_STATE[st] + '">' + esc(f.label) + '</span>';
     }).join('<span class="cv-arr" aria-hidden="true">' + ic('arrow-right', 'ic-xs') + '</span>') + '</div>';
   }
-  function summaryCards(s, counts) {
+  function summaryCards(s, counts, hybrid) {
     var sid = esc(str(s.id));
     function card(key, label, value, rest) {
+      if (hybrid) return `<div class="scard" data-block="card/${key}">` +
+        `<button type="button" class="scard-go" data-act="sub" data-sub="${key}" data-sid="${sid}">${label} ${esc(value)}</button>` +
+        `<p>${esc(rest.replace(/^· /, ''))}</p></div>`;
       return '<div class="scard" data-block="card/' + key + '"><button type="button" class="scard-go" data-act="sub" data-sub="' + key + '" data-sid="' + sid + '">' +
         '<span class="scard-l">' + label + '</span><span class="scard-v"><b>' + esc(value) + '</b> ' + esc(rest) + '</span></button></div>';
     }
@@ -380,7 +384,8 @@
       '<div class="fold-body"><ul class="srows rows">' + rows.join('') + '</ul></div></details>';
   }
   function deliveryChip(text, receipt) {
-    var t = str(text) || (obj(receipt) ? '전달됨 ⏱' + hhmm(receipt.deliveredAt) : '전달 기다림');
+    if (!str(text) && obj(receipt)) return '<span class="chip s-done">전달됨 ' + ic('clock', 'ic-xs') + esc(hhmm(receipt.deliveredAt)) + '</span>';
+    var t = str(text) || '전달 기다림';
     var cls = /^전달됨/.test(t) ? 's-done' : t === '전달 중' ? 'x-busy' : /^대기|기다림$/.test(t) ? 'x-stale' : 'x-info';
     return '<span class="chip ' + cls + '">' + timed(t) + '</span>';
   }
@@ -433,6 +438,10 @@
     var topDec = oq || decHtml || onWayHtml
       ? '<section class="sec cv-sec-dec"><h2 class="sec-h2">' + (sentOnly ? '보낸 답' : '결정 대기') + ' <span class="cnt num">' + (sentOnly ? onWay.length : open.length) + '</span></h2>' + oq + decHtml + onWayHtml + '</section>'
       : '';
+    if (U.hybrid) {
+      return timeline(s, U, now) + topDec + flowStrip(s) + summaryCards(s, counts, true) +
+        sentFoldBlock(s, U, onWay) + notesSection(s, U, now) + attachmentsSection(s, U);
+    }
     var nowSec = '<section class="sec cv-sec-now"><h2 class="sec-h2">지금 상태 <span class="cnt num">' + esc(counts.plan || String(workerList(s).length || 1)) + '</span></h2>' +
       nowCallout(s) + flowStrip(s) + summaryCards(s, counts) + '</section>';
     var evInner = sentFoldBlock(s, U, onWay) + rowsSection(s, 'chg', U) + rowsSection(s, 'done', U) + notesSection(s, U, now) + attachmentsSection(s, U);
@@ -445,14 +454,18 @@
   // ---- 계획 --------------------------------------------------------------------------------------------------------------
   // no plan_brief: the work name as the goal, the progress bar and the native todo table, from todo or auto; '' when
   // they hold no todo rows or progress (an empty todo list is what every conversation without native todos has)
-  function fallback(s) {
+  function fallback(s, hybrid) {
     var t = todoOf(s), p = progress(s, false), work = str(s.workName);
     var rows = [];
     if (t) {
       t.items.forEach(function (it, i) {
         if (!obj(it)) return;
         var st = own(TODO_STATE, it.status) ? TODO_STATE[it.status] : TODO_STATE.pending;
-        rows.push('<tr' + blockAttr('plan/todo/' + i) + '><td>' + (i + 1) + '</td><td>' + esc(it.text) + '</td><td class="' + st[0] + '">' + (st[2] ? ic(st[2]) + ' ' : '') + st[1] + '</td></tr>');
+        const block = blockAttr('plan/todo/' + i);
+        const status = (st[2] ? ic(st[2]) + ' ' : '') + st[1];
+        rows.push(hybrid
+          ? `<li${block}><span>${i + 1}</span><span>${esc(it.text)}</span><span class="${st[0]}">${status}</span></li>`
+          : '<tr' + block + '><td>' + (i + 1) + '</td><td>' + esc(it.text) + '</td><td class="' + st[0] + '">' + status + '</td></tr>');
       });
     }
     if (!rows.length && !p) return ''; // a work name alone is no plan
@@ -463,7 +476,8 @@
         esc(p.total) + '" aria-valuenow="' + esc(p.done) + '"><i style="width:' + pct + '%"></i></div>';
     }
     if (rows.length) {
-      html += '<table class="t cv-todo"><thead><tr><th scope="col">#</th><th scope="col">할 일</th><th scope="col">상태</th></tr></thead><tbody>' + rows.join('') + '</tbody></table>';
+      html += hybrid ? '<ol class="cv-tasks">' + rows.join('') + '</ol>' :
+        '<table class="t cv-todo"><thead><tr><th scope="col">#</th><th scope="col">할 일</th><th scope="col">상태</th></tr></thead><tbody>' + rows.join('') + '</tbody></table>';
       if (t.more) html += '<p class="muted cv-empty">외 ' + t.more + '개</p>';
     }
     return html + '</div>';
@@ -495,7 +509,7 @@
         (owner ? ' <button type="button" class="more" data-sh="open" data-sid="' + esc(owner) + '" data-sub="plan">계획 쪽 대화 열기</button>' : '') + '</p>';
     }
     if (!plan) {
-      var fb = fallback(s);
+      var fb = fallback(s, U.hybrid);
       html += fb || (link ? '' : '<p class="muted cv-empty">이 대화에는 계획이 없어</p>');
     }
     var head = (plan || link || html.indexOf('class="cv-fb"') >= 0)
@@ -549,18 +563,20 @@
     var list = answeredDecs(s), qMoved = decisions(s).some(function (d) { return d.questionPrompt; });
     var body = (qMoved ? '<p class="muted">질문창으로 옮김 · 여기서 답할 것 없음</p>' : '') +
       (!list.length ? '<p class="muted cv-empty">아직 답한 결정 없음</p>'
-        : '<table class="t cv-hist"><thead><tr><th scope="col">#</th><th scope="col">질문</th><th scope="col">내 답</th><th scope="col">결과</th><th scope="col">전달</th></tr></thead><tbody>' + list.map(function (d) {
+        : (U.hybrid ? '<ol class="cv-answers">' : '<table class="t cv-hist"><thead><tr><th scope="col">#</th><th scope="col">질문</th><th scope="col">내 답</th><th scope="col">결과</th><th scope="col">전달</th></tr></thead><tbody>') + list.map(function (d) {
           var a = obj(d.answer) || {}, opt = str(a.option), reply = str(a.text);
           var o = opt ? obj(own(obj(d.options) || {}, opt)) : null;
           var mine = opt ? opt + (o && str(o.text) ? ' · ' + str(o.text) : '')
             : obj(a.values) ? arr(d.fields).map(function (f) { return str(f.label) + '=' + String(own(a.values, f.id)); }).join(', ')
             : reply ? '답글 “' + reply + '”' : '답 받음';
+          if (U.hybrid) return `<li${blockAttr(decBlock(d))}><strong>#${esc(d.id)} ${esc(d.question)}</strong>` +
+            `<p>내 답 · ${esc(mine)}</p><p>결과 · ${esc(str(o?.consequence) || '-')}</p>${deliveryChip(d.delivery, d.receipt)}</li>`;
           return '<tr class="cv-hist-row"' + blockAttr(decBlock(d)) + '><td class="cv-hist-id meta num" data-label="#">#' + esc(d.id) + '</td>' +
             '<td class="cv-hist-q" data-label="질문">' + esc(d.question) + '</td>' +
             '<td class="cv-hist-a ok2" data-label="내 답">' + esc(mine) + '</td>' +
             '<td class="cv-hist-c meta" data-label="결과">' + esc(o && str(o.consequence) ? o.consequence : '-') + '</td>' +
             '<td class="cv-hist-d" data-label="전달">' + deliveryChip(d.delivery, d.receipt) + '</td></tr>';
-        }).join('') + '</tbody></table>');
+        }).join('') + (U.hybrid ? '</ol>' : '</tbody></table>'));
     return '<details class="fold cv-sec cv-hist-fold"' + openAttr(U, str(s.id), 'hist', false) + '>' +
       '<summary>' + ic('chevron-right', 'ic-xs chev') + ' <span class="cv-h3">결정 기록</span> <span class="cnt num">' + list.length + '</span></summary>' +
       '<div class="fold-body">' + body + '</div></details>';
@@ -712,9 +728,315 @@
     return 'ov';
   }
 
+  // Direction snapshots can contain a page ({items}) or the in-memory project projection.
+  // A lane without an explicit session link is a record, never a synthetic shell tab.
+  const MISSING = '확인된 내용 없음';
+  function items(page) { return arr(page?.items ?? page).filter(obj); }
+  function instruction(s) {
+    return str(s.lastOwnerInstruction?.text || s.lastOwnerInstruction || s.ownerInstruction) ||
+      str(items(s.directives).filter(d => !d.role || d.role === 'owner').at(-1)?.text);
+  }
+  function titleOf(s) { return str(s.title) || str(s.tabLabel) || str(s.workName) || '제목 없는 대화'; }
+  function ownerAnswer(d) {
+    const a = d.answer;
+    if (!d.answered || !obj(a) || (a.by && a.by !== 'owner') || (a.role && a.role !== 'owner')) return '';
+    return str(a.text) || str(own(d.options, a.option)?.text);
+  }
+  function directionSummary(s, project) {
+    const summary = project?.summary || {};
+    const latest = answeredDecs(s).filter(ownerAnswer).sort((a, b) =>
+      (toMs(b.answer.at) || 0) - (toMs(a.answer.at) || 0) || b.id - a.id)[0];
+    const confirmed = str(summary.direction) || (latest && ownerAnswer(latest));
+    const current = str(summary.current) || (!['done', 'done_no_evidence', 'completed'].includes(s.statusKey || s.status) && str(s.headline));
+    return '<dl class="cv-direction dh-panel" data-block="now" aria-label="방향 요약">' +
+      [['결정된 방향', confirmed], ['진행 중 작업', current], ['다음 예정', str(summary.next) || str(s.next)]]
+        .map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value || MISSING)}</dd></div>`).join('') + '</dl>';
+  }
+  function reportLink(s, report) {
+    const target = REPORT_ID.test(str(report.id)) ? ` data-cv-report="rep/${esc(report.id)}"` : '';
+    return `<button type="button" class="cv-result" data-act="sub" data-sub="rep" data-sid="${esc(s.id)}"${target}>` +
+      ic('file-text', 'ic-sm') + `<span>${esc(str(report.title) || '보고서 열기')}</span></button>`;
+  }
+  function internal(item) {
+    return item.jsonrpc || item.toolCallId ||
+      [item.kind, item.type, item.role].some(key => /^(?:tool(?:[ _-]?(?:call|result|trace|use))?|(?:json)?rpc|(?:worker[ _-]?)?heartbeat)$/i.test(str(key))) ||
+      /^\s*(?:\{.*"(?:jsonrpc|method|tool_call)"\s*:|\[?(?:tool(?:[_ -]?(?:call|result|trace|use))?|(?:json)?rpc|(?:worker[_ -]?)?heartbeat)\b)/i.test(str(item.text));
+  }
+  function timeline(s, U, now) {
+    const events = [], logs = [];
+    const add = (at, label, body) => events.push({ at: toMs(at), label, body });
+    const directives = [...items(s.directives), ...items(s.messages).filter(m => ['owner', 'user'].includes(m.role))]
+      .filter(d => (!d.role || ['owner', 'user'].includes(d.role)) && str(d.text));
+    const latest = instruction(s);
+    if (latest && !directives.some(d => d.text === latest)) {
+      directives.push({ text: latest, at: obj(s.lastOwnerInstruction)?.at ?? s.lastOwnerInputAt });
+    }
+    for (const d of directives) add(d.at, '지시', esc(d.text));
+    for (const d of answeredDecs(s)) {
+      const chosen = ownerAnswer(d);
+      if (chosen) add(d.answer.at, '결정', `<p>${esc(d.question)}</p><strong>${esc(chosen)}</strong>`);
+    }
+    const seq = seqOf(s);
+    for (const kind of ['change', 'done']) {
+      const change = kind === 'change';
+      arr(change ? s.changes : s.done).forEach((item, i) => {
+        if (!obj(item)) return;
+        const block = seq === null ? '' : `${kind}/${seq}/${i}`;
+        if (internal(item)) {
+          // Never interpolate tool arguments, paths, payloads or even free-form "summary" from a log.
+          logs.push(`<li${blockAttr(block)}>${esc(when(item.at, now))} · 도구 호출·상태 기록</li>`);
+          return;
+        }
+        add(item.at ?? s.lastBriefAt, change ? '변화' : '결과', '<ul class="rows">' +
+          rowHtml(change ? 'chg' : 'done', item, block, U, str(s.id), block || `${kind}/${i}`) + '</ul>');
+      });
+    }
+    if (!s.changes && !s.done) {
+      for (const b of items(s.blocks)) {
+        const block = /^(?:change|done)\/\d+\/\d+$/.test(str(b.block)) ? b.block : '';
+        if (!internal(b)) add(b.at, '결과', `<span${blockAttr(block)}>${esc(b.text)}</span>`);
+      }
+    }
+    for (const r of reportsOf(s)) add(r.at, '보고서', reportLink(s, r));
+    events.sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
+    const detailCount = logs.length || posId(s.noise?.count) || 0;
+    const entries = events.map(e => `<li><span class="cv-when">${e.label} ${esc(when(e.at, now))}</span><div>${e.body}</div></li>`);
+    return '<section class="cv-timeline"><h2>대화 기록</h2>' +
+      (entries.length ? `<ol>${entries.join('')}</ol>` : `<p>${MISSING}</p>`) +
+      `<details class="fold cv-sec cv-internal"${openAttr(U, str(s.id), 'internal', U.showInternalLogs)}>` +
+      `<summary>${ic('chevron-right', 'ic-xs chev')} 내부 작업 로그 보기 <span class="cv-n">${detailCount}</span></summary>` +
+      (logs.length ? `<ul>${logs.join('')}</ul>` : `<p>도구 호출·상태 기록 ${detailCount}건</p>`) + '</details></section>';
+  }
+  function projectIndex(hub, ctx, selected) {
+    const projects = new Map(), sessions = new Map();
+    function group(key, title) {
+      if (!projects.has(key)) projects.set(key, { key, title: str(title) || key || '미분류', rows: [] });
+      return projects.get(key);
+    }
+    function add(row, parent) {
+      const id = str(row.sessionId || row.id);
+      if (!id) return;
+      const prev = sessions.get(id);
+      const project = prev?.project || parent || group(str(row.projectKey || row.projectId || row.project), row.project);
+      if (prev) prev.session = { ...prev.session, ...row, id };
+      else {
+        const entry = { project, session: { ...row, id } };
+        sessions.set(id, entry);
+        project.rows.push(entry);
+      }
+    }
+    for (const p of items(hub.projects)) {
+      const project = group(str(p.projectKey || p.id), p.title || p.name);
+      project.summary = obj(p.summary);
+      for (const row of items(p.sessions)) add(row, project);
+    }
+    for (const row of items(ctx.model?.sessions || ctx.sessions || hub.sessions)) add(row);
+    if (selected) add(selected);
+    for (const track of items(hub.tracks)) {
+      const project = group(str(track.projectKey), track.project || track.projectName);
+      for (const row of items(track.sessions)) add({ ...row, trackKey: track.trackKey }, project);
+      const linked = project.rows.filter(row => row.session &&
+        (row.session.id === track.sessionId || (track.trackKey && row.session.trackKey === track.trackKey)));
+      if (linked.length) linked.forEach(row => { row.track = track; });
+      else project.rows.push({ project, track });
+    }
+    return { projects, sessions };
+  }
+  function badge(row) {
+    const status = row.statusKey || row.status;
+    const [key, label] = ['done', 'done_no_evidence', 'completed'].includes(status) ? ['s3', '완료']
+      : ['waiting', 'needs_decision', 'awaiting_owner', 'blocked'].includes(status) ? ['s0', '대기']
+      : ['active', 'in_progress'].includes(status) ? ['s3', '진행 중'] : ['s2', '미확인'];
+    return g.BriefDirectionUI?.statusBadge(key, label) || chip('s-' + key, label);
+  }
+  function sessionControl(action, sid, label, icon, pressed) {
+    return `<button type="button" class="dh-button" data-sh="${action}" data-sid="${esc(sid)}"` +
+      ` title="${esc(label)}" aria-label="${esc(label)}"${pressed == null ? '' : ` aria-pressed="${pressed}"`}>` +
+      (ic(icon, 'ic-sm') || esc(label)) + '</button>';
+  }
+  function switcher(index, ui) {
+    const pinned = arr(ui.pinned);
+    const tabs = [...arr(ui.tabs)].sort((a, b) => Number(pinned.includes(b)) - Number(pinned.includes(a)));
+    if (!tabs.length) return '';
+    return '<nav class="cv-switcher" aria-label="열린 대화와 고정한 대화">' + tabs.map(key => {
+      const id = own(ui.shown, key) || own(ui.groups, key)?.[0] || key;
+      const s = index.sessions.get(id)?.session;
+      const label = s ? titleOf(s) : '지금 안 보임';
+      const pin = pinned.includes(key);
+      return `<div class="cv-switch" data-tab="${esc(key)}"><button type="button" data-sh="active"` +
+        ` data-sid="${esc(key)}" aria-pressed="${key === ui.active}">${esc(label)}</button>` +
+        sessionControl('pin', key, (pin ? '고정 해제: ' : '대화 고정: ') + label, 'pin', pin) +
+        sessionControl('close', key, '탭 닫기: ' + label, 'x') + '</div>';
+    }).join('') + '</nav>';
+  }
+  function inventoryCard(entry, ui, active) {
+    const { project, session, track } = entry;
+    const row = session || track;
+    const title = titleOf(row);
+    const latest = instruction(row) || instruction(track || {}) || MISSING;
+    const projectInfo = `<span class="cv-project">${esc(project.title)}</span>${badge(row)}`;
+    const summary = `<span class="cv-last" title="${esc(latest)}">${esc(latest)}</span>`;
+    if (!session) {
+      return `<details class="cv-entry cv-record"${openAttr(ui, str(track.trackKey), 'record', false)}>` +
+        `<summary>${projectInfo}<strong>${esc(title)}</strong>${summary}</summary>` +
+        `<p>${esc(instruction(track) || str(track.summary) || MISSING)}</p></details>`;
+    }
+    const fav = arr(ui.favs).includes(session.id);
+    return '<article class="cv-entry"><div class="cv-open">' + projectInfo +
+      '<button type="button" data-sh="open" data-sid="' + esc(session.id) + '"' +
+      (session.id === active ? ' aria-current="page"' : '') + '>' + esc(title) + '</button>' + summary + '</div>' +
+      sessionControl('fav', session.id, (fav ? '즐겨찾기 해제: ' : '즐겨찾기: ') + title, 'star', fav) + '</article>';
+  }
+  function inventory(index, ui, { hub, active }) {
+    const dh = g.BriefDirectionUI;
+    const normalize = value => value.normalize('NFKC').toLowerCase().trim();
+    const query = normalize(str(ui.search));
+    const output = [];
+    for (const project of index.projects.values()) {
+      const visible = project.rows.filter(({ session, track }) => !query || normalize([project.title, session?.title,
+        session?.tabLabel, track?.title, instruction(session || {}), instruction(track || {})].join(' ')).includes(query));
+      if (!visible.length) continue;
+      output.push(`<section class="cv-group"><h${active ? 3 : 2}>${esc(project.title)} <span class="dh-meta">${visible.length}</span></h${active ? 3 : 2}>` +
+        `<div class="${active ? 'cv-list' : 'dh-grid'}">${visible.map(row => inventoryCard(row, ui, active)).join('')}</div></section>`);
+    }
+    const state = hub.degraded ? 'degraded' : hub.loading ? 'loading' : hub.status;
+    const pending = ['degraded', 'loading', 'error'].includes(state);
+    const message = pending ? (state === 'loading' ? '대화를 불러오는 중입니다.' : '대화 자료를 확인하지 못했습니다.')
+      : query ? '검색 결과가 없습니다. 검색어를 바꿔 보세요.' : '연결된 대화가 없습니다. 프로젝트를 선택해 주세요.';
+    const banner = pending || !output.length ? dh?.banner(state, message) || `<p role="status">${message}</p>` : '';
+    const pager = hub.tracks && dh ? dh.pagination({ ...hub.tracks, kind: 'tracks' }) : '';
+    return '<label class="cv-search">' + ic('search', 'ic-md') + '<input type="search" data-sh="search" id="cv-search"' +
+      ' aria-label="프로젝트·트랙·지시 검색" placeholder="프로젝트·트랙·지시 검색" value="' + esc(ui.search) + '"></label>' +
+      switcher(index, ui) + banner + output.join('') + pager;
+  }
+  function renderInventory(hubState, ui, ctx) {
+    const hub = obj(hubState) || {}, u = obj(ui) || {};
+    const offline = !u.live || hub.offline || g.location?.protocol === 'file:';
+    return '<div class="dh cv-inventory" data-cv-zone="inventory">' +
+      (g.BriefDirectionUI?.header('대화', { offline, coverage: hub.latest?.coverage }) || '<h1>대화</h1>') +
+      inventory(projectIndex(hub, ctx || {}), u, { hub }) + '</div>';
+  }
+
+  function relatedItems(hub, entry) {
+    const { project, session, track } = entry;
+    const trackKey = track?.trackKey || session.trackKey;
+    return [hub.detail, hub.inbox, hub.archive, hub.inbox?.tier1, hub.inbox?.tier2, hub.inbox?.tier3]
+      .flatMap(items).filter(row => (!row.projectKey || row.projectKey === project.key) &&
+        (row.sessionId ? row.sessionId === session.id : trackKey && row.trackKey === trackKey));
+  }
+  // Key drafts by immutable source, not the currently selected pane. postAction owns transport,
+  // authorization, request IDs and refresh. Never retry a write against a changed source.
+  const memoDrafts = new Map();
+  function composer(s, related, hub) {
+    const target = related.find(r => /^dh_[0-9a-f]{32}$/.test(r.id) && /^[0-9a-f]{64}$/.test(r.version));
+    if (!target) return '<section><h3>후속 메모</h3><p>연결된 작업 기록이 있어야 메모를 남길 수 있습니다.</p></section>';
+    const key = JSON.stringify([s.id, target.id, target.version]);
+    const draft = memoDrafts.get(key);
+    const pending = draft?.pending ? ' disabled' : '';
+    return `<section class="cv-memo" data-cv-memo="${esc(key)}" data-target-id="${esc(target.id)}"` +
+      ` data-version="${esc(target.version)}" data-revision="${esc(hub.latest?.ownerRevision ?? hub.ownerRevision)}">` +
+      `<h3>후속 메모</h3><p>${esc(str(target.title) || titleOf(s))}</p>` +
+      `<textarea aria-label="후속 메모" maxlength="500" rows="3" placeholder="이어서 확인할 내용을 적어 주세요"${pending}>${esc(draft?.text)}</textarea>` +
+      `<button type="button" class="dh-button" data-dh-action="memo_add"${pending}>메모 저장</button>` +
+      `<p role="status">${esc(draft?.message)}</p></section>`;
+  }
+  function bindConversation(doc) {
+    // The page root switches panels synchronously before the click bubbles to document.
+    // The original button still identifies the report; ignore a superseded session.
+    doc.addEventListener('click', event => {
+      const link = event.target.closest?.('button[data-cv-report]');
+      if (!link || event.defaultPrevented) return;
+      const page = doc.querySelector('.cv-center .cv-page[data-sub="rep"]');
+      if (!page || page.dataset.sid !== link.dataset.sid) return;
+      const report = Array.from(page.querySelectorAll('.rep[data-block]')).find(r => r.dataset.block === link.dataset.cvReport);
+      if (!report) return;
+      report.tabIndex = -1;
+      report.focus({ preventScroll: true });
+      report.scrollIntoView({ block: 'start' });
+    });
+    if (!/^https?:$/.test(g.location?.protocol)) return;
+    doc.addEventListener('input', event => {
+      const box = event.target.closest?.('[data-cv-memo]');
+      if (!box || event.target.tagName !== 'TEXTAREA') return;
+      const key = box.dataset.cvMemo;
+      if (memoDrafts.get(key)?.pending) return;
+      if (event.target.value) memoDrafts.set(key, { text: event.target.value });
+      else memoDrafts.delete(key);
+      box.querySelector('[role="status"]').textContent = '';
+    });
+    doc.addEventListener('click', async event => {
+      const box = event.target.closest?.('[data-dh-action="memo_add"]')?.closest('[data-cv-memo]');
+      if (!box || event.defaultPrevented) return;
+      const { cvMemo: key, targetId, version, revision } = box.dataset;
+      const client = g.BriefDirectionData;
+      if (memoDrafts.get(key)?.pending || !client || client.getState().readOnly) return;
+      const text = box.querySelector('textarea').value;
+      const draft = { text, message: '저장 중입니다.', pending: true };
+      memoDrafts.set(key, draft);
+      function sync() {
+        for (const node of doc.querySelectorAll('[data-cv-memo]')) {
+          if (node.dataset.cvMemo !== key) continue;
+          const input = node.querySelector('textarea');
+          input.disabled = node.querySelector('button').disabled = draft.pending;
+          input.value = draft.text;
+          node.querySelector('[role="status"]').textContent = draft.message;
+        }
+      }
+      if (!text.trim()) {
+        draft.message = '메모 내용을 입력해 주세요.';
+        draft.pending = false;
+        sync();
+        return;
+      }
+      sync();
+      try {
+        await client.postAction({ action: 'memo_add', targetId, text, expectedVersion: version,
+          expectedRevision: revision ? Number(revision) : undefined });
+        draft.text = '';
+        draft.message = '메모를 저장했습니다.';
+      } catch (error) {
+        draft.message = error?.code === 'STALE' ? '기록이 변경되었습니다. 내용을 확인한 뒤 다시 저장해 주세요.'
+          : '메모를 저장하지 못했습니다. 내용을 확인하고 다시 시도해 주세요.';
+      } finally {
+        draft.pending = false;
+        sync();
+      }
+    });
+  }
+  function detailPane(entry, U, hub) {
+    const { session: s, project, track } = entry;
+    const related = relatedItems(hub, entry);
+    const windows = project.rows.flatMap(row => {
+      const peer = row.session;
+      if (!peer || (!peer.tabId && !peer.paneId) || (peer.id !== s.id &&
+          (!project.key || (track && track.trackKey !== row.track?.trackKey)))) return [];
+      const label = str(peer.tabLabel) || titleOf(peer);
+      const eligible = peer.alive === true && !peer.tabClosed && !peer.closed && peer.tabLive !== false && peer.status !== 'closed';
+      const action = eligible ? focusBtn(peer, { live: U.live, focus: U.focus }) : '';
+      return [`<li><span>${esc(label)}${peer.paneId ? ' · ' + esc(peer.paneId) : ''}</span>${action}</li>`];
+    });
+    const results = reportsOf(s).map(r => reportLink(s, r));
+    const seen = new Set();
+    for (const item of related) {
+      if (!['report', 'completion', 'brief', 'plan'].includes(item.kind) || seen.has(item.id)) continue;
+      seen.add(item.id);
+      results.push(`<details class="cv-record"${openAttr(U, s.id, 'result/' + str(item.id), false)}>` +
+        `<summary>${esc(item.title)}</summary><p>${esc(str(item.summary) || MISSING)}</p></details>`);
+    }
+    const detail = windows.length ? '<ul>' + windows.join('') + '</ul>' : `<p>${MISSING}</p>`;
+    return '<aside class="cv-detail" data-cv-zone="detail"><details' +
+      openAttr(U, s.id, 'detail', !g.matchMedia?.('(max-width: 1279px)').matches) +
+      '><summary>대화 상세</summary><div class="cv-sections"><section><h3>연결된 작업창</h3>' + detail +
+      '</section><section><h3>관련 결과물</h3>' + (results.join('') || '<p>보고서 없음</p>') + '</section>' +
+      (U.live ? composer(s, related, hub) : '') + '</div></details></aside>';
+  }
+
   function render(session, ui, ctx) {
     var s = obj(session) || {};
     var u = obj(ui) || {};
+    const hybrid = u.projectBoard !== false && (u.projectBoard === true || !!ctx?.hub);
+    const hub = obj(ctx?.hub) || {};
+    if (hybrid && !str(s.id)) return renderInventory(hub, u, ctx);
     var now = toMs(obj(ctx) ? ctx.now : null);
     var version = ctx && obj(ctx.reportVersion), pin = ctx && str(ctx.focusPinId);
     var readOnly = version && (version.readOnly === true || version.rev < version.latestRev);
@@ -722,8 +1044,11 @@
       s = Object.assign({}, s, { reports: [Object.assign({ at: version.at }, version.payload)], folded: null });
     }
     var U = { live: !readOnly && u.live === true, readOnly: readOnly, versioned: !!version,
+      hybrid, showInternalLogs: u.showInternalLogs === true,
       answers: obj(u.answers) || {}, expanded: obj(u.expanded) || {}, focus: obj(u.focus), wallNow: num(u.wallNow),
       decision: ctx && typeof ctx.decision === 'function' ? ctx.decision : null, checked: ctx && typeof ctx.checked === 'function' ? ctx.checked : null };
+    if (hybrid && (u.readOnly || ctx?.readOnly || hub.readOnly || hub.offline || hub.latest?.readOnly || ctx?.model?.publicMode ||
+        ctx?.transport === 'file' || (g.location?.protocol && !/^https?:$/.test(g.location.protocol)))) U.live = false;
     var sid = str(s.id), sub = subOf(u, sid), panelId = 'cvp-' + safeId(sid);
     var counts = countsOf(s);
     var fold = ctx && obj(ctx.fold) && obj(s.folded) ? ctx.fold : null;
@@ -735,12 +1060,22 @@
       esc(windowLive) + '">지금 대화로</button></p>' : '';
     var banner = readOnly ? '<p class="ph-version" role="status">과거 리비전 r' + esc(version.rev) +
       ' 읽기 전용 <button type="button" data-act="rev-latest">최신 r' + esc(version.latestRev) + '으로 이동</button></p>' : '';
-    return '<div class="cv-page" data-sid="' + esc(sid) + '" data-sub="' + sub + '">' + prev + banner + header(s, U, now) + subTabs(s, sub, counts, panelId) +
+    const index = hybrid ? projectIndex(hub, ctx || {}, s) : null;
+    const summary = hybrid && !fold ? directionSummary(s, index.sessions.get(sid)?.project) : '';
+    const center = '<div class="cv-page" data-sid="' + esc(sid) + '" data-sub="' + sub + '">' + prev + banner + header(s, U, now) + subTabs(s, sub, counts, panelId) +
       (readOnly ? '' : '<div class="ann-tray" data-ann-tray="' + esc(sid) + '"></div>') +
+      summary +
       '<section class="cv-panel" id="' + panelId + '" role="tabpanel" data-sub="' + sub + '" aria-label="' + name + '"' +
       (pin ? ' data-pin-focus="' + esc(pin) + '"' : '') + (obj(s.folded) || pin ? ' tabindex="-1"' : '') +
       (obj(s.folded) ? ' data-fold-focus' : '') + '>' + body + '</section></div>';
+    if (!hybrid) return center;
+    const projects = '<nav class="cv-projects" aria-label="프로젝트별 대화" data-cv-zone="projects"><details' +
+      openAttr(U, sid, 'projects', !g.matchMedia?.('(max-width: 1023px)').matches) +
+      '><summary>프로젝트·트랙</summary>' + inventory(index, u, { hub, active: sid }) + '</details></nav>';
+    return '<div class="dh cv-workspace">' + projects + '<div class="cv-center" data-cv-zone="conversation">' +
+      center + '</div>' + detailPane(index.sessions.get(sid), U, hub) + '</div>';
   }
 
-  g.BriefConvo = { render: render, SUBS: SUBS, reportImage: reportImage };
+  g.BriefConvo = { render: render, renderInventory: renderInventory, SUBS: SUBS, reportImage: reportImage };
+  if (g.document?.addEventListener) bindConversation(g.document);
 })(typeof globalThis !== 'undefined' ? globalThis : this);

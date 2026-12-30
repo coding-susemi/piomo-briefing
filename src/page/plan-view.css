@@ -1,8 +1,11 @@
 /* Plan colors: green=done, teal=doing/current, gray=todo, gray dashed=stopped, red=blocked. */
-.plan-view { min-width: 0; margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
-.plan-summary-line { position: relative; display: block; min-width: 0; line-height: 19px; height: 19px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.plan-summary-line:last-child { padding-right: 88px; color: var(--muted); font-size: var(--fs-sm); }
-.plan-summary-line .plan-toggle { position: absolute; top: 1px; right: 0; margin: 0; }
+.plan-view { min-width: 0; margin-top: var(--sp-1); padding-top: var(--sp-1); border-top: 1px solid var(--b-edge); color: var(--b-ink); word-break: keep-all; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; line-height: 1.5; }
+.plan-summary-line { display: block; min-width: 0; overflow-wrap: anywhere; }
+.plan-summary-line:last-child { color: var(--b-dim); font-size: var(--fs-base); }
+.plan-summary-line .plan-toggle { margin: 0; }
+.plan-view :is(button, input, textarea), a.plan-link { min-height: var(--hit); min-width: var(--hit); max-width: 100%; }
+.plan-view :is(.copy, .plan-toggle, .ans-write) { border: 1px solid var(--b-line); border-radius: var(--r-md); }
+.plan-view :focus-visible, a.plan-link:focus-visible { outline: 2px solid var(--b-accent); outline-offset: -2px; }
 .plan-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
 .plan-head .plan-toggle { margin: 0 0 0 auto; }
 .plan-path { display: flex; align-items: baseline; gap: 5px; margin: 3px 0; color: var(--muted); }
@@ -14,13 +17,13 @@
 .plan-components .plan-box { flex: 1 1 170px; }
 .plan-component-text { display: block; margin-top: 2px; color: var(--muted); overflow-wrap: anywhere; }
 .plan-lanes { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(170px, 1fr); gap: 22px; overflow-x: auto; overflow-y: hidden; padding: 2px 1px 8px; }
-.plan-lane { position: relative; min-width: 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: var(--sp-1) 0; background: transparent; box-shadow: none; }
+.plan-lane { position: relative; min-width: 0; border: 0; border-top: 1px solid var(--b-edge); border-radius: 0; padding: var(--sp-1) 0; background: transparent; box-shadow: none; }
 .plan-lane-arrow { position: absolute; top: 6px; right: -19px; color: var(--muted); line-height: 1; }
 .plan-lane.is-current { border-top-color: var(--teal); }
 .plan-wave-head { margin: 0 0 5px; font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .plan-now { display: inline-block; padding: 0 4px; border-radius: 4px; background: var(--teal-bg); color: var(--teal); font-size: var(--fs-xs); }
 .plan-boxes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; margin: 0; padding: 0; list-style: none; }
-.plan-box { min-width: 0; padding: 4px 6px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: transparent; box-shadow: none; color: var(--gray); }
+.plan-box { min-width: 0; padding: var(--sp-1) var(--sp-2); border: 0; border-top: 1px solid var(--b-edge); border-radius: 0; background: transparent; box-shadow: none; color: var(--b-dim); }
 .plan-box.p-done { border-top-color: var(--green); background: transparent; color: var(--green); }
 .plan-box.p-doing { border-top-color: var(--teal); background: transparent; color: var(--teal); }
 .plan-box.p-stopped { border-style: dashed; border-width: 1px 0 0 0; border-color: var(--gray); background: transparent; color: var(--gray); }
@@ -31,7 +34,7 @@
 .plan-empty-wave { color: var(--muted); font-size: var(--fs-xs); }
 .plan-label { margin: 8px 0 3px; font-size: var(--fs-sm); color: var(--muted); }
 .plan-task-table, .plan-qa-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: var(--fs-sm); }
-.plan-task-table th, .plan-task-table td, .plan-qa-table th, .plan-qa-table td { padding: 4px 5px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.plan-task-table th, .plan-task-table td, .plan-qa-table th, .plan-qa-table td { padding: var(--sp-2); border-bottom: 1px solid var(--b-edge); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
 .plan-task-table th, .plan-qa-table th { color: var(--muted); font-weight: 600; }
 .plan-task-table th:nth-child(1) { width: 76px; }
 .plan-task-table th:nth-child(2) { width: 46px; }
@@ -43,7 +46,7 @@
 .plan-task.p-blocked .plan-task-state { color: var(--red); }
 .plan-mobile-arrow { display: none; }
 .plan-other-tasks[hidden], .plan-out-list[hidden] { display: none; }
-.plan-question-answer code { white-space: nowrap; }
+.plan-question-answer code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .plan-question-answer .ans-box { margin-top: 0; }
 .plan-answer-copy { display: block; margin-top: 2px; color: var(--muted); font-size: var(--fs-xs); }
 .plan-answer-copy code { font-size: var(--fs-xs); }
@@ -53,8 +56,11 @@
 .plan-out { margin-top: 5px; }
 .plan-view .plan-toggle { margin-left: 0; }
 .plan-legend { margin: 7px 0 0; color: var(--muted); font-size: var(--fs-xs); }
-.plan-link { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--accent); font-size: var(--fs-sm); text-decoration: none; }
+.plan-link { display: block; overflow-wrap: anywhere; color: var(--b-accent); font-size: var(--fs-base); text-decoration: none; }
 .plan-link:hover { text-decoration: underline; }
+.cv-workspace .plan-lanes { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: var(--sp-6); overflow: visible; }
+.cv-workspace .plan-box-label { max-width: none; min-height: 0; }
+.cv-workspace .plan-view :is(.plan-task-table, .plan-qa-table, .plan-checked, .plan-label, .plan-legend, .plan-stage-note, .plan-deps) { font-size: var(--cv-fs-s); }
 
 @media (max-width: 599px) {
   .plan-lanes { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: minmax(0, 1fr); gap: 22px; overflow-x: visible; padding-bottom: 2px; }
@@ -63,7 +69,7 @@
   .plan-head .time { margin-left: 0; }
   .plan-task-table, .plan-task-table tbody { display: block; }
   .plan-task-table thead, .plan-qa-table thead { display: none; }
-  .plan-task-table tr { display: grid; grid-template-columns: max-content max-content minmax(0, 1fr); gap: 2px 5px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+  .plan-task-table tr { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: var(--sp-1) var(--sp-2); padding: var(--sp-2) 0; border-bottom: 1px solid var(--b-edge); }
   .plan-task-table td { padding: 0; border: 0; }
   .plan-task-table .plan-state-text { display: none; }
   .plan-task-state { grid-column: 1; }
@@ -72,7 +78,7 @@
   .plan-task-done { grid-column: 1 / -1; color: var(--muted); }
   .plan-mobile-arrow { display: inline; }
   .plan-qa-table, .plan-qa-table tbody { display: block; }
-  .plan-qa-table tr { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 3px 5px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+  .plan-qa-table tr { display: grid; grid-template-columns: var(--sp-8) minmax(0, 1fr); gap: var(--sp-1) var(--sp-2); padding: var(--sp-2) 0; border-bottom: 1px solid var(--b-edge); }
   .plan-qa-table td { padding: 0; border: 0; }
   .plan-question-id { grid-column: 1; grid-row: 1; }
   .plan-question-text { grid-column: 2; grid-row: 1; }

@@ -15,6 +15,7 @@ const WALL = NOW + 30000; // wall clock for the worker rows; nothing here reads 
 const [A, B, C] = FIXTURE.sessions;
 const SUB_KEYS = ['ov', 'plan', 'wk', 'dec', 'rep'];
 const MODULES = ['src/page/icons.js', 'src/page/view.js', 'src/page/plan-view.js', 'src/page/workers-view.js', 'src/page/blocks.js', 'src/page/convo-view.js'];
+const HYBRID = ['src/page/direction-ui.js', ...MODULES];
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const pad = (n) => String(n).padStart(2, '0');
 const hhmm = (ms) => { const d = new Date(ms); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
@@ -982,5 +983,230 @@ test('hostile fixture strings stay text per surface: title, headline, report tit
       assert.deepEqual(structure(render(ctx, build(s), sub)), structure(render(ctx, neutral, sub)),
         sub + ' structure: ' + s);
     }
+  }
+});
+
+// A real session, a closed window in the same project, and a published track with no backing session.
+function workspace() {
+  const active = { ...clone(A), projectKey: 'proj', lastOwnerInstruction: '결정부터 보여 주세요', lastOwnerInputAt: NOW - 3600000 };
+  const closed = { ...clone(B), projectKey: 'proj', alive: false };
+  const item = { id: 'dh_' + 'a'.repeat(32), version: 'b'.repeat(64), sessionId: active.id, projectKey: 'proj', title: '작업 확인' };
+  const hub = {
+    latest: { ownerRevision: 7 }, inbox: { items: [item] },
+    tracks: { items: [{ projectKey: 'proj', trackKey: 'doc', status: 'completed', title: '별도 기록' }] },
+    projects: [{ projectKey: 'proj', title: '브리핑', sessions: [{ sessionId: active.id }, { sessionId: closed.id }],
+      summary: { direction: '오너가 승인한 방향', current: '대화 구현', next: '화면 확인' } }],
+  };
+  const ui = { view: 'conv', projectBoard: true, live: true, wallNow: WALL, tabs: [closed.id, active.id], pinned: [active.id], favs: [closed.id] };
+  return { active, closed, ui, context: { hub, model: { sessions: [active, closed] }, now: NOW } };
+}
+
+test('hybrid inventory groups sessions and sessionless tracks, switches pinned tabs and filters owner instructions', () => {
+  const { BriefConvo: cv } = load(HYBRID);
+  const { active, closed, ui, context } = workspace();
+  const html = cv.renderInventory(context.hub, ui, context);
+  assert.equal(html, cv.render(null, ui, context));
+  const root = parse(html);
+  assert.equal(cls(root, 'cv-page').length, 0);
+  assert.equal(cls(root, 'cv-group').length, 1);
+  assert.equal(cls(root, 'cv-entry').length, 3);
+  assert.deepEqual(cls(root, 'dh-status').map(text), ['대기', '진행 중', '완료']);
+  assert.deepEqual(attrs(root, 'data-sh', 'open').map(el => el.attrs['data-sid']), [active.id, closed.id]);
+  assert.deepEqual(attrs(root, 'data-sh', 'active').map(el => el.attrs['data-sid']), [active.id, closed.id]);
+  for (const action of ['pin', 'fav', 'close']) assert.equal(attrs(root, 'data-sh', action).length, 2);
+  assert.equal(attrs(root, 'data-sh', 'search').length, 1);
+  assert.ok(!text(root).includes(active.id));
+  const search = search => parse(cv.render(null, { ...ui, search }, context));
+  assert.deepEqual(cls(search('결정부터'), 'cv-last').map(text), [active.lastOwnerInstruction]);
+  assert.match(text(search('not found')), /검색 결과가 없습니다/);
+  assert.match(cv.renderInventory({ tracks: [] }, ui), /연결된 대화가 없습니다/);
+  assert.match(cv.renderInventory({ loading: true }, ui), /불러오는 중/);
+  assert.match(cv.renderInventory({ degraded: true }, ui), /data-dh-retry/);
+  assert.equal(cls(parse(cv.render(active, { ...ui, projectBoard: false }, context)), 'cv-workspace').length, 0);
+});
+
+test('hybrid three zones keep five panels, original plan, worker, image and decision annotation identities', () => {
+  const { BriefConvo: cv } = load(HYBRID);
+  const { active, closed, ui, context } = workspace();
+  active.reports[0].images.unshift(null);
+  const expanded = { ['plan:' + active.plan.planId]: true };
+  const page = sub => parse(cv.render(active, { ...ui, sub, expanded }, context));
+  for (const sub of SUB_KEYS) {
+    const root = page(sub);
+    assert.deepEqual(attrs(root, 'data-cv-zone').map(e => e.attrs['data-cv-zone']), ['projects', 'conversation', 'detail']);
+    assert.deepEqual(attrs(root, 'role', 'tab').map(e => e.attrs['data-sub']), SUB_KEYS);
+    assert.equal(panel(root).attrs['data-sub'], sub);
+    assert.equal(attrs(root, 'data-ann-tray', active.id).length, 1);
+    assert.ok(blocks(root).every(id => BLOCK.test(id)));
+    assert.equal(new Set(blocks(root)).size, blocks(root).length);
+  }
+  const plan = cls(page('plan'), 'plan-host')[0];
+  assert.equal(plan.tag, 'div');
+  assert.ok(attrs(plan, 'data-anchor').length);
+  block(page('wk'), 'wk/' + active.live.workers[0].id);
+  const image = block(page('rep'), 'rep/r1/img/1');
+  assert.ok(hasCls(image, 'ropt'));
+  assert.equal(attrs(image, 'data-dec', '97')[0].attrs['data-opt'], 'A');
+  const history = page('dec');
+  assert.ok(cls(history, 'fold').length && cls(history, 'cv-answers').length);
+  assert.equal(cls(history, 'cv-hist').length, 0);
+  const tasks = parse(cv.render(closed, { ...ui, sub: 'plan' }, context));
+  assert.equal(block(tasks, 'plan/todo/2').tag, 'li');
+  assert.equal(cls(tasks, 'cv-todo').length, 0);
+});
+
+test('direction is owner-confirmed, never inferred from progress, recommendations or agent replies', () => {
+  const { BriefConvo: cv } = load(HYBRID);
+  const { active, ui, context } = workspace();
+  const summary = (s, ctx) => els(cls(parse(cv.render(s, ui, ctx)), 'cv-direction')[0], n => n.tag === 'dd').map(text);
+  assert.deepEqual(summary(active, context), ['오너가 승인한 방향', '대화 구현', '화면 확인']);
+  const missing = '확인된 내용 없음';
+  const bare = { id: 'bare', decisions: [{ id: 1, answered: true, answer: { by: 'agent', text: 'agent guess' } }] };
+  assert.deepEqual(summary(bare, {}), [missing, missing, missing]);
+  assert.deepEqual(summary({ ...bare, headline: '아직 확인 중', next: '예정' }, {}), [missing, '아직 확인 중', '예정']);
+  assert.equal(summary({ ...bare, decisions: [A.decisions[0]] }, {})[0], A.decisions[0].options.A.text);
+});
+
+test('timeline orders dated events, keeps pre-filter indices and only discloses sanitized log metadata on request', () => {
+  const { BriefConvo: cv } = load(HYBRID);
+  const { active, ui, context } = workspace();
+  active.lastOwnerInputAt = NOW - 5000;
+  active.changes = [null, { type: 'tool_call', text: 'PRIVATE_ARGS' }, { at: NOW - 1000, text: '변경 완료' }];
+  active.done = [{ role: 'worker_heartbeat', text: 'PRIVATE_BEAT' }, { text: '{"jsonrpc":"PRIVATE_RPC"}' }, { text: '결과 확인', at: NOW - 4000 }];
+  active.decisions = [{ id: 4, answered: true, question: '질문', answer: { text: '내 답', at: NOW - 3000 }, receipt: {} }];
+  active.reports = [{ id: 'r', title: '최종 보고', at: NOW - 2000 }];
+  for (const open of [false, true]) {
+    const html = cv.render(active, { ...ui, expanded: { ['cv:' + active.id + ':internal']: open } }, context);
+    const timeline = cls(parse(html), 'cv-timeline')[0];
+    const logs = cls(timeline, 'cv-internal')[0];
+    assert.equal(Object.hasOwn(logs.attrs, 'open'), open);
+    assert.match(flat(logs), /내부 작업 로그 보기/);
+    assert.doesNotMatch(html, /PRIVATE_|jsonrpc/i);
+    assert.ok(text(block(timeline, 'change/12/2')).includes('변경 완료'));
+    assert.ok(text(block(timeline, 'done/12/2')).includes('결과 확인'));
+    assert.deepEqual(blocks(logs), ['change/12/1', 'done/12/0', 'done/12/1']);
+    assert.deepEqual(cls(timeline, 'cv-when').map(n => text(n).split(' ')[0]), ['지시', '결과', '결정', '보고서', '변화']);
+    assert.equal(attrs(timeline, 'data-sub', 'rep')[0].attrs['data-sid'], active.id);
+    assert.equal(attrs(timeline, 'data-sub', 'rep')[0].attrs['data-cv-report'], 'rep/r');
+  }
+});
+
+test('only live linked tabs can focus; composer targets the session source and is absent on file, read-only and stale revisions', () => {
+  const realm = load(HYBRID);
+  const { active, ui, context } = workspace();
+  realm.location = { protocol: 'https:' };
+  const draw = (u = ui, ctx = context) => parse(realm.BriefConvo.render(active, u, ctx));
+  const detail = cls(draw(), 'cv-detail')[0];
+  assert.deepEqual(attrs(detail, 'data-act', 'focus').map(e => e.attrs['data-session']), [active.id]);
+  assert.equal(cls(detail, 'cv-result').length, active.reports.length);
+  assert.equal(attrs(detail, 'data-target-id')[0].attrs['data-target-id'], context.hub.inbox.items[0].id);
+  assert.equal(attrs(detail, 'data-dh-action', 'memo_add').length, 1);
+  active.tabClosed = true;
+  assert.equal(attrs(draw(), 'data-act', 'focus').length, 0);
+  active.tabClosed = false;
+  const locked = root => {
+    assert.equal(attrs(root, 'data-act', 'focus').length, 0);
+    assert.equal(attrs(root, 'data-dh-action', 'memo_add').length, 0);
+  };
+  locked(draw({ ...ui, live: false }));
+  locked(draw({ ...ui, readOnly: true }));
+  locked(draw(ui, { ...context, hub: { ...context.hub, readOnly: true } }));
+  locked(draw(ui, { ...context, reportVersion: { rev: 1, latestRev: 2 } }));
+  const [source] = context.hub.inbox.items;
+  source.sessionId = 'other';
+  assert.equal(cls(draw(), 'cv-memo').length, 0);
+  source.sessionId = active.id;
+  realm.location.protocol = 'file:';
+  locked(draw());
+  assert.equal(attrs(draw({ ...ui, sub: 'rep' }), 'data-act', 'ans-pick').length, 0);
+});
+
+test('hybrid model strings remain text or escaped attributes, never executable markup or arbitrary URLs', () => {
+  const { BriefConvo: cv } = load(HYBRID);
+  const { active, ui, context } = workspace();
+  active.lastOwnerInstruction = active.tabLabel = active.title = active.paneId = HOSTILE;
+  context.hub.projects[0].title = context.hub.projects[0].summary.direction = HOSTILE;
+  context.hub.tracks.items[0].summary = context.hub.inbox.items[0].title = HOSTILE;
+  active.reports = [{ id: 'r', title: HOSTILE, url: 'javascript:alert(1)' }];
+  for (const session of [null, active]) {
+    const root = parse(cv.render(session, ui, context));
+    assert.ok(text(root).includes(HOSTILE));
+    assert.ok(!els(root).some(n => ['script', 'iframe', 'img'].includes(n.tag)));
+    for (const n of els(root)) {
+      assert.ok(!Object.keys(n.attrs).some(name => /^on/.test(name)));
+      if (n.attrs.href) assert.match(n.attrs.href, /^#i-[a-z-]+$/);
+    }
+  }
+});
+
+test('a pending memo belongs to the captured source, rejects duplicate sends and retains a failed draft for retry', async () => {
+  const { active, ui, context } = workspace();
+  const listeners = new EventTarget();
+  const requests = [];
+  const realm = vm.createContext({
+    location: { protocol: 'https:' },
+    document: {
+      addEventListener: listeners.addEventListener.bind(listeners),
+      querySelectorAll: () => [box],
+    },
+    BriefDirectionData: {
+      getState: () => context.hub,
+      postAction(payload) {
+        const request = Promise.withResolvers();
+        requests.push({ payload: { ...payload }, ...request });
+        return request.promise;
+      },
+    },
+  });
+  for (const file of HYBRID) vm.runInContext(read(file), realm, { filename: file });
+  const draw = () => cls(parse(realm.BriefConvo.render(active, ui, context)), 'cv-memo')[0];
+  const source = context.hub.inbox.items[0];
+  const memo = draw();
+  const input = { value: '원본에 남길 메모' }, status = {}, button = new EventTarget();
+  const box = {
+    dataset: { cvMemo: memo.attrs['data-cv-memo'], targetId: memo.attrs['data-target-id'],
+      version: memo.attrs['data-version'], revision: memo.attrs['data-revision'] },
+    querySelector: selector => ({ textarea: input, button, '[role="status"]': status })[selector],
+  };
+  button.closest = selector => selector === '[data-dh-action="memo_add"]' ? button : selector === '[data-cv-memo]' ? box : null;
+  const click = () => {
+    const event = new Event('click');
+    Object.defineProperty(event, 'target', { value: button });
+    listeners.dispatchEvent(event);
+  };
+  click();
+  click();
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0].payload, {
+    action: 'memo_add', targetId: source.id, expectedVersion: source.version, expectedRevision: 7, text: input.value,
+  });
+  assert.ok(button.disabled && input.disabled);
+  context.hub.inbox.items = [{ ...source, id: 'dh_' + 'c'.repeat(32) }];
+  assert.equal(text(els(draw(), n => n.tag === 'textarea')[0]), '');
+  requests[0].reject({ code: 'STALE' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(input.disabled, false);
+  assert.match(status.textContent, /변경/);
+  context.hub.inbox.items = [source];
+  assert.equal(text(els(draw(), n => n.tag === 'textarea')[0]), '원본에 남길 메모');
+  click();
+  requests[1].resolve({ ok: true });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(input.value, '');
+  assert.match(status.textContent, /저장했습니다/);
+});
+
+test('conversation, plan and worker styles only use token colors, control boundaries and regular-to-semibold weights', () => {
+  for (const name of ['convo', 'plan-view', 'workers-view']) {
+    const css = read(`src/page/${name}.css`);
+    assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b|\b(?:rgb|hsl)a?\s*\(/i, name);
+    for (const [, weight] of css.matchAll(/font-weight:\s*([^;}]+)/gi)) {
+      assert.match(weight.trim(), /^(?:400|500|600|var\(--fw-[\w-]+\))$/, name);
+    }
+    assert.match(css, /1px solid var\(--b-edge\)/);
+    assert.match(css, /1px solid var\(--b-line\)/);
+    assert.match(css, /min-height: var\(--hit\)/);
+    assert.match(css, /word-break: keep-all/);
+    assert.match(css, /font-variant-numeric: tabular-nums/);
   }
 });
