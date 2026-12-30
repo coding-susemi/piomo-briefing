@@ -1,6 +1,8 @@
+// allow: SIZE_OK — existing HTTP router and shared write slot; the scoped change permits no additional module.
 // Loopback-only board server: GET / (page), /data.json (view model), /events (SSE), /health, /memento/state,
 // /profiles/state (profile switcher view model + target hashes) and guarded write routes
-// POST /answer, /focus, /memento and /profiles. `node:http` only. No CORS (no Access-Control-* header,
+// POST /answer, /focus, /memento and /profiles. /direction-hub/ serves snapshot reads and a guarded action.
+// `node:http` only. No CORS (no Access-Control-* header,
 // OPTIONS stays 405), never serves data.js (a cross-site <script> could read it). Every other method/path is 405/404.
 // GET / is the only HTML route: every response carries exactly one Content-Security-Policy whose fresh nonce is also
 // on the page's combined <style>, every page script and the bootstrap script; other routes and refusals carry no CSP.
@@ -63,6 +65,24 @@ const ASSET_PREFIX = '/assets/';
 const CONVO_PREFIX = '/convo/';
 const FEEDBACK_PREFIX = '/feedback/';
 const LESSONS_PREFIX = '/lessons/';
+const DIRECTION_PREFIX = '/direction-hub/';
+const DIRECTION_ACTION = '/direction-hub/action';
+const DIRECTION_MARKS = new Set(['ack', 'unack', 'defer', 'undefer', 'bookmark', 'unbookmark']);
+const DIRECTION_KEY = /^[0-9a-f]{64}$/;
+const DIRECTION_DETAIL = /^\/direction-hub\/detail\/(dh_[0-9a-f]{32})\.json$/;
+const DIRECTION_READS = new Map([
+  ['/direction-hub/latest.json', ['getLatest', []]],
+  ['/direction-hub/inbox.json', ['queryInbox', ['key', 'page', 'limit', 'tier', 'filter']]],
+  ['/direction-hub/tracks.json', ['queryTracks', ['key', 'page', 'limit', 'projectKey']]],
+  ['/direction-hub/archive.json', ['queryArchive', ['key', 'page', 'limit', 'category', 'q', 'projectKey', 'dateRange', 'bookmarked']]],
+]);
+const DIRECTION_ENUMS = {
+  tier: ['all', '1', '2', '3'],
+  filter: ['all', 'unread', 'deferred', 'bookmarked'],
+  category: ['all', 'implementation', 'plan', 'research', 'design', 'deferred'],
+  dateRange: ['all', '7d', '30d', 'older'],
+  bookmarked: ['0', '1'],
+};
 const MEMENTO_KEY = Symbol.for('omo.memento.api.v1');
 const CONVO_SID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const FEEDBACK_JSON_RE = /^\/feedback\/([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.json$/;
@@ -109,6 +129,23 @@ const SECURE = {
   'X-Content-Type-Options': 'nosniff',
 };
 const SOCKET_DISCONNECT_CODES = new Set(['ECONNRESET', 'EPIPE']);
+
+function directionQuery(query, fields) {
+  const opts = {};
+  for (const [name, value] of new URLSearchParams(query)) {
+    if (!fields.includes(name) || Object.hasOwn(opts, name)) return null;
+    if (DIRECTION_ENUMS[name] && !DIRECTION_ENUMS[name].includes(value)) return null;
+    if (name === 'key' && !DIRECTION_KEY.test(value)) return null;
+    if (name === 'projectKey' && !/^[a-zA-Z0-9_-]{1,128}$/.test(value)) return null;
+    if (name === 'q' && [...value].length > 100) return null;
+    if (name === 'page' || name === 'limit') {
+      const n = Number(value);
+      if (!/^\d+$/.test(value) || !Number.isSafeInteger(n) || (name === 'limit' && (n < 1 || n > 50))) return null;
+      opts[name] = n;
+    } else opts[name] = name === 'bookmarked' ? value === '1' : value;
+  }
+  return opts;
+}
 
 // Exact Content-Security-Policy for the served HTML page: the fresh per-response nonce is the only script/style authority.
 // Inline style attributes stay allowed (the page's style= sites and the data: favicon), and the page connects only to itself.
@@ -245,6 +282,7 @@ export function createBoardServer(options) {
     getBoardReport,
     onBoardDecision,
     canReadProject,
+    directionHub,
     lessons,
     bodyTimeoutMs = BODY_TIMEOUT_MS,
     feedbackBodyTimeoutMs = FEEDBACK_BODY_TIMEOUT_MS,
@@ -294,6 +332,14 @@ export function createBoardServer(options) {
   }
   if (tokenBytes && typeof onOfficeTelemetry === 'function') writeHandlers.set('/telemetry/office', onOfficeTelemetry);
   if (tokenBytes && typeof onBoardDecision === 'function') writeHandlers.set('/board/decision', onBoardDecision);
+  if (tokenBytes && typeof directionHub?.onAction === 'function') {
+    writeHandlers.set(DIRECTION_ACTION, body => {
+      if (typeof canReadProject === 'function' && canReadProject(null) !== true) {
+        return { status: 403, json: { ok: false, code: 'UNAUTHORIZED' } };
+      }
+      return directionHub.onAction(body);
+    });
+  }
   if (tokenBytes && lessons) {
     writeHandlers.set('/lessons/action', Object.assign(
       (body, auth) => runLessonAction(body, auth),
@@ -567,6 +613,20 @@ export function createBoardServer(options) {
     const keys = Object.keys(b);
     return keys.length === 1 && keys[0] === 'sessionId' && typeof b.sessionId === 'string';
   }
+  // Content normalization and target authorization belong to the owner-state transaction.
+  function validDirectionAction(b) {
+    const keys = Object.keys(b);
+    if (!['action', 'requestId', 'targetId', 'expectedVersion', 'expectedRevision'].every(k => keys.includes(k))
+      || typeof b.requestId !== 'string' || !UUID.test(b.requestId)
+      || typeof b.targetId !== 'string' || !/^dh_[0-9a-f]{32}$/.test(b.targetId)
+      || typeof b.expectedVersion !== 'string' || !DIRECTION_KEY.test(b.expectedVersion)
+      || !Number.isSafeInteger(b.expectedRevision) || b.expectedRevision < 0) return false;
+    if (DIRECTION_MARKS.has(b.action)) return keys.length === 5;
+    if (keys.length !== 6) return false;
+    if (b.action === 'memo_add') return keys.includes('text') && typeof b.text === 'string';
+    return (b.action === 'memo_complete' || b.action === 'memo_remove')
+      && keys.includes('memoId') && typeof b.memoId === 'string' && UUID.test(b.memoId);
+  }
   // Shape only: the profiles store validates every change kind and target id. Values in the
   // body are never used as paths.
   function validProfiles(b) {
@@ -661,7 +721,7 @@ export function createBoardServer(options) {
     if (pathname === '/memento') return !duplicateAnswerKey(text, false) && validMemento(value) ? value : null;
     if (pathname === '/answer' || pathname === '/profiles' || pathname === '/feedback'
       || pathname === '/feedback/action' || pathname === '/projects/registry' || pathname === '/telemetry/office'
-      || pathname === '/board/decision' || pathname === '/lessons/action') {
+      || pathname === '/board/decision' || pathname === '/lessons/action' || pathname === DIRECTION_ACTION) {
       const duplicate = duplicateAnswerKey(text, pathname === '/answer');
       if (duplicate) return { [DUPLICATE_KEY]: duplicate };
     }
@@ -674,6 +734,7 @@ export function createBoardServer(options) {
       case '/projects/registry': return validProjectsRegistry(value) ? value : null;
       case '/telemetry/office': return validOfficeTelemetry(value) ? value : null;
       case '/board/decision': return validBoardDecision(value) ? value : null;
+      case DIRECTION_ACTION: return validDirectionAction(value) ? value : null;
       case '/lessons/action': return validLessonActionBody(value) ? value : null;
       default: return null;
     }
@@ -713,7 +774,7 @@ export function createBoardServer(options) {
       json(res, refusal[0], { ok: false, code: refusal[1] });
       return;
     }
-    if (pathname === '/lessons/action' && req.url.includes('?')) {
+    if ((pathname === '/lessons/action' || pathname === DIRECTION_ACTION) && req.url.includes('?')) {
       json(res, 400, { ok: false, code: 'BAD_QUERY' });
       return;
     }
@@ -771,6 +832,42 @@ export function createBoardServer(options) {
       recoverSse();
     } finally {
       if (!slotHandedToCallback) releaseWrite();
+    }
+  }
+
+  async function serveDirectionGet(res, pathname, query) {
+    const refuse = status => {
+      const code = { 400: 'BAD_QUERY', 403: 'UNAUTHORIZED', 404: 'NOT_FOUND', 409: 'STALE' }[status];
+      json(res, code ? status : 503, { ok: false, code: code ?? 'SOURCE_UNAVAILABLE' });
+    };
+    const id = DIRECTION_DETAIL.exec(pathname)?.[1];
+    const route = id ? ['getDetail', ['key']] : DIRECTION_READS.get(pathname);
+    if (!route) return refuse(404);
+    const [method, fields] = route;
+    const opts = directionQuery(query, fields);
+    if (!opts) return refuse(400);
+    try {
+      const allowed = project => typeof canReadProject !== 'function' || canReadProject(project) === true;
+      if (!allowed(null) || (opts.projectKey && !allowed(opts.projectKey))) return refuse(403);
+      if (typeof directionHub?.[method] !== 'function') return refuse(404);
+      let result;
+      // Unpinned loopback reads use the current snapshot. Never replace an explicit stale key.
+      if (opts.key === undefined) {
+        const latest = await directionHub.getLatest();
+        if (latest.status !== 200) return refuse(latest.status);
+        if (method === 'getLatest') result = latest;
+        else opts.key = latest.json.key;
+      }
+      result ??= id ? await directionHub.getDetail(id, opts) : await directionHub[method](opts);
+      if (result.status !== 200) return refuse(result.status);
+      // The controller filters before pagination; fail closed if access changed during the read.
+      if (result.json.items?.some(row => !allowed(row.projectKey))) return refuse(403);
+      json(res, 200, result.json);
+      recoverSse();
+    } catch (err) {
+      if (!(err instanceof Error)) throw err;
+      report('server:sse', new Error('Direction hub read failed'));
+      refuse(503);
     }
   }
 
@@ -961,13 +1058,14 @@ export function createBoardServer(options) {
       plain(res, 404, 'not found');
       return;
     }
-    if (pathname.startsWith(LESSONS_PREFIX)) {
+    if (pathname.startsWith(LESSONS_PREFIX) || pathname.startsWith(DIRECTION_PREFIX)) {
       const site = req.headers['sec-fetch-site'];
       if (site !== undefined && !SITE_OK.has(site)) {
         json(res, 403, { ok: false, code: 'FORBIDDEN_SITE' });
         return;
       }
-      await serveLessonGet(req, res);
+      if (pathname.startsWith(DIRECTION_PREFIX)) await serveDirectionGet(res, pathname, query);
+      else await serveLessonGet(req, res);
       return;
     }
     if (GATED_PATHS.has(pathname) || pathname.startsWith(ASSET_PREFIX) || pathname.startsWith(CONVO_PREFIX)
@@ -1229,6 +1327,13 @@ export function createBoardServer(options) {
     sendEvent('paused', { paused: true });
   }
 
+  function sendDirectionHubChanged(info) {
+    const { schema, revision, snapshotKey } = info ?? {};
+    if (schema !== 1 || !Number.isSafeInteger(revision) || revision < 0
+      || typeof snapshotKey !== 'string' || !DIRECTION_KEY.test(snapshotKey)) return;
+    sendEvent('direction_hub_changed', { schema, revision, snapshotKey });
+  }
+
   function broadcastClosing(info) {
     sendEvent('closing', info);
   }
@@ -1276,6 +1381,7 @@ export function createBoardServer(options) {
     start,
     broadcast,
     sendPaused,
+    sendDirectionHubChanged,
     broadcastClosing,
     idle,
     close,
