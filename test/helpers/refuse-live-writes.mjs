@@ -10,7 +10,7 @@ import { syncBuiltinESMExports } from 'node:module';
 
 const WIN = process.platform === 'win32';
 const realpathNative = fs.realpathSync.native;
-const LIVE_NAMES = ['.omo', '.omo-stable-500', '.omo-original', '.somo'];
+const LIVE_NAMES = ['.omo', '.omo-stable-500', '.omo-original', '.somo', '.dori'];
 
 // Forward slashes, no trailing slash, and on Windows one case.
 function slash(p) {

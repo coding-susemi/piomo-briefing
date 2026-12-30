@@ -1,0 +1,10 @@
+{
+  "key": "edge-oversized-note",
+  "title": "경계 크기 보고서 테스트 레인",
+  "cwd": "C:\\Users\\TESTUSER\\projects\\demo",
+  "model": "synthetic/model-alpha",
+  "openedAt": "2026-12-30T00:00:00.000Z",
+  "pane": "pane-09",
+  "status": "running",
+  "boundaryNote": "Windows symlinks and junctions are created dynamically inside unit tests under os.tmpdir() rather than committed to git."
+}

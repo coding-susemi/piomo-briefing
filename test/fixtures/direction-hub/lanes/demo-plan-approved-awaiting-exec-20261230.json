@@ -1,0 +1,12 @@
+{
+  "key": "demo-plan-approved-awaiting-exec-20261230",
+  "title": "결제 모듈 리팩토링 계획 승인 완료",
+  "thread": "synthetic-thread-04",
+  "cwd": "C:\\Users\\TESTUSER\\projects\\demo",
+  "model": "synthetic/model-beta",
+  "openedAt": "2026-12-30T07:50:00.000Z",
+  "closedAt": "2026-12-30T08:40:00.000Z",
+  "pane": "pane-04",
+  "status": "completed_plan_okay_awaiting_execute",
+  "planPath": "C:\\Users\\TESTUSER\\projects\\demo\\.omo\\plans\\refactor-plan.md"
+}

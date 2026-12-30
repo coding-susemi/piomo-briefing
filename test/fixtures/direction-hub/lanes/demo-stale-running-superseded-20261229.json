@@ -1,0 +1,14 @@
+{
+  "key": "demo-stale-running-superseded-20261229",
+  "title": "이전 파서 핫픽스",
+  "thread": "synthetic-thread-03",
+  "cwd": "C:\\Users\\TESTUSER\\projects\\demo",
+  "model": "synthetic/model-alpha",
+  "openedAt": "2026-12-29T12:00:00.000Z",
+  "closedAt": "2026-12-29T13:15:00.000Z",
+  "pane": "pane-03",
+  "status": "closed",
+  "receipt": {
+    "verdict": "PASS"
+  }
+}

@@ -1,0 +1,17 @@
+[
+  "안녕 <b>x</b>",
+  "결정 </script><script>globalThis.pwned=1</script>",
+  "보고서 \"><img src=x onerror=globalThis.pwned=2>",
+  "선택 </textarea><svg onload=globalThis.pwned=3>",
+  "코멘트 <!--><script>globalThis.pwned=4</script>",
+  "링크 javascript:alert(1) & data:text/html,<script>alert(1)</script>",
+  "속성 \" ' ` ${globalThis.pwned=5} & < >",
+  "줄구분\u2028라인\u2029패러그래프",
+  "제로폭\u200b숨김\u200c연결\u200d앞폭\ufeff끝",
+  "양방향\u202e거꾸로\u2066격리\u2069정상",
+  "제어문자\u0000널\r\nSet-Cookie: evil=1",
+  "__proto__",
+  "constructor",
+  "..\\..\\..\\Windows\\System32\\drivers\\etc\\hosts",
+  "C:\\Users\\TESTUSER\\projects\\demo\\..\\..\\secret.txt"
+]

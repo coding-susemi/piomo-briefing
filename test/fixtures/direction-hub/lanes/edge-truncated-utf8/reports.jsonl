@@ -1,0 +1,3 @@
+{"type":"status","key":"edge-truncated-utf8","at":"2026-12-30T00:01:00.000Z","state":"running","text":"정상 첫 번째 보고 줄"}
+{"type":"status","key":"edge-truncated-utf8","at":"2026-12-30T00:02:00.000Z","state":"running","text":"정상 두 번째 보고 줄"}
+{"type":"status","key":"edge-truncated-utf8","text":"잘린 한글 �

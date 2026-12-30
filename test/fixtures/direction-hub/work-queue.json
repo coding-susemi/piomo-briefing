@@ -1,0 +1,286 @@
+{
+  "updatedAt": "2026-12-30T00:10:00.000Z",
+  "updatedAtKst": "2026-12-30 09:10 KST",
+  "allWorkPausedByOwner": false,
+  "periodicReport30mMonitorId": "mon_TEST",
+  "periodicReport30mBashId": "bash_99",
+  "laneDoneMonitorId": "mon_TEST_DONE",
+  "laneBlockedMonitorId": "mon_TEST_BLOCKED",
+  "periodicReport30m": {
+    "enabled": true,
+    "intervalMinutes": 30,
+    "monitorId": "mon_TEST",
+    "bashId": "bash_99",
+    "lastSentAtKst": "2026-12-30 09:00 KST"
+  },
+  "activeLanes": [
+    {
+      "key": "demo-active-build-20261230",
+      "pane": "pane-01",
+      "title": "데모 방향 허브 프로토타입 구현",
+      "agent": "sisyphus",
+      "model": "synthetic/model-alpha",
+      "cwd": "C:\\Users\\TESTUSER\\projects\\demo",
+      "startedAt": "2026-12-30T00:01:00.000Z",
+      "startedAtKst": "2026-12-30 09:01 KST",
+      "monitorId": "mon_TEST",
+      "bashId": "bash_99",
+      "reportPath": "C:\\Users\\TESTUSER\\projects\\demo\\reports\\active-build.md"
+    },
+    {
+      "key": "demo-research-layout-20261230",
+      "pane": "pane-02",
+      "title": "가이드 밀도 비교 리서치",
+      "agent": "prometheus",
+      "model": "synthetic/model-beta",
+      "cwd": "C:\\Users\\TESTUSER\\projects\\demo-ui",
+      "startedAt": "2026-12-30T00:03:00.000Z",
+      "startedAtKst": "2026-12-30 09:03 KST"
+    }
+  ],
+  "queue": [
+    {
+      "order": 101,
+      "key": "demo-stale-running-superseded-20261229",
+      "pane": "pane-03",
+      "status": "running",
+      "title": "이전 파서 핫픽스",
+      "notes": "queue에 running이 남아 있으나 completedLanes에 완료 기록 존재",
+      "startedAtKst": "2026-12-29 21:00 KST"
+    },
+    {
+      "order": 102,
+      "key": "demo-plan-approved-awaiting-exec-20261230",
+      "pane": "pane-04",
+      "status": "completed_plan_okay_awaiting_execute",
+      "title": "결제 모듈 리팩토링 계획 승인 완료",
+      "notes": "PLAN OKAY 승인 완료, 실행 레인 착수 대기 중",
+      "planPath": "C:\\Users\\TESTUSER\\projects\\demo\\.omo\\plans\\refactor-plan.md",
+      "closedAtKst": "2026-12-30 08:40 KST"
+    },
+    {
+      "order": 103,
+      "key": "demo-active-build-20261230",
+      "pane": "pane-01",
+      "status": "running",
+      "title": "데모 방향 허브 프로토타입 구현",
+      "notes": "activeLanes와 일치하는 실행 중 작업",
+      "startedAtKst": "2026-12-30 09:01 KST"
+    },
+    {
+      "order": 104,
+      "key": "demo-ui-tokens-20261229",
+      "pane": "pane-05",
+      "status": "completed_and_pushed",
+      "title": "디자인 토큰 정리",
+      "notes": "테스트 통과 및 정리 완료",
+      "closedAtKst": "2026-12-29 18:20 KST"
+    }
+  ],
+  "completedLanes": [
+    {
+      "key": "demo-stale-running-superseded-20261229",
+      "pane": "pane-03",
+      "title": "이전 파서 핫픽스",
+      "agent": "sisyphus",
+      "model": "synthetic/model-alpha",
+      "verdict": "PASS",
+      "closedAt": "2026-12-29T13:15:00.000Z",
+      "completedAtKst": "2026-12-29 22:15 KST",
+      "summary": "파서 경계 테스트 통과 및 레인 종료 완료"
+    },
+    {
+      "key": "demo-ui-tokens-20261229",
+      "pane": "pane-05",
+      "title": "디자인 토큰 정리",
+      "agent": "sisyphus",
+      "model": "synthetic/model-beta",
+      "verdict": "PASS",
+      "closedAt": "2026-12-29T09:20:00.000Z",
+      "completedAtKst": "2026-12-29 18:20 KST"
+    }
+  ],
+  "recentCompleted": [
+    {
+      "key": "demo-stale-running-superseded-20261229",
+      "pane": "pane-03",
+      "title": "이전 파서 핫픽스",
+      "agent": "sisyphus",
+      "model": "synthetic/model-alpha",
+      "completedAt": "2026-12-29T13:15:00.000Z",
+      "summary": "파서 예외 처리 및 회귀 테스트 추가 완료"
+    },
+    {
+      "id": "rc-demo-002",
+      "order": 104,
+      "pane": "pane-05",
+      "name": "데모 모바일 빌드",
+      "project": "demo-mobile",
+      "agent": "sisyphus",
+      "model": "synthetic/model-alpha",
+      "status": "completed_installed_on_device",
+      "completedAtKst": "2026-12-29 19:00 KST",
+      "closedAtKst": "2026-12-29 19:05 KST",
+      "commit": "abc1234",
+      "pushed": false,
+      "apkPath": "C:\\Users\\TESTUSER\\projects\\demo\\build\\demo-debug.apk",
+      "apkSha256": "0000000000000000000000000000000000000000000000000000000000000001"
+    }
+  ],
+  "completedRecent": [
+    {
+      "key": "demo-fast-fix-20261230",
+      "pane": "pane-06",
+      "closedAt": "2026-12-30T00:05:00.000Z",
+      "commit": "def5678",
+      "branch": "work/demo-fast-fix"
+    }
+  ],
+  "deferredMemos": [
+    {
+      "key": "memo-perf-cache",
+      "recordedAtKst": "2026-12-29 14:30 KST",
+      "ownerMsgId": "msg_demo_001",
+      "targetRepo": "demo",
+      "targetArea": "cache",
+      "summary": "캐시 TTL 자동 조정은 1단계 안정화 이후 검토",
+      "memoryNote": "C:\\Users\\TESTUSER\\projects\\demo\\docs\\memo-cache.md",
+      "status": "deferred"
+    },
+    {
+      "id": "memo-release-checklist",
+      "recordedAtKst": "2026-12-29 16:45 KST",
+      "ownerMsgId": "msg_demo_002",
+      "repo": "demo-mobile",
+      "memoPath": "C:\\Users\\TESTUSER\\projects\\demo\\docs\\release-memo.md",
+      "trigger": "after_v1_cutover",
+      "items": [
+        "스플래시 해상도 재확인",
+        "오프라인 배너 문구 점검",
+        "알림 권한 거부 재진입 확인"
+      ]
+    },
+    {
+      "recordedAtKst": "2026-12-30 08:15 KST",
+      "targetRepo": "demo",
+      "summary": "ID가 누락된 보류 메모(안정적 fallback 키 검증용)",
+      "status": "deferred"
+    }
+  ],
+  "pendingActions": [
+    {
+      "id": "act-demo-01",
+      "laneKey": "demo-plan-approved-awaiting-exec-20261230",
+      "title": "리팩토링 실행 레인 시작 확인",
+      "priority": "high",
+      "requestedAtKst": "2026-12-30 08:45 KST",
+      "summary": "PLAN OKAY 완료 후 실행 착수 여부 확인"
+    },
+    {
+      "id": "act-demo-02",
+      "laneKey": "demo-active-build-20261230",
+      "title": "모바일 360px 폰트 배율 레이아웃 확인",
+      "priority": "normal",
+      "requestedAtKst": "2026-12-30 09:05 KST",
+      "summary": "1.3x 배율에서 탭 줄바꿈 및 겹침 없음 확인"
+    }
+  ],
+  "pendingAfterRestart": [
+    {
+      "source": "demo-restart-handoff",
+      "task": "재시작 후 대시보드 스모크 테스트 재실행",
+      "status": "pending",
+      "pane": "pane-07",
+      "laneId": "demo-restart-smoke-20261230",
+      "startedAtKst": "2026-12-30 08:50 KST",
+      "cwd": "C:\\Users\\TESTUSER\\projects\\demo",
+      "bashId": "bash_99"
+    }
+  ],
+  "savedRoadmaps": [
+    {
+      "key": "roadmap-demo-q1",
+      "title": "데모 허브 Q1 통합 로드맵",
+      "path": "C:\\Users\\TESTUSER\\projects\\demo\\docs\\roadmap-q1.md",
+      "sourceUrl": "https://example.invalid/roadmaps/q1",
+      "createdAtKst": "2026-12-28 11:00 KST",
+      "ownerRequestMsgId": "msg_demo_003",
+      "status": "active"
+    }
+  ],
+  "orderedRoadmap": {
+    "updatedAt": "2026-12-30T00:00:00.000Z",
+    "steps": [
+      {
+        "step": 1,
+        "name": "기준선 고정 및 가드 검증",
+        "lanes": [
+          "demo-active-build-20261230"
+        ],
+        "rule": "sequential"
+      },
+      {
+        "step": 2,
+        "name": "UI 허브 전환 및 모바일 QA",
+        "lanes": [
+          "demo-plan-approved-awaiting-exec-20261230"
+        ],
+        "items": [
+          "상단 요약 카드",
+          "레인 상세 드로어"
+        ]
+      }
+    ]
+  },
+  "ownerDecisions": {
+    "demoHubLayout": {
+      "decidedAtKst": "2026-12-29 20:00 KST",
+      "sourceMsgId": "msg_demo_010",
+      "choice": "single-hub-focus",
+      "summary": "방향 허브에서 진행 중·대기·완료 레인을 한 화면에 우선 배치",
+      "status": "approved"
+    },
+    "demoPlanAutoExec": {
+      "approvedAtKst": "2026-12-30 08:30 KST",
+      "ownerMsgId": "msg_demo_011",
+      "decision": "wait-owner-go",
+      "status": "completed_plan_okay_awaiting_execute",
+      "autoExecuteAfterPlanOkay": false
+    }
+  },
+  "ownerNotes": {
+    "demoDevicePolicy": {
+      "updatedAt": "2026-12-29T12:00:00.000Z",
+      "sourceMsgIds": [
+        "msg_demo_020"
+      ],
+      "note": "단말 설치 확인은 합성 테스트 시리얼과 체크섬으로 검증",
+      "orderedFollowups": [
+        "설치 직후 크래시 0건 확인",
+        "권한 프롬프트 정상 동작 확인"
+      ]
+    },
+    "demoCopyRule": {
+      "updatedAt": "2026-12-30T00:05:00.000Z",
+      "sourceMsgId": "msg_demo_021",
+      "note": "내부 모니터 ID(mon_TEST)와 배시 ID(bash_99)는 기본 보기에서 노출하지 않음"
+    }
+  },
+  "s25Installs": [
+    {
+      "app": "demo-app",
+      "package": "com.example.demo",
+      "device": "TEST_DEVICE_S25",
+      "serial": "SERIAL_TEST_0001",
+      "commit": "abc1234",
+      "apkSha256": "0000000000000000000000000000000000000000000000000000000000000001",
+      "apkSha256Short": "00000001",
+      "preflightOk": true,
+      "firstInstallTimePreserved": true,
+      "installedAt": "2026-12-29T10:00:00.000Z",
+      "installedAtKst": "2026-12-29 19:00 KST",
+      "crashCount": 0,
+      "note": "합성 테스트 단말 설치 완료"
+    }
+  ]
+}

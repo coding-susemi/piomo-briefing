@@ -1,0 +1,21 @@
+{
+  "key": "demo-active-build-20261230",
+  "title": "데모 방향 허브 프로토타입 구현",
+  "thread": "synthetic-thread-01",
+  "cwd": "C:\\Users\\TESTUSER\\projects\\demo",
+  "model": "synthetic/model-alpha",
+  "openedAt": "2026-12-30T00:01:00.000Z",
+  "pane": "pane-01",
+  "status": "running",
+  "history": [
+    {
+      "at": "2026-12-30T00:01:00.000Z",
+      "event": "opened"
+    },
+    {
+      "at": "2026-12-30T00:09:45.000Z",
+      "event": "progress",
+      "note": "단위 테스트 통과"
+    }
+  ]
+}

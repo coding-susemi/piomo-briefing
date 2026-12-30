@@ -1,0 +1,4 @@
+{"type":"status","key":"demo-active-build-20261230","at":"2026-12-30T00:01:30.000Z","state":"running","text":"작업 브랜치 준비 완료"}
+{"type":"status","key":"demo-active-build-20261230","at":"2026-12-30T00:04:00.000Z","state":"running","text":"방향 허브 카드 데이터 로더 연결"}
+{"type":"status","key":"demo-active-build-20261230","at":"2026-12-30T00:07:30.000Z","state":"running","text":"모바일 360px 1.3x 배율 체크 진행 중 (mon_TEST, bash_99)"}
+{"type":"status","key":"demo-active-build-20261230","at":"2026-12-30T00:09:45.000Z","state":"running","text":"최신 테일 보고: 단위 테스트 12/12 통과, UI 스냅샷 대기"}

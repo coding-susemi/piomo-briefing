@@ -1,0 +1,3 @@
+{"type":"status","key":"demo-stale-running-superseded-20261229","at":"2026-12-29T12:10:00.000Z","state":"running","text":"파서 버그 재현 완료"}
+{"type":"status","key":"demo-stale-running-superseded-20261229","at":"2026-12-29T12:55:00.000Z","state":"running","text":"회귀 테스트 추가 및 통과"}
+{"type":"status","key":"demo-stale-running-superseded-20261229","at":"2026-12-29T13:15:00.000Z","state":"done","text":"레인 종료 완료 (PASS)"}
