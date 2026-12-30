@@ -1,6 +1,8 @@
+// allow: SIZE_OK — the assigned single reader owns both adapters and their shared privacy boundary.
+import { createHash } from 'node:crypto';
 import nodeFs from 'node:fs';
 import { homedir } from 'node:os';
-import { join, relative } from 'node:path';
+import { join, posix, relative, win32 } from 'node:path';
 import { redactText } from './redact-patterns.mjs';
 
 const freeze = Object.freeze;
@@ -198,16 +200,33 @@ const groups = `activeLanes completedLanes recentCompleted completedRecent defer
   pendingAfterRestart savedRoadmaps orderedRoadmap ownerDecisions ownerNotes queue`.split(/\s+/);
 const numeric = new Set(`order step count seq total revision port at openedAt startedAt closedAt updatedAt completedAt
   requestedAt recordedAt createdAt decidedAt approvedAt`.split(/\s+/));
-const fields = new Set(`key id title name pane agent model status summary notes note text task state event type project
-  repo targetRepo targetArea priority trigger source laneId laneKey rule choice decision autoExecuteAfterPlanOkay commit branch pushed verdict`.split(/\s+/));
+const flags = new Set(['resolved', 'nextActionResolved', 'followUpResolved', 'requiresOwner', 'ownerIntervention']);
+const lists = new Set(['items', 'lanes', 'orderedFollowups']);
+const fields = new Set([...flags, ...lists, ...numeric, ...Array.from(numeric).filter(key => key.endsWith('At')).map(key => `${key}Kst`),
+  ...`key id title name pane agent model status summary notes note text task state event type project
+  nextAction followUp projectId projectKey cwd repo targetRepo targetArea priority trigger source laneId laneKey rule
+  choice decision autoExecuteAfterPlanOkay commit branch pushed verdict`.split(/\s+/)]);
+const actionFields = new Set('title name task summary text note key status state'.split(' '));
+const deviceFields = new Set(`title app status state laneKey laneId project projectId projectKey targetRepo targetArea repo
+  at atKst requestedAt requestedAtKst createdAt createdAtKst updatedAt updatedAtKst`.split(/\s+/));
+const pendingDevice = new Set(`pending awaiting_owner waiting_for_owner awaiting_owner_confirmation awaiting_owner_approval
+  needs_owner owner_required pending_owner pending_device_test pending_install awaiting_device_test`.split(/\s+/));
 
 const normalize = value => value.normalize('NFKC').replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '');
 const textLike = value => typeof value === 'string' || Number.isFinite(value);
-export function sanitizeHubText(raw, denySet = new Set()) {
+const foldToken = token => normalize(String(token)).toLowerCase();
+function denied(value, tokens) {
+  const folded = value.toLowerCase();
+  for (const token of tokens) if (token && folded.includes(token)) return true;
+  return false;
+}
+function sanitize(raw, tokens) {
   const value = normalize(raw).replaceAll(homedir(), '~').replace(/(?:[a-z]:[\\/]users|\/users|\/home)[\\/][^\\/\r\n]+[\\/]/gi, '~/');
-  if (/(?:mon|bash)_[\w-]+|[a-z]:users/i.test(value)) return '[REDACTED]';
-  for (const token of denySet) if (token !== '' && value.includes(token)) return '[REDACTED]';
+  if (/(?:mon|bash)_[\w-]+|[a-z]:users/i.test(value) || denied(value, tokens)) return '[REDACTED]';
   return redactText(value);
+}
+export function sanitizeHubText(raw, denySet = []) {
+  return sanitize(raw, Array.from(denySet, foldToken));
 }
 
 function secrets(queue, lanes) {
@@ -216,26 +235,45 @@ function secrets(queue, lanes) {
   for (const record of pending) {
     for (const [key, value] of Object.entries(record)) {
       if (value && typeof value === 'object') pending.push(value);
-      else if (textLike(value) && /(?:serial|monitorId|bashId|sha256\w*|hash|digest|checksum)$/i.test(key)) deny.add(normalize(String(value)));
-      else if (/apk|install/i.test(key)) for (const hex of String(value).match(/[a-f0-9]{8,}/gi) ?? []) deny.add(hex);
+      else if (textLike(value) && /(?:serial|monitorId|bashId|sha256\w*|hash|digest|checksum)$/i.test(key)) deny.add(foldToken(value));
+      else if (/apk|install/i.test(key)) for (const hex of foldToken(value).match(/[a-f0-9]{8,}/g) ?? []) deny.add(hex);
     }
   }
   return deny;
 }
 
+// The model needs an absolute cwd, but the source snapshot must not contain path components.
+function privateCwd(value) {
+  const path = value.trim().normalize('NFC').replaceAll('\\', '/');
+  if (!/^(?:[a-z]:\/|\/)/i.test(path) || /[\0-\x1f]/.test(path)) return;
+  const windows = /^(?:[a-z]:\/|\/\/[^/]+\/[^/]+)/i.test(path);
+  const canonical = windows ? win32.normalize(path).toLowerCase() : posix.normalize(path);
+  return '/cwd/' + createHash('sha256').update(canonical.replace(/[\\/]$/, '')).digest('base64url');
+}
+
+function hasLaneIdentifier(row) {
+  const key = row.key || row.laneKey || row.id || row.laneId;
+  return typeof key === 'string' && key.trim() !== '' && key.trim() !== '[REDACTED]';
+}
+
 function snapshot(source, parts, coverage) {
   const deny = secrets(source, parts);
-  const clean = text => sanitizeHubText(text, deny);
-  function project(record) {
+  const clean = text => sanitize(text, deny);
+  function project(record, allowed = fields) {
     const row = {};
     for (const [key, value] of Object.entries(record)) {
-      if (fields.has(key) || numeric.has(key.replace(/AtKst$/, 'At'))) {
-        if (numeric.has(key) && Number.isFinite(value)) row[key] = deny.has(String(value)) ? '[REDACTED]' : value;
-        else if (textLike(value)) row[key] = clean(String(value));
-        else if (typeof value === 'boolean') row[key] = value;
-      } else if (['items', 'lanes', 'orderedFollowups'].includes(key) && Array.isArray(value)) {
-        row[key] = freeze(value.filter(item => typeof item === 'string').map(clean));
-      }
+      if (!allowed.has(key)) continue;
+      if (key === 'cwd') {
+        const cwd = typeof value === 'string' && privateCwd(value);
+        if (cwd) row.cwd = cwd;
+      } else if (flags.has(key)) {
+        if (typeof value === 'boolean') row[key] = value;
+      } else if (lists.has(key)) {
+        if (Array.isArray(value)) row[key] = freeze(value.filter(item => typeof item === 'string').map(clean));
+      } else if (numeric.has(key) && Number.isFinite(value)) row[key] = denied(String(value), deny) ? '[REDACTED]' : value;
+      else if (textLike(value)) row[key] = clean(String(value));
+      else if ((key === 'nextAction' || key === 'followUp') && object(value)) row[key] = project(value, actionFields);
+      else if (allowed === fields && typeof value === 'boolean') row[key] = value;
     }
     return freeze(row);
   }
@@ -246,13 +284,29 @@ function snapshot(source, parts, coverage) {
     if (['ownerDecisions', 'ownerNotes'].includes(group) && object(rows)) {
       rows = Object.entries(rows).map(([key, item]) => object(item) ? { ...item, key } : item);
     }
-    if (!Array.isArray(rows) || rows.some(item => !object(item))) coverage.queue = 'partial';
-    queue[group] = freeze(Array.isArray(rows) ? rows.filter(object).map(project) : []);
+    const valid = Array.isArray(rows) && rows.every(object);
+    if (!valid) coverage.queue = 'partial';
+    const projected = Array.isArray(rows) ? rows.filter(object).map(row => project(row)) : [];
+    // Only an explicit list of identifiable lanes can attest to active coverage.
+    if (group === 'activeLanes' && (!valid || source[group] == null || !projected.every(hasLaneIdentifier))) queue[group] = null;
+    else queue[group] = freeze(projected);
   }
+  const installs = Array.isArray(source.s25Installs) ? source.s25Installs : [];
+  const requests = [];
+  for (const row of installs) {
+    if (!object(row) || row.installedAt != null || row.installedAtKst != null ||
+      row.requiresOwner === false || row.ownerIntervention === false) continue;
+    const state = row.status || row.state;
+    if (typeof state === 'string' && pendingDevice.has(state.trim().toLowerCase())) requests.push(project(row, deviceFields));
+    else if (!state && (row.requiresOwner === true || row.ownerIntervention === true)) {
+      requests.push(project({ ...row, status: 'pending_owner' }, deviceFields));
+    }
+  }
+  queue.s25Installs = freeze(requests);
   const lanes = new Map();
   for (const [key, { data, report = '', reports = [] }] of parts) {
     if (clean(key) !== key) { coverage.lanes = 'partial'; continue; }
-    lanes.set(key, freeze({ ...project(data ?? {}), key, report: clean(report), reports: freeze(reports.map(project)) }));
+    lanes.set(key, freeze({ ...project(data ?? {}), key, report: clean(report), reports: freeze(reports.map(row => project(row))) }));
   }
   const reject = () => { throw new TypeError('read-only lanes'); };
   for (const method of ['set', 'delete', 'clear']) Object.defineProperty(lanes, method, { value: reject });

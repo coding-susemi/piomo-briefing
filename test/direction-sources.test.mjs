@@ -1,8 +1,10 @@
+// allow: SIZE_OK — the assigned reader suite exercises both adapters against the same fixtures.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { buildDirectionModel } from '../src/direction-model.mjs';
 import { createSourceCache, readDirectionSources, readDirectionSourcesSync, sanitizeHubText } from '../src/direction-sources.mjs';
 
 const fixture = join(import.meta.dirname, 'fixtures', 'direction-hub');
@@ -30,12 +32,93 @@ test('sanitization checks the full field and normalized home paths', () => {
 for (const read of [readDirectionSources, readDirectionSourcesSync]) {
   const prefix = read.name;
 
+  for (const activeLanes of [undefined, null, {}, [null], [{}], [{ key: '' }], [{ id: 'ok' }, { laneKey: ' ' }], [{ key: 'mon_private' }], []]) {
+    test(`${prefix}: active coverage requires an explicit valid list (input: ${JSON.stringify(activeLanes)})`, async t => {
+      const doriStateDir = sandbox(t);
+      writeQueue(doriStateDir, { activeLanes });
+      const sources = await read({ doriStateDir });
+      const empty = Array.isArray(activeLanes) && activeLanes.length === 0;
+      assert.equal(buildDirectionModel({ sources, now: 100 }).coverage.active, empty ? 'ok' : 'unknown');
+      assert.deepEqual(sources.queue.activeLanes, empty ? [] : null);
+    });
+  }
+
+  test(`${prefix}: model lane identifier aliases all establish active coverage`, async t => {
+    const doriStateDir = sandbox(t);
+    writeQueue(doriStateDir, { activeLanes: [{ key: 'a' }, { laneKey: 'b' }, { id: 'c' }, { laneId: 'd' }] });
+    const sources = await read({ doriStateDir });
+    const model = buildDirectionModel({ sources, now: 100 });
+    assert.equal(model.coverage.active, 'ok');
+    assert.deepEqual(model.tracks.map(row => row.laneKey).sort(), ['a', 'b', 'c', 'd']);
+  });
+
+  test(`${prefix}: case-folded private echoes never reach the source or device inbox`, async t => {
+    const doriStateDir = sandbox(t);
+    writeQueue(doriStateDir, {
+      s25Installs: [{ status: 'pending', apkSha256Short: 'feedcafe', title: 'QA FEEDCAFE' }],
+      serial: 'ＭiXeD-42', monitorId: 'Runner-XYZ', digest: '1E+21',
+      queue: [{ nextAction: 'mixed-42', followUp: 'RUNNER-xyz', count: 1e21 }],
+    });
+    const sources = await read({ doriStateDir });
+    const { inbox } = buildDirectionModel({ sources, now: 100 });
+    assert.deepEqual([sources.queue.s25Installs[0].title, inbox.tier1[0].title], ['[REDACTED]', '[REDACTED]']);
+    assert.deepEqual(sources.queue.queue, [{ nextAction: '[REDACTED]', followUp: '[REDACTED]', count: '[REDACTED]' }]);
+  });
+
+  test(`${prefix}: completed queue and lane actions reach Tier 2 under a shared private project`, async t => {
+    const doriStateDir = sandbox(t);
+    writeQueue(doriStateDir, { completedLanes: [
+      { key: 'build', cwd: 'C:\\Users\\TESTUSER\\projects\\demo', nextAction: 'QA' },
+      { key: 'elsewhere', cwd: 'D:/projects/demo', followUp: 'old', followUpResolved: true },
+    ] });
+    fs.writeFileSync(join(doriStateDir, 'lanes', 'review.json'), JSON.stringify({
+      cwd: 'c:/users/testuser/projects/./demo/', status: 'done', followUp: 'release',
+    }));
+    const sources = await read({ doriStateDir });
+    const { coverage, tracks, inbox } = buildDirectionModel({ sources, now: 100 });
+    assert.equal(coverage.active, 'unknown');
+    assert.deepEqual(inbox.tier2.map(row => row.title).sort(), ['QA', 'release']);
+    const projects = Object.fromEntries(tracks.map(row => [row.laneKey, row.projectKey]));
+    assert.match(projects.build, /^cwd_/);
+    assert.equal(projects.build, projects.review);
+    assert.notEqual(projects.build, projects.elsewhere);
+    assert.doesNotMatch(serialize(sources), /testuser/i);
+  });
+
+  test(`${prefix}: only pending S25 requests expose safe metadata and reach Tier 1`, async t => {
+    const doriStateDir = sandbox(t);
+    const pending = { app: 'Demo', status: 'pending_device_test', targetRepo: 'demo', requestedAt: 90 };
+    writeQueue(doriStateDir, { s25Installs: [
+      { ...pending, serial: 'SERIAL_TEST_0001', apkSha256Short: 'feedcafe', device: 'private', note: 'private' },
+      { title: 'finished', status: 'installed' }, { title: 'stale', status: 'pending', installedAt: 80 },
+      { title: 'stale KST', status: 'pending_install', installedAtKst: '2026-12-30 09:00 KST' },
+    ], queue: [{ cwd: '/home/me/SERIAL_TEST_0001', nextAction: 'ok '.repeat(1000) + 'feedcafe', followUp: 'SERIAL_TEST_0001' }] });
+    const sources = await read({ doriStateDir });
+    assert.deepEqual(sources.queue.s25Installs, [pending]);
+    assert.deepEqual(buildDirectionModel({ sources, now: 100 }).inbox.tier1.map(r => [r.kind, r.title, r.at]), [['device', 'Demo', 90]]);
+    assert.equal(sources.queue.queue[0].nextAction, '[REDACTED]');
+    assert.equal(sources.queue.queue[0].followUp, '[REDACTED]');
+    assert.doesNotMatch(serialize(sources), /SERIAL_TEST_0001|feedcafe|private/);
+  });
+
+  test(`${prefix}: explicit device owner requests survive malformed and automated siblings`, async t => {
+    const doriStateDir = sandbox(t);
+    writeQueue(doriStateDir, { s25Installs: [
+      { title: 'bad', status: { toString: null } }, { title: 'auto', status: 'pending', requiresOwner: false },
+      { title: 'Review', requiresOwner: true }, { title: 'old', requiresOwner: true, status: 'installed' },
+    ] });
+    const sources = await read({ doriStateDir });
+    assert.deepEqual(buildDirectionModel({ sources, now: 100 }).inbox.tier1.map(r => r.title), ['Review']);
+  });
+
   test(`${prefix}: disabled Dori never touches fs`, async () => {
     for (const doriStateDir of [null, undefined, '']) {
       const result = await read({ doriStateDir, fs: new Proxy({}, { get: () => assert.fail('unexpected fs access') }) });
       assert.deepEqual(result.coverage, { queue: 'missing', lanes: 'missing' });
       assert.equal(result.lanes.size, 0);
-      assert.deepEqual(Object.values(result.queue), Array.from({ length: 12 }, () => []));
+      const { activeLanes, ...groups } = result.queue;
+      assert.equal(activeLanes, null);
+      assert.deepEqual(Object.values(groups), Array.from({ length: 12 }, () => []));
     }
   });
 
@@ -45,7 +128,7 @@ for (const read of [readDirectionSources, readDirectionSourcesSync]) {
     assert.deepEqual(Object.fromEntries(Object.entries(queue).map(([name, rows]) => [name, rows.length])), {
       activeLanes: 2, completedLanes: 2, recentCompleted: 2, completedRecent: 1, deferredMemos: 3,
       pendingActions: 2, pendingAfterRestart: 1, savedRoadmaps: 1, orderedRoadmap: 2,
-      ownerDecisions: 2, ownerNotes: 2, queue: 4,
+      ownerDecisions: 2, ownerNotes: 2, queue: 4, s25Installs: 0,
     });
     assert.equal(queue.ownerDecisions[1].autoExecuteAfterPlanOkay, false);
     assert.deepEqual(queue.orderedRoadmap[0].lanes, ['demo-active-build-20261230']);
@@ -96,12 +179,13 @@ for (const read of [readDirectionSources, readDirectionSourcesSync]) {
       const value = Number(serial);
       writeQueue(doriStateDir, {
         s25Installs: [{ serial }],
-        activeLanes: [{ title: value, summary: String(serial) }, { key: value, summary: value, count: value }],
+        activeLanes: [{ key: 'live', title: value, summary: String(serial) }],
+        queue: [{ key: value, summary: value, count: value, nextAction: value, followUp: value }],
       });
       const { queue } = await read({ doriStateDir });
-      assert.deepEqual(queue.activeLanes, [
-        { title: '[REDACTED]', summary: '[REDACTED]' },
-        { key: '[REDACTED]', summary: '[REDACTED]', count: '[REDACTED]' },
+      assert.deepEqual(queue.activeLanes, [{ key: 'live', title: '[REDACTED]', summary: '[REDACTED]' }]);
+      assert.deepEqual(queue.queue, [
+        { key: '[REDACTED]', summary: '[REDACTED]', count: '[REDACTED]', nextAction: '[REDACTED]', followUp: '[REDACTED]' },
       ]);
     });
   }
