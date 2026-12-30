@@ -20,7 +20,6 @@ code { font-family: var(--mono); font-size: var(--fs-sm); }
 .sumline { margin: 0; font-weight: var(--fw-semibold); font-size: var(--fs-md); line-height: 18px; }
 .sumline > span { white-space: nowrap; }
 .note { margin: 0; color: var(--muted); font-size: var(--fs-sm); line-height: 16px; }
-.mc-h1 { margin: 0; padding: var(--sp-1) var(--sp-4) 0; font-size: var(--fs-lg); line-height: 20px; }
 /* the new fold explanation is body copy the owner must read: 14px desktop, 17px phone from the token ladder */
 .cv-fold-note { font-size: var(--fs-base); }
 .cv-fold-counts { font-size: var(--fs-base); }

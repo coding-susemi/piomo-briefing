@@ -199,7 +199,7 @@
 .ph.sheet .fb { --fb-hit: var(--hit); }
 .ph.sheet .fb .fb-pin span { background: var(--mark); color: var(--markInk); border-color: var(--markInk); }
 .ph [data-hub-feedback], .ph [data-hub-backlinks]:not(:empty) { display: grid; gap: var(--sp-5); margin-bottom: var(--sp-5); }
-.ph [data-hub-feedback] .fb, .ph .lesson-inbox { padding: 0; background: var(--b-card); }
+.ph [data-hub-feedback] .fb { padding: 0; background: var(--b-card); }
 .ph [data-feedback-view] { padding-top: var(--sp-5); border-top: 1px solid var(--b-edge); }
 @media (max-width: 899px) {
   .ph { grid-template-columns: minmax(0, 1fr); padding: var(--sp-4); gap: var(--sp-4); }
