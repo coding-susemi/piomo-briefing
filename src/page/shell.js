@@ -887,14 +887,22 @@
   function projectLinks(model, st) {
     var rows = g.BriefView?.projectRows(model, st) || [];
     var icons = ['message-square', 'target', 'layout-grid', 'refresh-cw'];
+    var totals = map(), seen = map();
+    rows.forEach(function (row) {
+      var label = str(row?.name || row?.projectId);
+      if (label) totals[label] = (totals[label] || 0) + 1;
+    });
     return rows.map(function (row, i) {
       var route = g.BriefBoardRouter.parseBoardRoute('/p/' + str(row?.projectId));
       if (route?.kind !== 'project') return '';
       var current = st.view === 'project' && route.projectId === st.projectId;
       var index = i % icons.length;
+      var label = str(row.name || route.projectId);
+      seen[label] = (seen[label] || 0) + 1;
+      var display = totals[label] > 1 ? label + ' #' + seen[label] : label;
       return '<a href="' + esc(g.BriefBoardRouter.pathOf(route)) + '" data-board-path="' + esc(g.BriefBoardRouter.formatBoardRoute(route)) +
         '" class="sh-proj-link"' + (current ? ' aria-current="page"' : '') + '><span class="emblem e' + index + '" aria-hidden="true">' +
-        ic(icons[index], 'ic-md') + '</span><span>' + esc(row.name || route.projectId) + '</span></a>';
+        ic(icons[index], 'ic-md') + '</span><span>' + esc(display) + '</span></a>';
     }).join('');
   }
   function profileFooter(st) {

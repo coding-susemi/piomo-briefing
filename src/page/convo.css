@@ -193,7 +193,7 @@ table.t th { color: var(--muted); font-size: var(--cv-fs-s); font-weight: var(--
 .cv-workspace .cv-page :is(.cv-sumline, .cv-sumline > span, .cv-sumline .time) { max-width: 100%; }
 .cv-workspace .rep:focus { outline: 2px solid var(--b-accent); outline-offset: -2px; }
 .cv-workspace .path { flex-wrap: wrap; }
-.cv-workspace .path code { flex: 1 1 min(12rem, 60%); overflow-wrap: anywhere; word-break: keep-all; }
+.cv-workspace .path code { flex: 1 1 min(12rem, 60%); overflow-wrap: break-word; word-break: keep-all; }
 .cv-workspace .path .copy { flex: 0 1 auto; }
 .cv-workspace .scard-go { display: flex; align-items: center; height: auto; gap: var(--sp-1); font-weight: var(--fw-semibold); }
 .cv-workspace .scard p { color: var(--b-dim); font-size: var(--cv-fs-s); padding: 0 var(--sp-2) var(--sp-2); }

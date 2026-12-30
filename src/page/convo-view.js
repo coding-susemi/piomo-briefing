@@ -91,6 +91,9 @@
       .replace(/^[a-zA-Z]:[\\/]+Users[\\/]+[^\\/]+/i, '~')
       .replace(/^\/(?:Users|home)\/[^/]+/, '~');
   }
+  function breakPathHtml(v) {
+    return esc(displayPath(v)).replace(/([\\/])/g, '$1<wbr>');
+  }
   function arr(v) { return Array.isArray(v) ? v : []; }
   function obj(v) { return v && typeof v === 'object' && !Array.isArray(v) ? v : null; }
   // own-property lookup: model strings like 'constructor' must not hit Object.prototype
@@ -265,7 +268,7 @@
       numHtml +
       '<span class="time meta num">' + ic('clock', 'ic-xs') + ' ' + esc(when(s.lastActivityAt != null ? s.lastActivityAt : s.lastBriefAt, now)) + '</span>' +
       focusBtn(s, U) + '</div></div>';
-    if (str(s.cwd)) html += '<p class="kv path cv-cwd"><span class="sym">' + ic('folder', 'ic-sm') + '</span><code>' + esc(displayPath(s.cwd)) + '</code>' + K.copyBtn(s.cwd) + '</p>';
+    if (str(s.cwd)) html += '<p class="kv path cv-cwd"><span class="sym">' + ic('folder', 'ic-sm') + '</span><code>' + breakPathHtml(s.cwd) + '</code>' + K.copyBtn(s.cwd) + '</p>';
     return html + '</header>';
   }
 
@@ -372,7 +375,7 @@
     var html = withBlock(K.row(kind, ev ? Object.assign({}, item, { evidence: '' }) : item), block);
     if (!ev) return html;
     return html.slice(0, -'</li>'.length) + '<details class="dt"' + openAttr(U, sid, 'dt/' + key, false) + '><summary>상세 · 증거 파일</summary>' +
-      '<div class="path"><span class="sym">' + ic('file-text', 'ic-sm') + '</span><code>' + esc(displayPath(ev)) + '</code>' + K.copyBtn(ev) + '</div></details></li>';
+      '<div class="path"><span class="sym">' + ic('file-text', 'ic-sm') + '</span><code>' + breakPathHtml(ev) + '</code>' + K.copyBtn(ev) + '</div></details></li>';
   }
   function rowsSection(s, kind, U) {
     var sid = str(s.id), seq = seqOf(s), chg = kind === 'chg';
@@ -410,7 +413,7 @@
     var K = kit(), sid = str(s.id), rows = [];
     s.attachments.forEach(function (a, n) {
       if (!obj(a) || !str(a.path)) return;
-      rows.push('<div class="path srow-li"' + blockAttr('att/' + n) + '><span class="lb">' + esc(str(a.label) || '자료') + '</span><code>' + esc(displayPath(a.path)) + '</code>' + K.copyBtn(a.path) + '</div>');
+      rows.push('<div class="path srow-li"' + blockAttr('att/' + n) + '><span class="lb">' + esc(str(a.label) || '자료') + '</span><code>' + breakPathHtml(a.path) + '</code>' + K.copyBtn(a.path) + '</div>');
     });
     if (!rows.length) return '';
     return '<details class="fold cv-sec att"' + openAttr(U, sid, 'att', false) + '><summary>' + ic('chevron-right', 'ic-xs chev') + ' <span>' + ic('paperclip', 'ic-sm') + ' 이 대화 자료 ' + rows.length + ' (AI에게 "이거 고쳐줘" 할 때 같이 붙음)</span></summary>' +
