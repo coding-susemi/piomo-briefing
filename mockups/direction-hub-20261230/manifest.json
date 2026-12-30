@@ -1,0 +1,493 @@
+{
+  "schema": "direction-hub-local-reference/v1",
+  "kind": "reference-only",
+  "entry": "index.html",
+  "sourceCommit": "f2ebed63b25669484597a8e5d34b586541082252",
+  "designMdPath": "docs/DESIGN.md",
+  "designMdSha256": "814e957f4745302ed04b3bd7b1784b2f6e9eff718af403232babdab00911c547",
+  "baseline": {
+    "headSha": "4e0c131e7c7deb8c31a7764076e92ab5f233c086",
+    "generation": "generation-000070"
+  },
+  "projectId": "2235689380719086505",
+  "designMdScreenId": "3939106135499436625",
+  "designSystemAssetId": "b1e76691034846a58cb6a7118973d81d",
+  "screenIds": {
+    "inbox": "58eb3e1eb31f4ef499104ac2794abb01",
+    "convo": "80a30521d19f4f1e8933c1dfef2c1b80",
+    "archive": "f55f98c5883a4b8195f0f1d1462ab1d5"
+  },
+  "modelIdOmitted": true,
+  "quarantine": "Reference only. No generated source or external assets incorporated.",
+  "concepts": {
+    "a": "목록 중심",
+    "b": "검토 중심"
+  },
+  "views": [
+    "inbox",
+    "convo",
+    "no-session",
+    "archive"
+  ],
+  "themes": [
+    "light",
+    "dark"
+  ],
+  "viewportSizes": [
+    [
+      390,
+      844
+    ],
+    [
+      1024,
+      768
+    ],
+    [
+      1440,
+      900
+    ]
+  ],
+  "captureBase": ".omo/evidence/briefing-full-rebuild-direction-hub-20261230/mockups/",
+  "files": {
+    "hub.css": "eb6c52cfd98cab1688de901145061a9284beceda3e07999f73eb4a209b37213a",
+    "hub.js": "f87f5b7d0925130a4f4d54b618fd3a58a87888abdbac300572fb105b385e5dc7",
+    "index.html": "fb63fdf211889c66aaf36178dfbc9be42cd5dd23edae92e62afde9b658488a7a",
+    "LICENSE": "b8f092c718e09e4f845d6a13933031164afac88209a86cf9cfde258fef158318",
+    "README.md": "18f790372001b1b8f742b30747b8e2efded9e044bfb4eb3fb9153ec38e6f08fa",
+    "tokens.css": "494cdd81aab50ce90e8c64afc1efffede500829e0a6b4c4285bd44bacace46d7"
+  },
+  "captures": [
+    {
+      "file": "a-inbox-390x844-light.png",
+      "concept": "a",
+      "view": "inbox",
+      "width": 390,
+      "height": 844,
+      "theme": "light",
+      "sha256": "36bd05484a3b8f4eed0a12ef348efe6a40e412c45579108e6e42d21a9bbedb7a"
+    },
+    {
+      "file": "a-convo-390x844-light.png",
+      "concept": "a",
+      "view": "convo",
+      "width": 390,
+      "height": 844,
+      "theme": "light",
+      "sha256": "769bd089807eddbd84c6b71992ef3735aaa0b2cfaf9cb32a72c49471381b8738"
+    },
+    {
+      "file": "a-no-session-390x844-light.png",
+      "concept": "a",
+      "view": "no-session",
+      "width": 390,
+      "height": 844,
+      "theme": "light",
+      "sha256": "33f17ca1d0f21a22ced3472d5b18c7440503d2fcd8f6ba7733958cfabfd552f6"
+    },
+    {
+      "file": "a-archive-390x844-light.png",
+      "concept": "a",
+      "view": "archive",
+      "width": 390,
+      "height": 844,
+      "theme": "light",
+      "sha256": "e3e37f02b9fb58f766ce072fb7af3b9ee0f160b813a62c47e7efd5e9da3110de"
+    },
+    {
+      "file": "b-inbox-390x844-light.png",
+      "concept": "b",
+      "view": "inbox",
+      "width": 390,
+      "height": 844,
+      "theme": "light",
+      "sha256": "7a794242a4dafc5912858be9c8bfa7232cb17654f4d5323d6fb06f6005f4f79a"
+    },
+    {
+      "file": "b-convo-390x844-light.png",
+      "concept": "b",
+      "view": "convo",
+      "width": 390,
+      "height": 844,
+      "theme": "light",
+      "sha256": "a05fd397f6edc8bddcfc4c30456b2712c652a01194becaaf536442499e57d15e"
+    },
+    {
+      "file": "b-no-session-390x844-light.png",
+      "concept": "b",
+      "view": "no-session",
+      "width": 390,
+      "height": 844,
+      "theme": "light",
+      "sha256": "4b73d3aed9a7b3d907497f6c823fc9d60fae8b2f241b70a603cfd30e6e628ab7"
+    },
+    {
+      "file": "b-archive-390x844-light.png",
+      "concept": "b",
+      "view": "archive",
+      "width": 390,
+      "height": 844,
+      "theme": "light",
+      "sha256": "03dcc38b486ebd0b3de017f3dfa4db465945ec5035fac387eedc9ef76772eeee"
+    },
+    {
+      "file": "a-inbox-390x844-dark.png",
+      "concept": "a",
+      "view": "inbox",
+      "width": 390,
+      "height": 844,
+      "theme": "dark",
+      "sha256": "8a6fff90068872848dc6d03b3572da4b6a2e3e55e9c5559de2d0d2a6ef056673"
+    },
+    {
+      "file": "a-convo-390x844-dark.png",
+      "concept": "a",
+      "view": "convo",
+      "width": 390,
+      "height": 844,
+      "theme": "dark",
+      "sha256": "114ea626f95b358914870690d5bc68a007b92d445496e086dba8a0962c202ffc"
+    },
+    {
+      "file": "a-no-session-390x844-dark.png",
+      "concept": "a",
+      "view": "no-session",
+      "width": 390,
+      "height": 844,
+      "theme": "dark",
+      "sha256": "7a1c25fca4402eda9a9b2f387b022d77de34c8e0cd98df1f5ab49494ef511169"
+    },
+    {
+      "file": "a-archive-390x844-dark.png",
+      "concept": "a",
+      "view": "archive",
+      "width": 390,
+      "height": 844,
+      "theme": "dark",
+      "sha256": "8dcdd91f38e7505a70fd5110d9003094e3b14399df1f7019e95604e48ae751ea"
+    },
+    {
+      "file": "b-inbox-390x844-dark.png",
+      "concept": "b",
+      "view": "inbox",
+      "width": 390,
+      "height": 844,
+      "theme": "dark",
+      "sha256": "0002972b6d7563466702db8aad6b7c8cdcadf5703707125540edbdc94e693e28"
+    },
+    {
+      "file": "b-convo-390x844-dark.png",
+      "concept": "b",
+      "view": "convo",
+      "width": 390,
+      "height": 844,
+      "theme": "dark",
+      "sha256": "90d7c732f45ff5ae92267a3890dbab27037698abe3aadc668ce56a718c21a3c1"
+    },
+    {
+      "file": "b-no-session-390x844-dark.png",
+      "concept": "b",
+      "view": "no-session",
+      "width": 390,
+      "height": 844,
+      "theme": "dark",
+      "sha256": "d50e442d305e16bee20c2099d500d81ccc41fb6e01b20d16e2e636d469381afb"
+    },
+    {
+      "file": "b-archive-390x844-dark.png",
+      "concept": "b",
+      "view": "archive",
+      "width": 390,
+      "height": 844,
+      "theme": "dark",
+      "sha256": "4437731fce29fddfcf3d3922535b2972273ed3099f710f4793734f5374951fa3"
+    },
+    {
+      "file": "a-inbox-1024x768-light.png",
+      "concept": "a",
+      "view": "inbox",
+      "width": 1024,
+      "height": 768,
+      "theme": "light",
+      "sha256": "e633a88786d103fac70c08104f2fbdc5c61dd0c2cf5fc5b6a23cf236443327e9"
+    },
+    {
+      "file": "a-convo-1024x768-light.png",
+      "concept": "a",
+      "view": "convo",
+      "width": 1024,
+      "height": 768,
+      "theme": "light",
+      "sha256": "2809b997ecb52d0bad5645e5bec8db279845051c8745065ee803d3de6a74d275"
+    },
+    {
+      "file": "a-no-session-1024x768-light.png",
+      "concept": "a",
+      "view": "no-session",
+      "width": 1024,
+      "height": 768,
+      "theme": "light",
+      "sha256": "fffd8a4f4dafd589b96e63b622bfbdee0cf8a09b55e6eb3af93a37e70c24b9e5"
+    },
+    {
+      "file": "a-archive-1024x768-light.png",
+      "concept": "a",
+      "view": "archive",
+      "width": 1024,
+      "height": 768,
+      "theme": "light",
+      "sha256": "033b49673ddef8f119b9f1caf54216ab3471096bcfa3153c2fc3cecc0cb04ec4"
+    },
+    {
+      "file": "b-inbox-1024x768-light.png",
+      "concept": "b",
+      "view": "inbox",
+      "width": 1024,
+      "height": 768,
+      "theme": "light",
+      "sha256": "51fd281512f4ef414f51d3099bd20c018ff0f7a3260f452d37e4b42868ef8e8c"
+    },
+    {
+      "file": "b-convo-1024x768-light.png",
+      "concept": "b",
+      "view": "convo",
+      "width": 1024,
+      "height": 768,
+      "theme": "light",
+      "sha256": "bbc3ccd9a9242ed6fc9929c33408bd3e89b584fc63ff5da0054108c3497d6682"
+    },
+    {
+      "file": "b-no-session-1024x768-light.png",
+      "concept": "b",
+      "view": "no-session",
+      "width": 1024,
+      "height": 768,
+      "theme": "light",
+      "sha256": "d45964affcfc1e0b65defe32cac65cdb66887d9ba8d3657f26e13624cf637807"
+    },
+    {
+      "file": "b-archive-1024x768-light.png",
+      "concept": "b",
+      "view": "archive",
+      "width": 1024,
+      "height": 768,
+      "theme": "light",
+      "sha256": "25344c77fc71b72cc163812f9462bf547587255ca55a3cad36a2f8cc62419d1a"
+    },
+    {
+      "file": "a-inbox-1024x768-dark.png",
+      "concept": "a",
+      "view": "inbox",
+      "width": 1024,
+      "height": 768,
+      "theme": "dark",
+      "sha256": "004b1335ae8b7b4697f3f1e4368b7d2195e670815f4b886c05ae7a6d1a31dbd8"
+    },
+    {
+      "file": "a-convo-1024x768-dark.png",
+      "concept": "a",
+      "view": "convo",
+      "width": 1024,
+      "height": 768,
+      "theme": "dark",
+      "sha256": "0d07c18fc6d4de66ecbe7744f8da907b67e9327c37c310634673bc5ac4eab2b9"
+    },
+    {
+      "file": "a-no-session-1024x768-dark.png",
+      "concept": "a",
+      "view": "no-session",
+      "width": 1024,
+      "height": 768,
+      "theme": "dark",
+      "sha256": "af22f400ed7a8d36d128f6ac5cca048bf39fbd54893555e11ac89dfd6002a459"
+    },
+    {
+      "file": "a-archive-1024x768-dark.png",
+      "concept": "a",
+      "view": "archive",
+      "width": 1024,
+      "height": 768,
+      "theme": "dark",
+      "sha256": "60b28a8fdde3aec5c1348898e9e634fe09a4276e7ce4313a3d506923a34e5dca"
+    },
+    {
+      "file": "b-inbox-1024x768-dark.png",
+      "concept": "b",
+      "view": "inbox",
+      "width": 1024,
+      "height": 768,
+      "theme": "dark",
+      "sha256": "8e550e8104cf1d16b3b8838ab8237aad9e7cfc99649f9a70983e8c03ed6464f3"
+    },
+    {
+      "file": "b-convo-1024x768-dark.png",
+      "concept": "b",
+      "view": "convo",
+      "width": 1024,
+      "height": 768,
+      "theme": "dark",
+      "sha256": "83ae6d4f52d0ad9c4b5bdd049c52106fcdd711b529167780b3a6c81950577a46"
+    },
+    {
+      "file": "b-no-session-1024x768-dark.png",
+      "concept": "b",
+      "view": "no-session",
+      "width": 1024,
+      "height": 768,
+      "theme": "dark",
+      "sha256": "9ef18ca44b27ee2f53db2a7949c638bdeb921d011bdcc89f79fcfd5e0a5ee4c8"
+    },
+    {
+      "file": "b-archive-1024x768-dark.png",
+      "concept": "b",
+      "view": "archive",
+      "width": 1024,
+      "height": 768,
+      "theme": "dark",
+      "sha256": "cc2f2fce1238030292db33779647a6cba71b4dfa1ed0feabb095b9c519bdb9fc"
+    },
+    {
+      "file": "a-inbox-1440x900-light.png",
+      "concept": "a",
+      "view": "inbox",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "sha256": "b6bcd8154743ddedc373f3767be341c55a5bafbe6a2cd8dc1aecf9f8f84c589a"
+    },
+    {
+      "file": "a-convo-1440x900-light.png",
+      "concept": "a",
+      "view": "convo",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "sha256": "5c7a3b755428e9fc811c177a8072a1f3c8a270da75bdbcfc13ec492f8a17d367"
+    },
+    {
+      "file": "a-no-session-1440x900-light.png",
+      "concept": "a",
+      "view": "no-session",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "sha256": "34d4106e904dc3f0e4c22a6ad1ef0bd05ccf29785b9087743a1d3ce6bc399ae7"
+    },
+    {
+      "file": "a-archive-1440x900-light.png",
+      "concept": "a",
+      "view": "archive",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "sha256": "2734ed88264c1eaf1e267e2a7eed6d913b30d3ddfdeee2beb183202ec3ab015c"
+    },
+    {
+      "file": "b-inbox-1440x900-light.png",
+      "concept": "b",
+      "view": "inbox",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "sha256": "c7b5418f392ce86378aec155168a2722beb125dddc8451aa83619db1f37ae2bc"
+    },
+    {
+      "file": "b-convo-1440x900-light.png",
+      "concept": "b",
+      "view": "convo",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "sha256": "93dec0a733e4af994c7ed7ae2e4c3decc97f6266873b23a053a03c83466b9e5e"
+    },
+    {
+      "file": "b-no-session-1440x900-light.png",
+      "concept": "b",
+      "view": "no-session",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "sha256": "c67e767347dd844d19b7394ebebdf011430eee3cc8b536f6c9f9bb35c5bbdacf"
+    },
+    {
+      "file": "b-archive-1440x900-light.png",
+      "concept": "b",
+      "view": "archive",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "sha256": "11a3cef5696461255602f5eeb9ceac69bce27687072674ba639c2ae845690b21"
+    },
+    {
+      "file": "a-inbox-1440x900-dark.png",
+      "concept": "a",
+      "view": "inbox",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "sha256": "79bd59055f82b811251f5f8818034d820f2730358b49b048555cee1eafeb9e83"
+    },
+    {
+      "file": "a-convo-1440x900-dark.png",
+      "concept": "a",
+      "view": "convo",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "sha256": "aeb1de221d144721681822e29f8d89ecba5741a342d921e129e951f9f8eb0f1e"
+    },
+    {
+      "file": "a-no-session-1440x900-dark.png",
+      "concept": "a",
+      "view": "no-session",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "sha256": "26cec6e78e3b2c614aaf611f44513956456e2d9d2b664b1db692749689b12cb8"
+    },
+    {
+      "file": "a-archive-1440x900-dark.png",
+      "concept": "a",
+      "view": "archive",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "sha256": "15dcc6d12af2e88af518e6e113a28af76c6f0d72a7b46c7bd44b792cda364cf0"
+    },
+    {
+      "file": "b-inbox-1440x900-dark.png",
+      "concept": "b",
+      "view": "inbox",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "sha256": "13222d00d9e3e0eaf6d70f6d02f70f969da0f33ce983fef057705e9c3bf57baf"
+    },
+    {
+      "file": "b-convo-1440x900-dark.png",
+      "concept": "b",
+      "view": "convo",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "sha256": "f17d44f21515f1046622c8aaad294584f96d735322ec0e3fc7961af000a11f26"
+    },
+    {
+      "file": "b-no-session-1440x900-dark.png",
+      "concept": "b",
+      "view": "no-session",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "sha256": "63b57784a3a543c330ac6d9c976cff88cf0fccd9a495ea54e79ebdc5049b6757"
+    },
+    {
+      "file": "b-archive-1440x900-dark.png",
+      "concept": "b",
+      "view": "archive",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "sha256": "ec4d21f5f6a0dcc74c40dfd74fb6c3964f1bbc5034ece6d6e8e67b0d909e49d9"
+    }
+  ]
+}

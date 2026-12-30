@@ -1,0 +1,77 @@
+/* Offline subset of src/page/tokens.css at f2ebed6. Rem equivalents respond to text zoom. */
+:root {
+  color-scheme: light dark;
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif;
+  --body: .9375rem;
+  --small: .875rem;
+  --fs-lg: 1rem;
+  --fs-xl: 1.25rem;
+  --fs-2xl: 1.5rem;
+  --lh: 1.5;
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --sp-12: 48px;
+  --r-xs: 4px;
+  --r-md: 8px;
+  --r-xl: 12px;
+  --curve: 16px;
+  --hit: 44px;
+  --ic-md: 16px;
+  --ic-rail: 20px;
+  --b-paper: light-dark(#f6f7fc, #101117);
+  --b-side: light-dark(#edeff7, #15161e);
+  --b-card: light-dark(#fff, #1c1e29);
+  --b-ink: light-dark(#1d2034, #f4f5fe);
+  --b-dim: light-dark(#575e77, #b2b7cc);
+  --b-edge: light-dark(#d7dbe8, #323544);
+  --b-accent: light-dark(#5143bd, #bbb3ff);
+  --b-on: light-dark(#fff, #1a153f);
+  --b-tint: light-dark(#e3e3fc, #302e50);
+  --b-hover: light-dark(#e8eaf2, #252838);
+  --b-line: light-dark(#6b7188, #878da4);
+  --action: light-dark(#874307, #ffcd86);
+  --warm: light-dark(#fbefda, #423628);
+  --stop: light-dark(#9a3931, #ffaba0);
+  --rose: light-dark(#fbe7e2, #472f2d);
+  --aqua: light-dark(#18775e, #8adde0);
+  --sea: light-dark(#dff2e9, #214549);
+  --blue: light-dark(#315da0, #afcdff);
+  --ice: light-dark(#e3edfc, #293e5b);
+
+  /* Direction Hub: structure, not additional palette values. */
+  --pad: clamp(16px,1.8vw,24px);
+  --inset: var(--sp-5);
+  --gap: var(--sp-4);
+  --rail: clamp(14rem, 17vw, 16rem);
+  --edge: 1px solid var(--b-edge);
+  --line: 1px solid var(--b-line);
+  --focus: 2px solid var(--b-accent);
+  --measure: 68ch;
+  --modal: 32rem;
+  --tracks: 23%;
+  --detail: 29%;
+  --columns: 1;
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+:root[data-concept="b"] {
+  --inset: var(--sp-4);
+  --gap: var(--sp-3);
+  --curve: var(--r-xl);
+  --tracks: 21%;
+  --detail: 35%;
+}
+@media (max-width: 799px) {
+  :root { --inset: var(--sp-4); --gap: var(--sp-3); }
+}
+@media (min-width: 800px) { :root { --columns: 2; } }
+@media (min-width: 1280px) { :root { --columns: 3; } }
+@media (min-width: 1720px) { :root { --columns: 4; } }
