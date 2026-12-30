@@ -1,6 +1,6 @@
-/* The knowledge tab owns scrolling. Keep source and follow-up actions in the same row. */
+/* The knowledge tab owns scrolling and outer padding. Keep source and follow-up actions together. */
 .lesson-inbox, .li-backlink {
-  color: var(--c-fg);
+  color: var(--b-ink);
   font: var(--fs-base)/var(--lh) var(--font-ui);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
@@ -11,8 +11,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--sp-4);
-  padding: var(--sp-3) var(--sp-4);
-  background: var(--c-main);
+  background: var(--b-card);
 }
 .lesson-inbox *, .li-backlink * { box-sizing: border-box; min-width: 0; }
 .lesson-inbox :is(h2, h3, p, ul, pre) { margin: 0; line-height: var(--lh); }
@@ -42,52 +41,59 @@
 }
 .lesson-inbox .li-rec {
   padding: var(--sp-3);
-  border-radius: var(--r-md);
-  background: var(--c-sunk);
+  border-radius: var(--curve);
+  background: var(--b-paper);
   justify-items: start;
 }
 .lesson-inbox .li-row, .lesson-inbox .li-ledger {
-  border-top: var(--hair) solid var(--c-line-strong);
+  border-top: var(--hair) solid var(--b-edge);
   padding-block: var(--sp-3);
 }
 .lesson-inbox .li-meta, .lesson-inbox .li-state {
   font-size: var(--fs-sm);
   font-weight: var(--fw-medium);
-  color: var(--c-fg-2);
+  color: var(--b-dim);
 }
 .lesson-inbox .li-state {
   padding: 0 var(--sp-2);
   border-radius: var(--r-xs);
-  background: var(--c-gray-tint);
+  background: var(--b-hover);
   line-height: var(--lh);
   white-space: normal;
 }
-.lesson-inbox [data-state="verified"] .li-state { color: var(--c-green); background: var(--c-green-tint); }
-.lesson-inbox [data-ledger="pass"] { color: var(--c-green); }
+.lesson-inbox [data-state="verified"] .li-state { color: var(--aqua); background: var(--sea); }
+.lesson-inbox [data-ledger="pass"] { color: var(--aqua); }
 .lesson-inbox :is([data-state="conflict"], [data-state="recheck_required"]) .li-state,
-.lesson-inbox .li-flagged { color: var(--c-amber-text); background: var(--c-amber-tint); }
-.lesson-inbox :is(.li-warn, [data-ledger="below"]), .li-backlink .li-warn { color: var(--c-amber-text); }
+.lesson-inbox .li-flagged { color: var(--action); background: var(--warm); }
+.lesson-inbox :is(.li-warn, [data-ledger="below"]), .li-backlink .li-warn { color: var(--action); }
 .lesson-inbox [data-state="retracted"] .li-state, .lesson-inbox [role="alert"] {
-  color: var(--c-red-text);
-  background: var(--c-red-tint);
+  color: var(--stop);
+  background: var(--rose);
 }
 .lesson-inbox [role="alert"], .lesson-inbox .li-flagged { padding: var(--sp-2) var(--sp-3); border-radius: var(--r-md); }
 .lesson-inbox :is(pre, code) { font: var(--fs-sm)/var(--lh) var(--font-mono); white-space: pre-wrap; }
-.lesson-inbox pre { padding: var(--sp-2); border-radius: var(--r-md); background: var(--c-sunk); user-select: all; }
+.lesson-inbox pre { padding: var(--sp-2); border-radius: var(--r-md); background: var(--b-paper); user-select: all; }
 .lesson-inbox button, .lesson-inbox summary, .li-backlink .li-source {
   display: inline-flex;
   justify-content: center;
   align-items: center;
-  min-height: var(--ctl-h);
   min-width: var(--sp-6);
   padding: 0 var(--sp-2);
-  border: var(--hair) solid var(--ctl-edge);
   border-radius: var(--r-md);
-  background: var(--c-main);
-  color: var(--c-fg);
+  background: var(--b-paper);
+  color: var(--b-ink);
   font: var(--fw-medium) var(--fs-base)/var(--lh) var(--font-ui);
   white-space: nowrap;
   cursor: pointer;
+}
+.lesson-inbox button, .lesson-inbox summary {
+  min-height: var(--hit);
+  border: var(--hair) solid var(--b-line);
+}
+/* Backlinks live inside the compact Memento table, outside the hub. */
+.li-backlink .li-source {
+  min-height: var(--ctl-h);
+  border: var(--hair) solid var(--ctl-edge);
 }
 .lesson-inbox summary { display: list-item; width: fit-content; white-space: normal; }
 .lesson-inbox details[open] summary { margin-bottom: var(--sp-2); }
@@ -96,14 +102,14 @@
   text-decoration: underline;
   text-underline-offset: var(--sp-1);
 }
-.lesson-inbox :is(button:enabled, summary):hover, .li-backlink .li-source:hover { background: var(--fill-hover); }
+.lesson-inbox :is(button:enabled, summary):hover, .li-backlink .li-source:hover { background: var(--b-hover); }
 .lesson-inbox :is(button:enabled, summary):active, .li-backlink .li-source:active { background: var(--fill-press); }
-.lesson-inbox button:disabled { background: var(--fill-soft); color: var(--c-fg-3); cursor: default; }
+.lesson-inbox button:disabled { background: var(--fill-soft); color: var(--b-dim); cursor: default; }
 .lesson-inbox :focus-visible, .li-backlink :focus-visible {
-  outline: calc(var(--sp-1) / 2) solid var(--c-accent);
+  outline: calc(var(--sp-1) / 2) solid var(--b-accent);
   outline-offset: calc(var(--sp-1) / 2);
 }
-.lesson-inbox ::selection { color: var(--c-fg); background: var(--fill-sel); }
+.lesson-inbox ::selection { color: var(--b-ink); background: var(--b-tint); }
 @media (max-width: 599px), (pointer: coarse) {
   .cv-page:has([data-pin-focus]) .focusbtn { line-height: var(--lh); }
   .lesson-inbox button, .lesson-inbox summary, .li-backlink .li-source {

@@ -1,23 +1,23 @@
 /* omo-briefing memento cards view (cards-view.js). Shared board tokens only; the local --mc-* names
  * are aliases and layout measurements, never a second palette. Light and dark follow tokens.css. */
 :root {
-  --mc-panel: var(--panel);
-  --mc-sunk: var(--c-sunk);
-  --mc-fg: var(--fg);
-  --mc-muted: var(--muted);
-  --mc-line: var(--line);
-  --mc-line-strong: var(--c-line-strong);
-  --mc-control-edge: var(--ctl-edge);
-  --mc-accent: var(--accent);
-  --mc-ok: var(--teal);
-  --mc-ok-bg: var(--teal-bg);
-  --mc-warn: var(--yellow);
-  --mc-warn-bg: var(--yellow-bg);
-  --mc-danger: var(--red);
-  --mc-danger-bg: var(--red-bg);
-  --mc-gray: var(--gray);
-  --mc-gray-bg: var(--gray-bg);
-  --mc-radius: var(--r-lg);
+  --mc-panel: var(--b-card);
+  --mc-sunk: var(--b-paper);
+  --mc-fg: var(--b-ink);
+  --mc-muted: var(--b-dim);
+  --mc-line: var(--b-edge);
+  --mc-line-strong: var(--b-line);
+  --mc-control-edge: var(--b-line);
+  --mc-accent: var(--b-accent);
+  --mc-ok: var(--aqua);
+  --mc-ok-bg: var(--sea);
+  --mc-warn: var(--action);
+  --mc-warn-bg: var(--warm);
+  --mc-danger: var(--stop);
+  --mc-danger-bg: var(--rose);
+  --mc-gray: var(--c-gray);
+  --mc-gray-bg: var(--c-gray-tint);
+  --mc-radius: var(--curve);
   --mc-radius-sm: var(--r-md);
   --mc-border: var(--hair);
   --mc-gap: var(--sp-2);
@@ -42,7 +42,7 @@
 .mcards-root :focus-visible { outline: 2px solid var(--mc-accent); outline-offset: 2px; }
 .mcards-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--mc-gap); margin-bottom: 0; }
 .mcards-titleblock { min-width: 0; }
-.mcards-summary { margin: 0; color: var(--c-fg-2); font-size: var(--fs-base); font-weight: var(--fw-regular); font-variant-numeric: tabular-nums; }
+.mcards-summary { margin: 0; color: var(--mc-muted); font-size: var(--fs-base); font-weight: var(--fw-regular); font-variant-numeric: tabular-nums; }
 .mcards-notice { margin: 0; padding: var(--sp-2) var(--sp-3); border: var(--mc-border) solid var(--mc-control-edge); border-radius: var(--mc-radius-sm); font-size: var(--fs-sm); font-weight: var(--fw-medium); }
 .mcards-notice-warn { border-color: transparent; background: var(--mc-warn-bg); color: var(--mc-warn); }
 .mcards-notice-danger { border-color: transparent; background: var(--mc-danger-bg); color: var(--mc-danger); }
@@ -58,9 +58,9 @@
 .mcards-status-select:disabled, .mcards-pick:disabled, .mcards-expand:disabled { cursor: default; opacity: .55; }
 .mcards-status-select:disabled { background: var(--fill-soft); }
 .mcards-chips { display: flex; flex: 1 1 100%; flex-wrap: wrap; gap: var(--sp-1); }
-.mcards-chip { display: inline-flex; align-items: center; min-height: var(--ctl-h); min-width: 24px; padding: 0 var(--sp-2); border: var(--mc-border) solid var(--mc-line-strong); border-radius: var(--r-xs); background: transparent; color: var(--mc-muted); font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: var(--lh); white-space: nowrap; }
-.mcards-chip:hover { background: var(--fill-hover); color: var(--mc-fg); }
-.mcards-chip.on { border-color: var(--mc-control-edge); background: var(--fill-sel); color: var(--mc-fg); box-shadow: inset 0 0 0 var(--mc-border) var(--mc-control-edge); }
+.mcards-chip { display: inline-flex; align-items: center; min-height: var(--ctl-h); min-width: var(--sp-6); padding: 0 var(--sp-2); border: var(--mc-border) solid var(--mc-control-edge); border-radius: var(--r-xs); background: transparent; color: var(--mc-muted); font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: var(--lh); white-space: nowrap; }
+.mcards-chip:hover { background: var(--b-hover); color: var(--mc-fg); }
+.mcards-chip.on { border-color: var(--mc-control-edge); background: var(--b-tint); color: var(--mc-fg); box-shadow: inset 0 0 0 var(--mc-border) var(--mc-control-edge); }
 .mcards-chip:active:not(:disabled) { background: var(--fill-press); color: var(--mc-fg); }
 .mcards-chip.mcards-touch-pressed:not(:disabled) { background: var(--fill-press); color: var(--mc-fg); }
 .mcards-chip-ok { border-color: transparent; background: var(--mc-ok-bg); color: var(--mc-ok); }
@@ -69,7 +69,7 @@
 .mcards-chip-danger { border-color: transparent; background: var(--mc-danger-bg); color: var(--mc-danger); }
 .mcards-chip-gray { border-color: transparent; background: var(--mc-gray-bg); color: var(--mc-gray); }
 
-.mcards-table-wrap { overflow-x: auto; border-top: var(--mc-border) solid var(--mc-line); border-radius: 0; background: transparent; box-shadow: none; }
+.mcards-table-wrap { overflow-x: auto; border-top: var(--mc-border) solid var(--mc-line); border-radius: 0; background: var(--mc-sunk); box-shadow: none; }
 .mcards-table { width: 100%; min-width: var(--mc-table-min); border-collapse: separate; border-spacing: 0; table-layout: fixed; font-size: var(--fs-base); }
 .mcards-th { padding: var(--sp-2); border-bottom: var(--mc-border) solid var(--mc-line-strong); color: var(--mc-muted); font-size: var(--fs-sm); font-weight: var(--fw-semibold); text-align: left; white-space: nowrap; }
 .mcards-th:nth-child(1) { width: var(--mc-col-title); }
