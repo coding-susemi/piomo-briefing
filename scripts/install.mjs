@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // omo-briefing installer: generation install, managed shim, initial page, uninstall.
 //
-//   node REPO/scripts/install.mjs --agent-dir <dir> [--dry-run] [--uninstall]
+//   node REPO/scripts/install.mjs --agent-dir <dir> [--dori-state-dir <path>] [--dry-run] [--uninstall]
 //
 // - Copies built REPO/dist/ to <dir>/briefing/integration/generation-NNNNNN/
 //   (never modifies an existing generation; the next number is always new).
@@ -35,6 +35,7 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openStore, isPidAlive } from '../src/store.mjs';
 import { renderPage } from '../src/render.mjs';
+import { publishDirectionSnapshotSync } from '../src/direction-refresh.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = dirname(HERE);
@@ -105,7 +106,7 @@ function emptyPage(stateDir) {
     '</body>\n</html>\n';
   const data =
     'window.__briefData && window.__briefData(' +
-    JSON.stringify({ seq: 0, at: now, sessions: [], empty: true }) + ');\n';
+    JSON.stringify({ seq: 0, at: now, sessions: [], empty: true, flags: { directionHub: true } }) + ');\n';
   const published = JSON.stringify({ seq: 0, dataHash: sha256Bytes(data), at: now }, null, 2) + '\n';
   return [
     [join(stateDir, 'index.html'), html],
@@ -220,12 +221,17 @@ async function liveBoardLine(stateDir) {
 
 async function main(argv) {
   let agentDir = null;
+  let doriStateDir = process.env.OMO_DORI_STATE_DIR;
   let dryRun = false;
   let uninstall = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--agent-dir') agentDir = argv[++i];
     else if (a.startsWith('--agent-dir=')) agentDir = a.slice('--agent-dir='.length);
+    else if (a === '--dori-state-dir' || a.startsWith('--dori-state-dir=')) {
+      doriStateDir = a === '--dori-state-dir' ? argv[++i] : a.slice('--dori-state-dir='.length);
+      if (!doriStateDir || doriStateDir.startsWith('--')) fail('missing --dori-state-dir <path>');
+    }
     else if (a === '--dry-run') dryRun = true;
     else if (a === '--uninstall') uninstall = true;
     else fail('unknown argument: ' + a);
@@ -259,6 +265,9 @@ async function main(argv) {
   }
 
   const generation = nextGeneration(integrationDir);
+  const gen = Number(/(\d{6})$/.exec(generation)[1]);
+  if (doriStateDir === 'none' || doriStateDir === '') doriStateDir = undefined;
+  const renderOptions = { generation: gen, installedGen: gen, ...(doriStateDir !== undefined ? { doriStateDir } : {}) };
   const genDir = join(integrationDir, generation);
   const shimText =
     MANAGED_MARK + '\n' +
@@ -303,7 +312,7 @@ async function main(argv) {
     try {
       // Stamp the page with the generation just installed, so an older-generation
       // publisher leaves this template alone.
-      res = renderPage(openStore(stateDir), Date.now(), { generation: Number(/(\d{6})$/.exec(generation)[1]) });
+      res = renderPage(openStore(stateDir), Date.now(), renderOptions);
     } catch (err) {
       res = { ok: false, error: String(err && err.message || err) };
     }
@@ -337,6 +346,7 @@ async function main(argv) {
           // The next install re-renders it through the renderer.
           console.log(`installed ${generation} -> ${shimFile} (board appeared during install - kept)`);
         } else {
+          if (doriStateDir) publishDirectionSnapshotSync(openStore(stateDir), { ...renderOptions, now: Date.now() });
           for (const [file, data] of emptyPage(stateDir)) replaceWrite(file, data);
           console.log(`installed ${generation} -> ${shimFile}`);
         }

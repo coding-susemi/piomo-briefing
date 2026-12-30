@@ -27,6 +27,7 @@
 //   Tool parameters: plain JSON Schema is accepted (pi-ai validateToolArguments handles non-TypeBox schemas);
 //     length budgets are enforced by src/schema.mjs so the model gets field names and limits back.
 import * as nodeFs from 'node:fs';
+import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
@@ -48,7 +49,7 @@ import { collectAuto } from './src/collect.mjs';
 import { applyDecide, applyBoardAnswer, applyBoardAnnotation, formatDecideResult } from './src/decide.mjs';
 import { renderPageMaybe, buildViewModel, projectBoardModel, pageHtml, serverInfoOf, withReports, OWN_GENERATION, MAX_VM_BYTES, capLabel } from './src/render.mjs';
 import { importImage, gcAssets } from './src/assets.mjs';
-import { createServerHost, readInstalledGeneration } from './src/server-host.mjs';
+import { createServerHost, parseInstalledGeneration, readInstalledGeneration } from './src/server-host.mjs';
 import { openProfilesStore } from './src/profiles/store.mjs';
 import { getMementoApi } from './src/memento-bridge.mjs';
 import { createWorkersLive } from './src/workers-live.mjs';
@@ -91,6 +92,12 @@ export function defaultStateDir(env = process.env) {
   if (env.OMO_BRIEFING_STATE_DIR) return env.OMO_BRIEFING_STATE_DIR;
   // installed at AGENT/briefing/integration/generation-NNNNNN/extension.mjs -> AGENT/briefing/state
   return fileURLToPath(new URL('../../state', import.meta.url));
+}
+
+export function defaultDoriStateDir(env = process.env) {
+  const dir = env.OMO_DORI_STATE_DIR;
+  if (dir === undefined) return join(homedir(), '.dori', 'state');
+  return !dir || dir === 'none' ? null : dir;
 }
 
 const rowSchema = {
@@ -271,7 +278,7 @@ function freshRun() {
 
 /**
  * @param {{
- *   env?: object, now?: () => number, stateDir?: string, fs?: object, readFile?: (p:string)=>string,
+ *   env?: object, now?: () => number, stateDir?: string, doriStateDir?: string|null, fs?: object, readFile?: (p:string)=>string,
  *   execFile?: Function, execFileSync?: Function, openPage?: Function, exists?: (p:string)=>boolean,
  *   createDeliverer?: Function, createMirror?: Function,
  * }} [opts] test seams; the installed shim uses the defaults
@@ -282,6 +289,10 @@ export function createBriefingExtension(opts = {}) {
     if (pi.sessionKind !== 'interactive') return;
 
     const env = opts.env ?? process.env;
+    // A fixture STATE must never implicitly import the workstation's queue.
+    const isolated = opts.stateDir !== undefined || Boolean(env.OMO_BRIEFING_STATE_DIR);
+    const doriStateDir = opts.doriStateDir !== undefined ? opts.doriStateDir
+      : isolated && env.OMO_DORI_STATE_DIR === undefined ? null : defaultDoriStateDir(env);
     const argv = opts.argv ?? (opts.env ? [] : process.argv);
     const nowFn = opts.now ?? Date.now;
     const fsImpl = opts.fs ?? nodeFs;
@@ -297,9 +308,17 @@ export function createBriefingExtension(opts = {}) {
     const makeDeliverer = opts.createDeliverer ?? deliverMod.createDeliverer;
     const makeMirror = opts.createMirror ?? mirrorMod.createMirror;
     const generation = opts.generation !== undefined ? opts.generation : OWN_GENERATION;
-    const installedGeneration = opts.installedFile || Number.isInteger(OWN_GENERATION)
-      ? () => readInstalledGeneration(opts.installedFile ?? fileURLToPath(new URL('../../current.json', import.meta.url)), nodeFs.promises)
-      : async () => null;
+    const installedFile = opts.installedFile ?? (Number.isInteger(OWN_GENERATION)
+      ? fileURLToPath(new URL('../../current.json', import.meta.url)) : null);
+    const installedGeneration = async () => installedFile === null ? null : readInstalledGeneration(installedFile);
+    function installedGenerationSync() {
+      if (installedFile === null) return null;
+      try { return parseInstalledGeneration(nodeFs.readFileSync(installedFile, 'utf8')); }
+      catch (err) {
+        if (!(err instanceof Error)) throw err;
+        return 'unknown';
+      }
+    }
     const timers = opts.timers ?? { setTimeout, clearTimeout, setInterval, clearInterval };
     const unref = (h) => { if (h && typeof h.unref === 'function') h.unref(); return h; };
     // The installed shim never injects a state folder. A test or QA run that does gets no board server (so unit tests never
@@ -441,7 +460,11 @@ export function createBriefingExtension(opts = {}) {
     function publish(soft) {
       return renderPageMaybe(store, nowFn(), {
         generation,
+        doriStateDir,
+        canReadProject: boardCanReadProject,
         ...(opts.renderOpts ?? {}),
+        // Resolve after any render.lock wait, not when the request is scheduled.
+        installedGen: installedGenerationSync,
         sessionId: sid,
         canPublish: () => !pausedNow(true),
         onServerInfo: (info) => { serverNote = info; },
@@ -1553,6 +1576,7 @@ export function createBriefingExtension(opts = {}) {
         };
         host = (opts.createServerHost ?? createServerHost)({
           stateDir,
+          doriStateDir,
           sessionId: sid,
           generation,
           installedGeneration,

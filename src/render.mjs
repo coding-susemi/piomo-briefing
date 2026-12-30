@@ -42,6 +42,8 @@ import { readProfilesScript } from './profiles-script.mjs';
 import { roadmapModels } from './roadmap-model.mjs';
 import { publishRoadmaps } from './roadmap-publication.mjs';
 import { publishBoardProjects } from './board-projects.mjs';
+import { publishDirectionSnapshotSync } from './direction-refresh.mjs';
+import { buildDirectionCatalogue } from './direction-publication.mjs';
 
 const PAGE_DIR = join(dirname(fileURLToPath(import.meta.url)), 'page');
 const DAY_MS = 24 * 3600 * 1000;
@@ -854,6 +856,7 @@ function foldRow(full) {
  */
 export function projectBoardModel(fullVm, now = Date.now(), opts = {}) {
   const vm = structuredClone(fullVm);
+  directionFlags(vm, opts);
   // A rolled-back board spends the entire wire budget on the original session projection.
   if (vm.flags?.projectAggregation === false || vm.flags?.projectHub === false || vm.flags?.projectDeepLinks === false) {
     delete vm.projectModel;
@@ -925,6 +928,18 @@ export function serverInfoOf(store, isAlive = isPidAlive) {
   }
   if (!isObj(rec) || !Number.isInteger(rec.port) || !isAlive(rec.pid)) return { server: null, error: false };
   return { server: { url: `http://127.0.0.1:${rec.port}/`, generation: Number.isInteger(rec.generation) ? rec.generation : null }, error: false };
+}
+
+// Uninstalled, unconfigured legacy snapshots have a byte-for-byte wire contract
+// (including boards already exactly at the cap). Keep the in-memory capability
+// there too, but only advertise it on the wire for a hub-capable publisher.
+function directionFlags(vm, opts) {
+  const enabled = vm.flags || Number.isInteger(vm.gen) || opts.mode === 'server' || opts.doriStateDir !== undefined;
+  if (enabled) vm.flags = { ...vm.flags, directionHub: true };
+  else Object.defineProperty(vm, 'flags', {
+    // view.js interprets any flags object as a compact-home opt-in by default.
+    value: { directionHub: true, compactHome: false }, configurable: true, writable: true,
+  });
 }
 
 /**
@@ -1299,6 +1314,7 @@ export function buildViewModel(snapshot, now = Date.now(), opts = {}) {
     sessions: ordered,
     ...(arr(snap.roadmaps).length ? { roadmaps: roadmapModels(snap.roadmaps, now) } : {}),
   };
+  directionFlags(vm, opts);
   if (opts.full === true) return vm; // uncapped and unfolded: what the expand paths and the fold projection build on
   return projectBoardModel(vm, now, opts);
 }
@@ -1577,13 +1593,21 @@ function makeRenderer(store, now, opts) {
       const seq = lastPublishedSeq(store, snap) + 1;
       const full = buildViewModel({ ...snap, published: { seq } }, now, {
         isAlive, fs, pendingDeliveries: opts.pendingDeliveries, generation, server: info.server, serverError: info.error, stateDir: store.root,
-        full: true,
+        full: true, doriStateDir: opts.doriStateDir,
       });
       const published = publishBoardProjects(publishRoadmaps(full, store), store, now, snap);
       const vm = projectBoardModel(published, now, { fold: opts.fold });
       vm.seq = seq;
       capSize(vm); // the seq text is part of data.js: confirm the cap on the final text
       if (!canPublish()) throw PAUSED;
+      if (typeof opts.doriStateDir === 'string' && opts.doriStateDir) {
+        const descriptor = publishDirectionSnapshotSync(store, {
+          snapshot: snap, now, generation, installedGen: opts.installedGen,
+          doriStateDir: opts.doriStateDir, canReadProject: opts.canReadProject,
+        });
+        const directionCatalogue = buildDirectionCatalogue(descriptor);
+        if (Buffer.byteLength(dataJsText({ ...vm, directionCatalogue })) <= MAX_VM_BYTES) vm.directionCatalogue = directionCatalogue;
+      }
       if (vm.foldedKey) {
         const foldedSids = new Set(vm.sessions.filter((s) => s.folded).map((s) => s.id));
         const payload = {

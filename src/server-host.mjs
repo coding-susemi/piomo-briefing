@@ -45,6 +45,7 @@ import { BoardError } from './board-ledger.mjs';
 import { publishBoardProjects } from './board-projects.mjs';
 import { reportAssetRefs } from './report-versions.mjs';
 import { publishRoadmaps } from './roadmap-publication.mjs';
+import { createDirectionHubController } from './direction-refresh.mjs';
 
 export const SERVER_LOCK = 'server.lock';
 export const SERVER_JSON = 'server.json';
@@ -66,15 +67,18 @@ const NOT_SUPPORTED_REPLY = { status: 501, json: { ok: false, code: 'NOT_SUPPORT
 const BUSY_REPLY = { status: 429, json: { ok: false, code: 'BUSY' } };
 const rank = (g) => Number.isInteger(g) ? g : -1;
 
+export function parseInstalledGeneration(text) {
+  if (Buffer.byteLength(text) > 64 * 1024) return 'unknown';
+  let rec;
+  try { rec = JSON.parse(text); } catch { return 'unknown'; }
+  const match = typeof rec?.generation === 'string' && /^generation-(\d{6})$/.exec(rec.generation);
+  return match ? Number(match[1]) : 'unknown';
+}
+
 export async function readInstalledGeneration(file, fsp = nodeFsp, timers = { setTimeout }) {
   for (let i = 0; ; i++) {
     try {
-      const text = await fsp.readFile(file, 'utf8');
-      if (Buffer.byteLength(text) > 64 * 1024) return 'unknown';
-      let rec;
-      try { rec = JSON.parse(text); } catch { return 'unknown'; }
-      const match = /^generation-(\d{6})$/.exec(rec?.generation);
-      return match ? Number(match[1]) : 'unknown';
+      return parseInstalledGeneration(await fsp.readFile(file, 'utf8'));
     } catch (err) {
       if (err.code === 'ENOENT') return null;
       if (!RETRY_CODES.has(err.code) || i >= RETRY_DELAYS_MS.length) return 'unknown';
@@ -174,6 +178,7 @@ export function probeHealth(port, timeoutMs = HEALTH_TIMEOUT_MS) {
 export function createServerHost(options) {
   const {
     stateDir,
+    doriStateDir = null,
     sessionId,
     generation = null,
     installedGeneration = async () => null,
@@ -358,6 +363,8 @@ export function createServerHost(options) {
   // What another host of this process needs to drive a server this host started (or the other way round).
   const self = {
     generation,
+    doriStateDir,
+    installedGeneration,
     now: () => now(),
     readSnapshot: () => readSnapshot(),
     buildViewModel: (snap, t) => buildViewModel(snap, t),
@@ -693,6 +700,7 @@ export function createServerHost(options) {
   async function closeEntry(e, paused, reason = 'quit', installedValue = null) {
     const reg = registry();
     if (reg.servers.get(key) !== e) return;
+    e.directionHub?.stop();
     reg.servers.delete(key);
     e.timers.clearInterval(e.ownerTimer);
     if (e.pollTimer) e.timers.clearInterval(e.pollTimer);
@@ -780,6 +788,9 @@ export function createServerHost(options) {
           changed();
         }
       }
+      // Reuse the owner's heartbeat even without a browser. Never start a second
+      // poller for a listening contender, a paused entry or a released lock.
+      if (e.serving) void e.directionHub?.refreshNow({ polling: true });
     } catch (err) {
       d.report('server:lock', err);
     }
@@ -823,6 +834,7 @@ export function createServerHost(options) {
       e.handingOver = false;
       return;
     }
+    e.directionHub?.stop();
     if (e.serving) {
       e.board.broadcastClosing({ reason: 'handover', installed: Number.isInteger(current) ? current : null, own: e.driver.generation });
       await new Promise((resolve) => setImmediate(resolve));
@@ -890,7 +902,18 @@ export function createServerHost(options) {
 
   async function listen(e, preferPort) {
     e.token = randomBytes(32).toString('base64url');
+    const directionHub = createDirectionHubController({
+      store: openStore(stateDir), stateDir, doriStateDir: e.driver.doriStateDir,
+      ownGeneration: e.driver.generation, readInstalledGeneration: () => e.driver.installedGeneration(),
+      canReadProject: id => !e.driver.canReadProject || e.driver.canReadProject(id) === true,
+      isActive: () => e.serving && entry() === e && !e.handingOver && !e.graceTimer && e.driver.isEnabled(),
+      onChanged: payload => e.board.sendDirectionHubChanged?.(payload),
+      onError: err => entryError(e, 'server:sse', err),
+      now: () => e.driver.now(), timers: e.timers, pollMs: 0,
+    });
+    e.directionHub = directionHub;
     const board = createBoardServer({
+      directionHub,
       getPage: async ({ nonce } = {}) => e.driver.getPage(await buildVm(e), e.token, nonce),
       getViewModel: () => buildVm(e),
       getConvo: (sid) => getConvo(e, sid),
@@ -953,6 +976,7 @@ export function createServerHost(options) {
     } catch (err) {
       // start() reports its listen failures (NO_PORT included) through onError itself; anything else is reported here
       if (!e.listenReported) report('server:listen', err);
+      directionHub.stop();
       await board.close();
       return false;
     }
@@ -969,11 +993,12 @@ export function createServerHost(options) {
     try {
       await fs.mkdir(stateDir, { recursive: true });
       if (adopted) {
-        if (JSON.stringify(adopted) !== (await readLock()).text) { await e.board.close(); return LOST; }
+        if (JSON.stringify(adopted) !== (await readLock()).text) { e.directionHub.stop(); await e.board.close(); return LOST; }
         if (text !== JSON.stringify(adopted)) await replaceFile(lockPath, text);
       } else if (replaces) await replaceFile(lockPath, text);
       else await fs.writeFile(lockPath, text, { flag: 'wx' });
     } catch (err) {
+      e.directionHub.stop();
       await e.board.close();
       if (err && err.code === 'EEXIST') return LOST;
       report('server:lock', new Error(`server.lock을 만들지 못함: ${err.code || err.message}`));
@@ -981,6 +1006,7 @@ export function createServerHost(options) {
     }
     Object.assign(e, { port, url: urlOf(port), rec, text });
     registry().servers.set(key, e);
+    void e.directionHub.refreshNow();
     e.ownerTimer = unref(timers.setInterval(() => serial(key, () => ownerTick(e)), CHECK_EVERY_MS));
     if (await writeServerJson(e)) recover('server:lock');
     await stopWant(true);
@@ -1064,6 +1090,7 @@ export function createServerHost(options) {
           const lock = await readLock();
           if (lock.text !== mine.text) return notServing(null);
           mine.timers.clearTimeout(mine.graceTimer);
+          mine.directionHub?.stop();
           mine.timers.clearInterval(mine.ownerTimer);
           if (mine.pollTimer) mine.timers.clearInterval(mine.pollTimer);
           if (!mine.graceTimer) {
@@ -1209,6 +1236,7 @@ export function createServerHost(options) {
       try {
         const e = entry();
         if (e && e.driver === self) {
+          e.directionHub?.stop();
           if (['reload', 'new', 'resume', 'fork'].includes(reason)) {
             if (!e.graceTimer) e.graceTimer = unref(e.timers.setTimeout(() => serial(key, async () => {
               if (entry() !== e || !e.graceTimer) return;
@@ -1235,6 +1263,7 @@ export function createServerHost(options) {
 
   function notifyPublished() {
     const e = entry();
+    e?.directionHub?.scheduleRefresh();
     if (e && e.clients > 0) rebroadcast(e); // never rejects; without a browser there is nobody to tell
   }
 
