@@ -300,6 +300,10 @@ details[open] > summary .chev { transform: rotate(90deg); }
 .project-home .cover .ph-lookup { width: 100%; max-width: 28rem; grid-template-columns: auto minmax(0, 1fr) auto auto; }
 .project-home .ph-lookup strong, .project-home .ph-lookup [role="status"]:empty { display: none; }
 .project-home .ph-lookup small { grid-column: auto; }
+.project-home .ph-lookup button { max-width: 6em; }
+.project-home .ph-lookup button span, .project-filters .sh-chip b {
+  display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .project-home .ph-lookup, .project-home small, .project-home .ph-meta { font-size: var(--small); color: var(--b-dim); }
 .project-home .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sheet-gap); }
 @media (min-width: 1440px) {
@@ -330,7 +334,9 @@ details[open] > summary .chev { transform: rotate(90deg); }
 .project-filters {
   display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2);
 }
-.project-home .project-filters .sh-chip { font-size: var(--small); }
+.project-home .project-filters .sh-chip {
+  display: flex; align-items: center; justify-content: center; max-width: 100%; font-size: var(--small); white-space: nowrap;
+}
 .project-home .project-filters [aria-pressed="true"] { background: var(--b-tint); color: var(--b-accent); }
 .project-filters .sh-chip b { margin-inline-start: var(--sp-1); }
 .project-filters .ph-meta { margin: 0; }
@@ -415,7 +421,7 @@ details[open] > summary .chev { transform: rotate(90deg); }
   .project-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .project-filters .ph-meta { grid-column: 1 / -1; }
   .project-filters .ph-meta:empty { display: none; }
-  .project-home .project-filters .sh-chip { padding-inline: var(--sp-1); font-size: var(--fs-sm); white-space: normal; }
+  .project-home .project-filters .sh-chip { padding-inline: var(--sp-1); font-size: var(--fs-sm); }
   .app { grid-template-columns: minmax(0, 1fr); }
   .overview :is(.sumline, .note, .sec h2), .overview .sess > .sessh { line-height: var(--lh); }
   .overview .sess > .sessh { grid-template-areas: "c k . time" ". t t t" ". h h h" ". p p p"; }

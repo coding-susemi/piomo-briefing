@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import { PROJECT_ID } from './board-ledger.mjs';
-import { sanitizeHubText } from './direction-sources.mjs';
+import { sourceSanitizer } from './direction-sources.mjs';
 import { decisionValueErrors } from './schema.mjs';
 import { waitingItems } from './waiting.mjs';
 
@@ -11,7 +11,6 @@ const day = 86400000;
 const arr = value => Array.isArray(value) ? value : [];
 const records = value => arr(value).filter(v => v && typeof v === 'object' && !Array.isArray(v));
 const str = value => typeof value === 'string' ? value.trim() : '';
-const clean = value => sanitizeHubText(str(value)).replace(/\s+/g, ' ').slice(0, 1024);
 const positive = id => Number.isSafeInteger(id) && id > 0;
 const lookup = (table, key) => table instanceof Map ? table.get(key) : table && Object.hasOwn(table, key) ? table[key] : undefined;
 const transient = new Set(`age ageMs ageSeconds polledAt polling pollAt now generatedAt checkedAt ack acknowledged
@@ -90,7 +89,6 @@ function activity(row) {
   return null;
 }
 const newest = (a, b) => (b.at ?? -Infinity) - (a.at ?? -Infinity) || a.id.localeCompare(b.id);
-const label = row => clean(row.title || row.name || row.task || row.summary || row.text || row.note || row.items?.[0] || row.key);
 const state = row => str(row.status || row.state).toLowerCase();
 const approved = 'completed_plan_okay_awaiting_execute';
 const completed = new Set(['completed', 'done', 'closed', 'complete', 'completed_and_pushed', 'completed_installed_on_device', approved]);
@@ -109,7 +107,7 @@ function classify(event) {
   return 'implementation';
 }
 
-function eventStore(ownerState, now) {
+function eventStore(ownerState, now, clean) {
   const events = new Map();
   function emit({ seed, projectKey, kind, tier, at, title, summary, ...fields }) {
     if (!projectKey) return;
@@ -130,6 +128,7 @@ function eventStore(ownerState, now) {
 }
 
 function reconcileLanes(ctx, sources) {
+  const { clean, label } = ctx;
   const { queue = {}, lanes, coverage } = sources;
   const known = coverage?.queue === 'ok' && Array.isArray(queue.activeLanes)
     && queue.activeLanes.every(row => str(row?.key || row?.laneKey || row?.id || row?.laneId));
@@ -217,6 +216,7 @@ function reconcileLanes(ctx, sources) {
 }
 
 function followUps(ctx, queue, laneScope) {
+  const { clean, label } = ctx;
   const add = (kind, row, tier = 2) => {
     const title = label(row);
     if (!title || terminal(row)) return;
@@ -268,7 +268,7 @@ function committed(ctx, revisions) {
       const current = rev === head;
       if (current) reported.add(JSON.stringify([projectId, sourceSessionId]));
       ctx.emit({ projectKey: projectId, kind: 'report', seed: [reportId, rev], reportId, rev, at: timestamp(at),
-        sessionId: sourceSessionId, title: label(payload) || '보고서', summary: payload.summary || payload.headline,
+        sessionId: sourceSessionId, title: ctx.label(payload) || '보고서', summary: payload.summary || payload.headline,
         previews: reportImages(payload, sourceReportId ?? payload.id), tier: current ? 3 : null });
     }
   }
@@ -363,7 +363,7 @@ function questions(ctx, snapshot, sessions) {
 }
 
 const noise = /^(?:tool(?:[ _-]?(?:call|result|trace|use))?|rpc|jsonrpc|worker[ _-]?heartbeat|heartbeat)$/i;
-function conversation(entry, projectKey, readError) {
+function conversation(entry, projectKey, readError, clean) {
   const meta = entry.meta ?? {};
   const briefs = records(entry.briefs);
   const last = briefs.at(-1);
@@ -382,7 +382,7 @@ function conversation(entry, projectKey, readError) {
         count++;
         return;
       }
-      if (text) blocks.push({ block, text, truth: str(item.truth) || 'unverified' });
+      if (text) blocks.push({ block, text, truth: clean(item.truth) || 'unverified' });
     });
   }
   const view = { sessionId: entry.sid, title: clean(brief.title || meta.title || entry.sid), blocks,
@@ -391,6 +391,7 @@ function conversation(entry, projectKey, readError) {
 }
 
 function projectViews(ctx, sessions, { tracks, inbox }) {
+  const { clean } = ctx;
   const groups = new Map();
   const missing = '확인된 내용 없음';
   for (const s of [...sessions.values()].sort((x, y) => (y.at ?? -Infinity) - (x.at ?? -Infinity))) {
@@ -459,6 +460,9 @@ export function searchArchive(index, { q, query, projectKey, category, bookmarke
 export function buildDirectionModel({ snapshot = {}, committedReports = [], registry = {}, sources = {}, ownerState = {},
   now, canReadProject = () => true }) {
   if (!Number.isFinite(now)) throw new TypeError('Missing or invalid direction clock');
+  const sanitize = sourceSanitizer(sources);
+  const clean = value => sanitize(str(value)).replace(/\s+/g, ' ').slice(0, 1024);
+  const label = row => clean(row.title || row.name || row.task || row.summary || row.text || row.note || row.items?.[0] || row.key);
   const entries = records(snapshot.sessions).filter(s => str(s.sid));
   const scope = projectScope(registry, entries, canReadProject);
   const confirmed = new Map();
@@ -466,7 +470,7 @@ export function buildDirectionModel({ snapshot = {}, committedReports = [], regi
     const text = clean(value);
     if (key && text && (!confirmed.has(key) || (at ?? -Infinity) > (confirmed.get(key).at ?? -Infinity))) confirmed.set(key, { text, at });
   }
-  const ctx = { ...eventStore(ownerState, now), now, ownerState, scope, confirmed, confirm };
+  const ctx = { ...eventStore(ownerState, now, clean), clean, label, now, ownerState, scope, confirmed, confirm };
   const queue = sources.queue ?? {};
   const lanes = reconcileLanes(ctx, sources);
   const { tracks } = lanes;
@@ -482,7 +486,7 @@ export function buildDirectionModel({ snapshot = {}, committedReports = [], regi
     const sessionId = entry.sid;
     const projectKey = scope.sessionKeys.get(sessionId);
     if (!projectKey) continue;
-    const s = conversation(entry, projectKey, errors.has(sessionId));
+    const s = conversation(entry, projectKey, errors.has(sessionId), clean);
     sessions.set(sessionId, s);
     if (completed.has(state(s.brief)) && !reported.has(JSON.stringify([projectKey, sessionId]))) {
       ctx.emit({ kind: 'brief', projectKey, sessionId, seed: [sessionId, entry.briefs.at(-1).seq], tier: 3,

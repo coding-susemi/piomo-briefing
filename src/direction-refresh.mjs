@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { readProjectRegistry } from './project-registry.mjs';
 import { listReportRevisions } from './report-versions.mjs';
-import { createSourceCache, readDirectionSources, readDirectionSourcesSync } from './direction-sources.mjs';
+import { createSourceCache, readDirectionSources, readDirectionSourcesSync, sameDirectionSources } from './direction-sources.mjs';
 import { buildDirectionModel, directionId, searchArchive } from './direction-model.mjs';
 import { applyDirectionAction, DirectionStateError, readDirectionOwnerState } from './direction-state.mjs';
 import { DIRECTION_LATEST_JSON, publishDirectionHubLocked, readDirectionArtifact } from './direction-publication.mjs';
@@ -123,7 +123,7 @@ export function createDirectionHubController({
     if (!active()) return skipped('stopped');
     const board = store.readText('published.json');
     if (polling && current && current.board === board && at - current.model.generatedAt < 60000
-      && isDeepStrictEqual(current.sources, sources) && current.model.ownerRevision === readDirectionOwnerState(store).revision
+      && sameDirectionSources(current.sources, sources) && current.model.ownerRevision === readDirectionOwnerState(store).revision
       && isDeepStrictEqual(verified(stateDir), current.descriptor)) {
       const installed = await readInstalledGeneration();
       if (!active()) return skipped('stopped');

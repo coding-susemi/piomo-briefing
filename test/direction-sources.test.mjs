@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { buildDirectionModel } from '../src/direction-model.mjs';
-import { createSourceCache, readDirectionSources, readDirectionSourcesSync, sanitizeHubText } from '../src/direction-sources.mjs';
+import { createSourceCache, readDirectionSources, readDirectionSourcesSync, sameDirectionSources, sanitizeHubText } from '../src/direction-sources.mjs';
 
 const fixture = join(import.meta.dirname, 'fixtures', 'direction-hub');
 const serialize = ({ queue, lanes, coverage }) => JSON.stringify({ queue, lanes: [...lanes], coverage });
@@ -31,6 +31,23 @@ test('sanitization checks the full field and normalized home paths', () => {
 
 for (const read of [readDirectionSources, readDirectionSourcesSync]) {
   const prefix = read.name;
+
+  test(`${prefix}: private-only changes invalidate polling without exposing tokens on the snapshot`, async t => {
+    const doriStateDir = sandbox(t);
+    writeQueue(doriStateDir, { serial: 'synthetic-unit' });
+    const first = await read({ doriStateDir });
+    assert.ok(Object.isFrozen(first));
+    assert.deepEqual(Reflect.ownKeys(first), ['queue', 'lanes', 'coverage']);
+    assert.doesNotMatch(serialize(first), /synthetic-unit/);
+    assert.ok(sameDirectionSources(first, await read({ doriStateDir })));
+    writeQueue(doriStateDir, { serial: 'different-unit' });
+    const second = await read({ doriStateDir });
+    assert.deepEqual(first, second);
+    assert.equal(sameDirectionSources(first, second), false);
+    const snapshot = { sessions: [{ sid: 's', meta: { title: 'synthetic-unit' } }] };
+    const title = sources => buildDirectionModel({ sources, snapshot, now: 100 }).projects[0].title;
+    assert.deepEqual([title(first), title(second)], ['[REDACTED]', 'synthetic-unit']);
+  });
 
   for (const activeLanes of [undefined, null, {}, [null], [{}], [{ key: '' }], [{ id: 'ok' }, { laneKey: ' ' }], [{ key: 'mon_private' }], []]) {
     test(`${prefix}: active coverage requires an explicit valid list (input: ${JSON.stringify(activeLanes)})`, async t => {

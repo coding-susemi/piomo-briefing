@@ -1,9 +1,13 @@
 // allow: SIZE_OK — the assigned single-file regression suite covers the full direction model.
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
+import { readDirectionSourcesSync } from '../src/direction-sources.mjs';
 import {
   buildDirectionModel, directionId, directionVersion, normalizeProjectKey, searchArchive, trackKey,
 } from '../src/direction-model.mjs';
+import { tempDir } from './helpers/temp.mjs';
 
 const now = 1798582115000;
 const day = 86400000;
@@ -18,6 +22,29 @@ const sources = (queue, lanes = []) => ({
 const build = (input) => buildDirectionModel({ now, registry, ...input });
 const titles = rows => rows.map(r => r.title).sort();
 const approved = 'completed_plan_okay_awaiting_execute';
+
+test('queue secrets cannot echo through briefing inbox, conversations, archive or search', t => {
+  const { dir } = tempDir(t, 'brief-direction-privacy-');
+  writeFileSync(join(dir, 'work-queue.json'), JSON.stringify({
+    s25Installs: [{ serial: 'ＦakeUnitXYZ' }, { serial: 7654321 }],
+  }));
+  const echo = 'Checked fakeUNIT\u200bxyz';
+  const brief = { title: echo, headline: echo, next: 'Test 7654321', changes: [{ text: echo }], done: [{ text: '7654321' }] };
+  const snapshot = { sessions: [session('s', { projectId: a }, { ...brief, status: 'done' }), session('current', { projectId: a }, brief)] };
+  const model = build({ snapshot, sources: readDirectionSourcesSync({ doriStateDir: dir }) });
+  const hidden = '[REDACTED]';
+  for (const rows of [model.inbox.tier3, model.archive]) {
+    assert.deepEqual(rows.map(row => [row.title, row.summary]), [[hidden, hidden]]);
+  }
+  const [project] = model.projects;
+  assert.deepEqual([project.summary.current, project.summary.next], [hidden, hidden]);
+  for (const view of project.sessions) {
+    assert.equal(view.title, hidden);
+    assert.deepEqual(view.blocks.map(block => block.text), [hidden, hidden]);
+  }
+  assert.deepEqual(searchArchive(model.index, { q: 'fakeunitxyz' }), []);
+  assert.doesNotMatch(JSON.stringify(model), /fakeunit|7654321/i);
+});
 
 test('canonical hashes ignore field order, but only versions ignore polling and local flags', () => {
   const seed = { key: 'lane', rev: 1 };

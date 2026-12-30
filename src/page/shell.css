@@ -82,7 +82,7 @@
 /* Project Board: one persistent workspace rail. The same width positions a contextual peek. */
 .sh-projects { --sh-rail-w: var(--rail); }
 .sh-rail-hybrid {
-  align-items: stretch; gap: var(--sp-1); padding: var(--sp-4); border-right: 1px solid var(--b-edge);
+  align-items: stretch; gap: var(--sp-1); padding: var(--sp-4) var(--sp-4) 0; border-right: 1px solid var(--b-edge);
   background: var(--b-side); color: var(--b-ink); font-size: var(--body);
 }
 .sh-brand {
@@ -103,7 +103,8 @@
 #sh-global { display: flex; flex: 1; flex-direction: column; gap: var(--sp-3); overflow-y: auto; scrollbar-width: thin; }
 .sh-destinations { display: grid; flex: none; }
 .sh-project-list, .sh-profile { border-top: 1px solid var(--b-edge); padding-top: var(--sp-3); }
-.sh-project-list { min-height: calc(2 * var(--hit)); overflow-y: auto; scrollbar-width: thin; }
+/* Keep the last link's breathing room inside the scrollport, not over its hit area. */
+.sh-project-list { flex: none; padding-bottom: var(--sp-4); }
 .sh-project-list h2 { margin: 0 var(--sp-3) var(--sp-1); }
 .sh-rail-hybrid .sh-proj-link { padding-inline: var(--sp-2); font-size: var(--small); overflow-wrap: anywhere; }
 .sh-proj-link .emblem {
@@ -113,7 +114,7 @@
 .sh-proj-link .e1 { color: var(--aqua); background: var(--sea); }
 .sh-proj-link .e2 { color: var(--amber); background: var(--sand); }
 .sh-proj-link .e3 { color: var(--blue); background: var(--ice); }
-.sh-profile { display: grid; flex: none; gap: var(--sp-1); margin-top: auto; padding-inline: var(--sp-3); overflow-wrap: anywhere; }
+.sh-profile { display: grid; flex: none; gap: var(--sp-1); padding-inline: var(--sp-3); overflow-wrap: anywhere; }
 .sh-rail-hybrid :is(button, .sh-proj-link):hover { background: var(--b-hover); }
 .sh-rail-hybrid :is(.sh-rb.on, [aria-current="page"], [aria-expanded="true"]) {
   color: var(--b-accent); background: var(--b-tint); box-shadow: none; font-weight: var(--fw-semibold);

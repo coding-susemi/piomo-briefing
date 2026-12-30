@@ -27,7 +27,7 @@
     return `<form class="ph-lookup" aria-label="조회 ID로 열기" data-lookup novalidate>
       <strong>조회 ID로 열기</strong><label for="ph-lookup">조회 ID</label>
       <input id="ph-lookup" name="lookupId" autocomplete="off" spellcheck="false" aria-describedby="ph-hint ph-result">
-      <button type="submit">열기</button><small id="ph-hint">12자를 입력하세요</small>
+      <button type="submit"><span>열기</span></button><small id="ph-hint">12자를 입력하세요</small>
       <span id="ph-result" role="status"></span></form>`;
   }
   function elapsed(at, generatedAt, fallback) {

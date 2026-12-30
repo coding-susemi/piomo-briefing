@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import nodeFs from 'node:fs';
 import { homedir } from 'node:os';
 import { join, posix, relative, win32 } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { redactText } from './redact-patterns.mjs';
 
 const freeze = Object.freeze;
@@ -229,6 +230,17 @@ export function sanitizeHubText(raw, denySet = []) {
   return sanitize(raw, Array.from(denySet, foldToken));
 }
 
+// Keep normalized tokens private, even when a source snapshot is inspected or serialized.
+const deniedByQueue = new WeakMap();
+export function sourceSanitizer({ queue }) {
+  const deny = deniedByQueue.get(queue) ?? [];
+  return text => sanitize(text, deny);
+}
+
+export function sameDirectionSources(a, b) {
+  return isDeepStrictEqual(a, b) && isDeepStrictEqual(deniedByQueue.get(a?.queue), deniedByQueue.get(b?.queue));
+}
+
 function secrets(queue, lanes) {
   const deny = new Set();
   const pending = [queue, ...lanes.values()];
@@ -310,6 +322,7 @@ function snapshot(source, parts, coverage) {
   }
   const reject = () => { throw new TypeError('read-only lanes'); };
   for (const method of ['set', 'delete', 'clear']) Object.defineProperty(lanes, method, { value: reject });
+  deniedByQueue.set(queue, deny);
   return freeze({ queue: freeze(queue), lanes: freeze(lanes), coverage: freeze(coverage) });
 }
 

@@ -24,6 +24,26 @@ test('polish: rail starts with home, retains every destination on opt-in, and to
   assert.match(S.tabs(fixture, st), /class="sh-topen" data-sh="toggleSide"/);
 });
 
+test('polish: bootstrap respects a preset theme until an explicit choice, including system', () => {
+  const e = env(), S = e.ctx.BriefShell, page = e.app.ownerDocument.documentElement;
+  page.setAttribute('data-theme', 'dark');
+  e.page.receive(fixture);
+  assert.equal(page.getAttribute('data-theme'), 'dark');
+  assert.equal(JSON.parse(S.serialize(e.page.state.ui)).theme, undefined);
+  const root = e.app.querySelector('[data-shell]');
+  page.setAttribute('data-theme', 'light');
+  S.sync(root, e.page.state.ui);
+  assert.equal(page.getAttribute('data-theme'), 'light');
+  e.fire(e.byId.rail.querySelector('[data-key="settings"]'), 'click');
+  for (const theme of ['system', 'dark', 'light', 'system']) {
+    e.fire(e.byId.side.querySelector(`[data-sh="theme"][data-key="${theme}"]`), 'click');
+    assert.equal(page.getAttribute('data-theme'), theme);
+    page.setAttribute('data-theme', theme === 'dark' ? 'light' : 'dark');
+    S.sync(root, S.reduce(null, { type: 'load', json: S.serialize(e.page.state.ui) }));
+    assert.equal(page.getAttribute('data-theme'), theme);
+  }
+});
+
 test('hybrid: the same rail switches modes and only contextual destinations open the side panel', () => {
   const e = env();
   e.page.receive(fixture);

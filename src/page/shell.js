@@ -395,7 +395,10 @@
       if (typeof raw.sideOpen === 'boolean') st.sideOpen = raw.sideOpen;
       if (typeof raw.sideWidth === 'number' && isFinite(raw.sideWidth)) st.sideWidth = clampW(raw.sideWidth);
       if (VIEWS.indexOf(raw.view) >= 0) st.view = raw.view;
-      if (raw.theme === 'dark' || raw.theme === 'light') st.theme = raw.theme;
+      if (['light', 'dark', 'system'].includes(raw.theme)) {
+        st.theme = raw.theme;
+        st.themeChosen = true;
+      }
       if (raw.uiGen === UI_GEN) st.uiGen = UI_GEN;
       st.showOffice = raw.showOffice === true;
       if (keys(FILTERS).indexOf(raw.filter) >= 0) st.filter = raw.filter;
@@ -440,7 +443,7 @@
     if (!a) return st;
     switch (a.type) {
       case 'theme':
-        return ['light', 'dark', 'system'].indexOf(a.key) < 0 ? st : patched(st, { theme: a.key });
+        return ['light', 'dark', 'system'].indexOf(a.key) < 0 ? st : patched(st, { theme: a.key, themeChosen: true });
       case 'toggleOffice':
         return st.officeHidden ? patched(st, { showOffice: !st.showOffice }) : st;
       case 'officeRoute':
@@ -505,7 +508,7 @@
   function serialize(st) {
     return JSON.stringify({
       sideOpen: st.sideOpen, sideWidth: st.sideWidth, view: st.storedOfficeView ? 'office' : st.view, filter: st.filter, favs: st.favs, tabs: st.tabs,
-      theme: st.theme === 'system' ? undefined : st.theme, showOffice: st.showOffice || undefined,
+      theme: st.theme === 'system' && !st.themeChosen ? undefined : st.theme, showOffice: st.showOffice || undefined,
       uiGen: st.uiGen === UI_GEN ? UI_GEN : undefined,
       pinned: st.pinned, active: st.active, sub: st.sub, seen: st.seen, absent: st.absent,
       tabSchema: 2, shown: st.shown, follow: st.follow
@@ -911,8 +914,8 @@
       '<button type="button" class="sh-menu" data-sh="toggleMenu" aria-controls="sh-global" aria-expanded="' + (st.menuOpen === true) +
       '">' + (st.menuOpen ? '닫기' : '메뉴') + '</button>' +
       '<div id="sh-global"><div class="sh-destinations">' + buttons.plans + buttons.memento + buttons.settings +
-      buttons.conv + buttons.inbox + buttons.archive + (buttons.office || '') + '</div>' +
-      '<section class="sh-project-list"><h2>프로젝트</h2>' + projectLinks(model, st) + '</section>' + profileFooter(st) + '</div>';
+      buttons.conv + buttons.inbox + buttons.archive + (buttons.office || '') + '</div>' + profileFooter(st) +
+      '<section class="sh-project-list"><h2>프로젝트</h2>' + projectLinks(model, st) + '</section></div>';
   }
   function rail(model, st) {
     var n = badge(model, st), hybrid = st.projectBoard === true;
@@ -1032,7 +1035,11 @@
     root.classList[mark]('sh-projects');
     if (rail) rail.classList[mark]('sh-rail-hybrid');
     var page = root.ownerDocument && root.ownerDocument.documentElement;
-    if (page && page.setAttribute) page.setAttribute('data-theme', st.theme || 'system');
+    // An implicit default must not reset a theme supplied by the host between renders.
+    var preset = page?.getAttribute?.('data-theme');
+    if (page && page.setAttribute && (st.themeChosen || st.theme !== 'system' || !['light', 'dark'].includes(preset))) {
+      page.setAttribute('data-theme', st.theme || 'system');
+    }
     var view = viewOf(st);
     var side0 = root.getAttribute('data-side'), peek0 = root.getAttribute('data-peek');
     var panel = panelState(st), side = panel.side, peek = String(panel.peek);
