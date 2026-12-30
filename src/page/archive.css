@@ -1,0 +1,123 @@
+/* The Direction shell owns scrolling and the rail. */
+.dh-archive {
+  padding-inline: clamp(16px, 1.8vw, 24px);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.dh-ar-facets, .dh-ar-fields, .dh-ar-fields label, .dh-ar-body,
+.dh-ar-resume[open] > div, .dh-ar-resume label {
+  display: grid;
+  gap: var(--sp-2);
+}
+.dh-ar-facets {
+  gap: var(--sp-4);
+  padding-bottom: var(--sp-4);
+  border-bottom: 1px solid var(--b-edge);
+}
+.dh-ar-fields {
+  align-items: end;
+  grid-template-columns: minmax(0, 11fr) minmax(0, 9fr);
+  gap: var(--sp-3);
+}
+.dh-ar-fields label, .dh-ar-resume label, .dh-ar-count {
+  color: var(--b-dim);
+  font-size: max(var(--fs-base), var(--small));
+  font-weight: var(--fw-medium);
+}
+.dh-ar-fields label { gap: var(--sp-1); }
+.dh-ar-fields .dh-ar-search { grid-column: 1 / -1; position: relative; }
+.dh-ar-search .ic {
+  position: absolute;
+  align-self: center;
+  left: var(--sp-3);
+  pointer-events: none;
+}
+.dh-archive :is(input, select, textarea) {
+  width: 100%;
+  min-height: var(--hit);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--b-line);
+  border-radius: var(--r-md);
+  background: var(--b-card);
+  color: var(--b-ink);
+  font: inherit;
+  font-size: max(var(--fs-base), 1rem);
+  font-weight: var(--fw-regular);
+}
+.dh-archive :is(input, select, textarea):hover { border-color: var(--b-accent); }
+.dh-archive select { cursor: pointer; text-overflow: ellipsis; }
+.dh-archive input[type="search"] { padding-left: calc(var(--sp-6) + 1em); }
+.dh-archive input::placeholder { color: var(--b-dim); opacity: 1; }
+.dh-ar-filters, .dh-ar-count, .dh-ar-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.dh-ar-filters { justify-content: space-between; }
+.dh-archive .dh-ar-primary, .dh-archive .dh-ar-primary:enabled:hover {
+  background: var(--b-accent);
+  border-color: var(--b-accent);
+  color: var(--b-on);
+}
+.dh-archive .dh-ar-primary:enabled:hover, .dh-archive summary:hover {
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+.dh-archive .dh-ar-primary:enabled:active { color: var(--b-accent); background: var(--b-tint); }
+.dh-ar-count { gap: var(--sp-4); }
+.dh-ar-grid.dh-grid { grid-template-columns: minmax(0, 1fr); }
+.dh-ar-grid:has(.dh-ar-resume[open]) { align-items: start; }
+.dh-ar-grid .dh-panel {
+  grid-template-rows: 1fr auto;
+  justify-items: stretch;
+  gap: var(--sp-4);
+}
+.dh-ar-body { align-content: start; }
+.dh-ar-body time { margin-left: auto; }
+.dh-ar-body p, .dh-ar-resume p { color: var(--b-dim); max-width: 72ch; }
+.dh-ar-body .dh-id { font-family: var(--font-mono); }
+.dh-ar-preview img { display: block; max-width: 100%; height: auto; }
+.dh-ar-resume {
+  align-self: end;
+  border-top: 1px solid var(--b-edge);
+  padding-top: var(--sp-2);
+}
+.dh-archive summary {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: var(--hit);
+  color: var(--b-accent);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+  border-radius: var(--r-md);
+}
+.dh-archive summary::-webkit-details-marker { display: none; }
+.dh-archive summary:active { background: var(--b-tint); }
+.dh-ar-resume[open] > summary .ic { transform: rotate(180deg); }
+.dh-ar-resume:not([open]) > div { display: none; }
+.dh-ar-resume[open] > div { margin-top: var(--sp-2); gap: var(--sp-3); }
+.dh-ar-resume textarea { resize: vertical; }
+.dh-ar-resume [data-dh-action="memo_add"] { justify-self: start; }
+@container (max-width: 30rem) {
+  .dh-ar-filters .dh-filters { display: flex; width: 100%; }
+  .dh-ar-filters .dh-button { padding-inline: var(--sp-2); }
+}
+@container (max-width: 18rem) {
+  .dh-ar-fields { grid-template-columns: minmax(0, 1fr); }
+}
+@container (min-width: 48rem) {
+  .dh-ar-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 24%) minmax(0, 18%); }
+  .dh-ar-fields .dh-ar-search { grid-column: auto; }
+}
+@media (min-width: 1024px) {
+  .dh-ar-grid.dh-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 1440px) {
+  .dh-ar-grid.dh-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (min-width: 1920px) {
+  .dh-ar-grid.dh-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
