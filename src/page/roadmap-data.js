@@ -31,7 +31,7 @@
     cache[flight.kind] = { id: flight.id, items: error ? [] : body.items, error: error };
     refresh();
   }
-  // Share the reviewed classic-script sink; both providers build local stems from validated IDs.
+  // Share the reviewed classic-script sink; providers build local stems from validated IDs.
   function appendSnapshot(sc, stem) {
     sc.src = stem + '.js';
     g.document.head.appendChild(sc);
@@ -41,6 +41,15 @@
       kind === 'detail' && g.BriefBoardRouter.parseBoardRoute('/p/' + id)?.kind === 'project';
     if (!validId || !/^[a-f0-9]{64}$/.test(key)) throw new TypeError('Invalid project artifact');
     appendSnapshot(sc, 'project-data/' + key + '/' + kind + '-' + id);
+  }
+  function directionScript(sc, key, kind, id) {
+    if (kind === 'latest' && key === 'latest' && id === '') return appendSnapshot(sc, 'direction-hub/data/latest');
+    if (typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key) || typeof id !== 'string' ||
+        !(kind === 'detail' ? /^dh_[0-9a-f]{32}$/.test(id) :
+          (kind === 'inbox' || kind === 'tracks' || kind === 'archive') && /^\d+$/.test(id))) {
+      throw new TypeError('Invalid direction artifact');
+    }
+    appendSnapshot(sc, 'direction-hub/data/' + key + '/' + kind + '-' + id);
   }
   function load(kind, id) {
     id = String(id);
@@ -167,5 +176,5 @@
     if (el) el.focus({ preventScroll: true });
     return Boolean(el);
   }
-  g.BriefRoadmapData = { view: view, controls: controls, bind: bind, projectScript: projectScript };
+  g.BriefRoadmapData = { view: view, controls: controls, bind: bind, projectScript: projectScript, directionScript: directionScript };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
