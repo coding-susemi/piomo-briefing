@@ -30,14 +30,14 @@ test('hybrid: the same rail switches modes and only contextual destinations open
   const S = e.ctx.BriefShell, root = e.app.querySelector('[data-shell]'), rail = e.byId.rail;
   const st = { ...S.defaults(), projectBoard: true, view: 'home' };
   assert.match(S.skeleton(st), /<nav id="rail" class="sh-rail sh-rail-hybrid"/);
-  for (const view of ['home', 'project', 'plans', 'memento']) {
+  for (const view of ['home', 'project', 'plans', 'memento', 'conv', 'inbox', 'archive']) {
     S.sync(root, { ...st, view, peek: true });
     assert.equal(root.classList.contains('sh-projects'), true);
     assert.equal(rail.classList.contains('sh-rail-hybrid'), true);
     assert.equal(root.getAttribute('data-side'), 'closed', view);
     assert.equal(root.getAttribute('data-peek'), 'false', view);
   }
-  for (const key of ['profiles', 'settings', 'conv', 'inbox', 'archive']) {
+  for (const key of ['profiles', 'settings']) {
     S.sync(root, S.reduce({ ...st, sideOpen: false }, { type: 'view', key }));
     assert.equal(root.getAttribute('data-side'), 'open', key);
   }
@@ -45,6 +45,43 @@ test('hybrid: the same rail switches modes and only contextual destinations open
   assert.equal(root.classList.contains('sh-projects'), false);
   assert.equal(rail.classList.contains('sh-rail-hybrid'), false);
   assert.equal(e.byId.rail, rail);
+});
+
+test('hybrid: zero projects need no catalogue, and Direction SSE replaces only the queue, not its draft', async () => {
+  const e = makeController({ abort: true, modules: ['icons', 'view', 'plan-view', 'board-router', 'project-hub',
+    'direction-data', 'direction-ui', 'inbox-view', 'archive-view', 'convo-view', 'shell', 'annotate'] });
+  const vm = { schema: 1, seq: 1, sessions: [], flags: { directionHub: true } };
+  e.page.receive(vm);
+  e.fire(e.byId.rail.querySelector('[data-key="inbox"]'), 'click');
+  assert.ok(e.byId.main.querySelector('.dh-inbox'), 'usable before the first descriptor arrives');
+  const row = { id: 'dh_' + '1'.repeat(32), version: 'a'.repeat(64), tier: 2, kind: 'note' };
+  async function publish(revision, items) {
+    const key = String(revision).repeat(64);
+    const common = { schema: 1, key, gen: 1, ownerRevision: revision, id: '', ok: true };
+    const latest = e.fetches.findLast(r => r.url === '/direction-hub/latest.json');
+    latest.resolve({ ok: true, json: async () => ({ ...common, kind: 'latest', coverage: {}, readOnly: false,
+      hasItems: !!items.length, counts: { inbox: items.length, archive: 0, tracks: 0 }, pages: { inbox: 1, archive: 1, tracks: 1 } }) });
+    await new Promise(resolve => setImmediate(resolve));
+    const inbox = e.fetches.find(r => r.url === `/direction-hub/inbox.json?key=${key}&page=0`);
+    inbox.resolve({ ok: true, json: async () => ({ ...common, kind: 'inbox', page: 0, totalPages: 1, items }) });
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  await publish(1, []);
+  e.page.receive({ ...vm, seq: 2 });
+  e.advance(500);
+  assert.equal(e.page.state.ui.view, 'inbox');
+  e.sources[0].emit('direction_hub_changed', { schema: 1 });
+  await publish(2, [{ ...row, title: 'first' }]);
+  const draft = e.byId.main.querySelector('[data-dh-draft]');
+  draft.value = 'unfinished';
+  e.fire(draft, 'input');
+  e.sources[0].emit('direction_hub_changed', { schema: 1 });
+  await publish(3, [{ ...row, title: 'updated' }]);
+  assert.match(e.byId.main.textContent, /updated/);
+  // controller-dom parses textarea children without deriving a value from them.
+  assert.equal(e.byId.main.querySelector('[data-dh-draft]').textContent, '\nunfinished');
+  assert.equal(e.page.state.seq, 2);
+  assert.deepEqual(e.errors, []);
 });
 
 test('hybrid phone: Menu exposes global links, Escape returns focus and navigation closes it', () => {

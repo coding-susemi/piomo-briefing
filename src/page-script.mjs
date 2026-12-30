@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 
 export const CLASSIC_SCRIPTS = [
   'page.js', 'view.js', 'roadmap-search.js', 'roadmap-data.js',
+  'direction-data.js', 'direction-ui.js', 'inbox-view.js', 'archive-view.js',
   'shell.js', 'board-router.js', 'project-hub.js', 'lesson-inbox.js',
   'assignee-panel.js', 'feedback-compose.js', 'feedback-view.js', 'cards-view.js',
   'convo-view.js', 'annotate.js', 'roadmap-view.js', 'workers-view.js',

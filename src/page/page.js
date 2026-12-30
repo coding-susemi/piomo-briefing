@@ -58,6 +58,8 @@
   var root, badge, statusEl, linkEl, errEl, applyTimer = null, releaseTimer = null, sessionJson = {}, glowTimers = {};
   var heldForBusy = false;
   var shell, main, sideList, rail, tabs, trimEl, router, routeReady = false;
+  var projects = false;
+  var directionViews = ['inbox', 'archive', 'conv'];
   var routeAlert, retryRoute, userNavigated = false;
   var profilesCtl = null;
   var profilesSaveAckPending = false;
@@ -163,8 +165,8 @@
       wrap.insertBefore(routeAlert, tabs);
       router = g.BriefBoardRouter.create({
         state: state, main: main, render: render,
-        enabled: function () { return state.ui.projectBoard; },
-        canRead: function (route) { return route.kind === 'office' || state.ui.projectBoard; },
+        enabled: function () { return projects; },
+        canRead: function (route) { return route.kind === 'office' || projects; },
         onOffice: function () {
           clearProject();
           state.ui = g.BriefShell.reduce(state.ui, { type: 'officeRoute', flags: state.model && state.model.flags });
@@ -183,6 +185,7 @@
         },
         onShell: function (entry) {
           if (!state.ui.projectBoard) return;
+          if (directionViews.includes(entry.briefingShell)) clearProject();
           state.ui.routeError = null;
           cardsRestore = entry.briefingShell === 'memento' ? entry.card : null;
           state.ui = g.BriefShell.reduce(state.ui, { type: 'view', key: entry.briefingShell });
@@ -342,6 +345,9 @@
   function isChecked(key) { return tick(function (s) { return s.getItem(key) === '1'; }) === true; }
   function onCheck(ev) {
     var t = ev.target;
+    if (t?.hasAttribute?.('data-dh-project')) return changeDirection({ projectKey: t.value });
+    if (t?.hasAttribute?.('data-dh-date-range')) return changeDirection({ dateRange: t.value });
+    if (t?.hasAttribute?.('data-dh-tier')) return changeDirection({ tier: t.value });
     var field = t && t.getAttribute && t.getAttribute('data-triage-field');
     if (field) {
       var id = t.closest('[data-triage]').getAttribute('data-triage');
@@ -623,6 +629,10 @@
     }
   }
   function mainKey() {
+    if (state.ui.projectBoard && directionViews.includes(state.ui.view)) {
+      var session = shownSid();
+      return state.ui.view === 'conv' && session ? 'conv:' + session + '/' + (state.ui.sub[session] || 'ov') : state.ui.view;
+    }
     if (state.ui.view === 'project') return 'project:' + state.ui.projectId;
     if (state.ui.view === 'profiles') return 'profiles';
     if (state.ui.view === 'plans' && g.BriefRoadmapView) return 'plans:' + (state.ui.roadmapSubView || 'board');
@@ -702,10 +712,11 @@
     // Administration changes the sidebar, not the selected report or pinned historical context.
     if (key === 'settings') return;
     var moving = key === 'memento' || key === 'plans';
-    if (moving || state.ui.projectId || g.history?.state?.briefingShell) {
+    var direction = directionViews.includes(key) && (!manual || state.ui.view !== 'conv');
+    if (moving || direction || state.ui.projectId || (g.history?.state?.briefingShell && !manual)) {
       router.remember();
       router.cancel();
-      var entry = moving ? { briefingShell: key } : { briefingBoard: true, context: { projectFilter: state.ui.projectFilter } };
+      var entry = moving || direction ? { briefingShell: key } : { briefingBoard: true, context: { projectFilter: state.ui.projectFilter } };
       if (g.history?.pushState) g.history.pushState(entry, '', state.transport === 'http' ? '/' : '#');
     } else router.cancel();
     if (!moving) clearProject();
@@ -722,11 +733,11 @@
     if (action.type === 'open' || action.type === 'active' || action.type === 'close' ||
         (action.type === 'view' && action.key !== 'settings')) hubPane = '';
     if ((state.ui.view === 'memento' || state.ui.view === 'office' || state.ui.view === 'project' ||
-        (state.ui.projectBoard && state.ui.view === 'home') || (state.ui.view === 'plans' && g.BriefRoadmapView)) && (action.type === 'open' || action.type === 'active')) {
+        (state.ui.projectBoard && ['home', 'inbox', 'archive'].includes(state.ui.view)) || (state.ui.view === 'plans' && g.BriefRoadmapView)) && (action.type === 'open' || action.type === 'active')) {
       state.ui = g.BriefShell.reduce(state.ui, { type: 'view', key: 'conv' });
     }
     state.ui = g.BriefShell.reduce(state.ui, action);
-    if (state.ui.projectBoard && ['home', 'plans', 'memento'].includes(state.ui.view)) state.ui.peek = false;
+    if (state.ui.projectBoard && ['home', 'plans', 'memento', 'conv', 'inbox', 'archive', 'project'].includes(state.ui.view)) state.ui.peek = false;
     if (action.type === 'toggleOffice' && state.ui.live && g.BriefAssigneePanel) {
       g.BriefAssigneePanel.telemetry({ action: 'toggle_office', source: 'settings', outcome: 'success' }, { token: boardToken() });
     }
@@ -748,7 +759,8 @@
   function focusKey(el) {
     var names = ['id', 'name', 'type', 'data-sh', 'data-act', 'data-key', 'data-sid', 'data-sub', 'data-id', 'data-dec',
       'data-opt', 'data-where', 'data-draft', 'data-field', 'data-session', 'data-copy', 'data-pf', 'data-agent', 'data-route',
-      'data-profile', 'data-main', 'data-memory', 'data-lane', 'data-target', 'data-index', 'data-triage-field'];
+      'data-profile', 'data-main', 'data-memory', 'data-lane', 'data-target', 'data-index', 'data-triage-field',
+      'data-dh-action', 'data-dh-target', 'data-dh-filter', 'data-dh-draft', 'data-dh-page', 'data-dh-search', 'data-dh-project', 'data-dh-date-range'];
     var key = [el.tagName];
     names.forEach(function (n) { key.push(el.getAttribute(n)); });
     if (el.getAttribute('type') === 'radio' || el.getAttribute('type') === 'checkbox') key.push(el.getAttribute('value'));
@@ -930,6 +942,120 @@
       feedbackMount = { host: host, controller: module.mount(host, opts) };
     }
   }
+  // Direction pages have their own snapshot clock. Never route their updates through the board seq gate.
+  var direction = g.BriefDirectionData, drafts = new Map();
+  var queries = { inbox: {}, archive: {}, conv: {} }, pages = {}, pendingReads = {};
+  var archiveSearch, writing = false, writeError = '';
+  function directionKind(view) { return view === 'conv' ? 'tracks' : view; }
+  function changeDirection(patch, page = 0) {
+    var view = state.ui.view;
+    queries[view] = { ...queries[view], ...patch, page };
+    delete pages[view];
+    delete pendingReads[view];
+    archiveSearch?.cancel();
+    render();
+  }
+  function readDirection(view, snapshot, debounce) {
+    var kind = directionKind(view), query = queries[view];
+    var local = state.transport === 'file', deferred = local && view === 'inbox' && query.filter === 'deferred';
+    var opts = { ...query, snapshotKey: snapshot.snapshotKey };
+    var request = pendingReads[view] = {};
+    function settle(page, error) {
+      if (pendingReads[view] !== request) return;
+      delete pendingReads[view];
+      if (error?.code !== 'SUPERSEDED') {
+        if (page && deferred) page = { ...page, items: page.items.filter(row => row.deferred || row.kind === 'deferred') };
+        if (page && local && view === 'inbox' && query.tier && query.tier !== 'all') {
+          page = { ...page, items: page.items.filter(row => row.tier === Number(query.tier)) };
+        }
+        pages[view] = { page, error };
+      }
+      if (state.ui.view === view) render();
+    }
+    if (debounce) {
+      archiveSearch = g.BriefArchive.createSearch(page => settle(page), error => settle(null, error));
+      archiveSearch.search(snapshot, query);
+      return;
+    }
+    var read = kind === 'archive' || deferred ? direction.loadArchive : kind === 'tracks' ? direction.loadTracks : direction.loadInbox;
+    read(opts).then(page => settle(page), error => settle(null, error));
+  }
+  function directionState(model) {
+    var view = state.ui.view;
+    if (archiveSearch && view !== 'archive') {
+      archiveSearch.cancel();
+      archiveSearch = null;
+      delete pendingReads.archive;
+    }
+    if (!direction || !state.ui.projectBoard || !directionViews.includes(view)) return null;
+    var snapshot = direction.getState(), result = pages[view];
+    if (snapshot.ready && !snapshot.loading && !result && !pendingReads[view]) readDirection(view, snapshot);
+    if (result?.error) Object.assign(snapshot, { degraded: true, status: 'error', readOnly: true });
+    if (pendingReads[view]) snapshot.loading = true;
+    snapshot[directionKind(view)] = result?.page;
+    snapshot.readOnly ||= !state.ui.live || !!model.publicMode || !!state.ui.publicMode;
+    return snapshot;
+  }
+  function bootstrapDirection(snapshot) {
+    archiveSearch?.cancel();
+    archiveSearch = null;
+    pages = {};
+    pendingReads = {};
+    var q = queries.inbox;
+    if (snapshot.inbox && !q.page && (!q.filter || q.filter === 'all') && (!q.tier || q.tier === 'all')) {
+      pages.inbox = { page: snapshot.inbox };
+    }
+    syncWorkspace(state.model || EMPTY);
+    render();
+  }
+  function searchDirection(value) {
+    archiveSearch?.cancel();
+    archiveSearch = null;
+    delete pendingReads.archive;
+    queries.archive = { ...queries.archive, q: value, page: 0 };
+    var snapshot = direction.getState();
+    var normalized = value.trim().normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '');
+    if (state.transport === 'file' || !snapshot.ready || !normalized || [...normalized].length > 100 || normalized.split(/\s+/).length > 8) {
+      if (!normalized && state.transport === 'http') return changeDirection({ q: '' });
+      render();
+      return;
+    }
+    delete pages.archive;
+    readDirection('archive', snapshot, true);
+  }
+  function directionClick(button) {
+    if (button.disabled) return;
+    var view = state.ui.view, data = button.dataset;
+    if (button.hasAttribute('data-dh-retry')) {
+      writeError = '';
+      direction.refresh();
+      render();
+    } else if (data.dhPage !== undefined) {
+      if (data.dhKind === directionKind(view) && data.snapshotKey === direction.getState().snapshotKey) {
+        changeDirection({}, Number(data.dhPage));
+      }
+    } else if (data.dhFilter !== undefined) {
+      changeDirection(view === 'archive' ? { category: data.dhFilter } : { filter: data.dhFilter });
+    } else if (data.dhTier !== undefined) changeDirection({ tier: data.dhTier });
+    else if (data.dhBookmarked !== undefined) changeDirection({ bookmarked: Number(data.dhBookmarked !== '1') });
+    else if (button.hasAttribute('data-dh-reset')) {
+      queries.archive = {};
+      changeDirection({});
+    } else if (data.dhAction && data.dhTarget && !writing && !directionState(state.model).readOnly) {
+      var targetId = data.dhTarget, action = data.dhAction;
+      var payload = { action, targetId, expectedVersion: data.dhVersion };
+      if (data.dhMemoId) payload.memoId = data.dhMemoId;
+      if (action === 'memo_add') payload.text = drafts.get(targetId) || '';
+      writing = true;
+      writeError = '';
+      direction.postAction(payload).then(function () {
+        if (action === 'memo_add' && drafts.get(targetId) === payload.text) drafts.delete(targetId);
+      }, function (error) {
+        writeError = error.code === 'STALE' ? '기록이 변경되었습니다. 내용을 확인한 뒤 다시 시도해 주세요.' : '저장하지 못했습니다. 내용을 확인하고 다시 시도해 주세요.';
+      }).finally(function () { writing = false; render(); });
+      render();
+    }
+  }
   function render() {
     syncRouteError();
     saveScroll();
@@ -954,7 +1080,8 @@
       region('rail', rail, g.BriefShell.rail(model, state.ui));
       region('side', sideList, g.BriefShell.side(model, state.ui));
       region('tabs', tabs, g.BriefShell.tabs(model, state.ui));
-      var s = currentSession();
+      var hub = directionState(model), list = hub && state.ui.view !== 'conv';
+      var s = list ? null : currentSession();
       var cards = state.ui.view === 'memento', office = state.ui.view === 'office';
       var project = state.ui.projectBoard && (state.ui.view === 'project' ||
         state.ui.view === 'settings' && state.ui.projectDetail && !state.ui.sourceSessionId);
@@ -963,7 +1090,12 @@
       var tools = !project && !cards && !office && !version && state.ui.view !== 'profiles' && state.ui.view !== 'plans' && projectTools(s, model);
       if (!cards && cardsView) { cardsView.destroy(); cardsView = null; cardsEpoch++; }
       var html;
-      if (project) {
+      if (list) {
+        var hubUi = { ...queries[state.ui.view], drafts, focus: state.ui.focus };
+        var ctx = { mode: state.transport, model };
+        html = state.ui.view === 'inbox' ? g.BriefInbox.render(hub, hubUi, ctx) : g.BriefArchive.render(hub, hubUi, ctx);
+        if (writing || writeError) html = g.BriefDirectionUI.banner(writing ? 'status' : 'error', writing ? '저장 중입니다.' : writeError) + html;
+      } else if (project) {
         var detail = state.ui.projectDetail;
         html = g.BriefProjectHub.render(detail, state.ui, {
           hybrid: true, generatedAt: model.generatedAt, rows: g.BriefView.projectRows(model, state.ui), comparison: detail?.comparison,
@@ -990,8 +1122,9 @@
           else html = html.slice(0, endBoard) + vanishedHost + html.slice(endBoard);
         }
       } else if (tools && tools.pane) html = tools.html + '<section id="hub-panel" data-pane="' + tools.pane + '"></section>';
-      else html = cards ? CARDS_REGION : office ? OFFICE_REGION : s ? (tools ? tools.html : '') + g.BriefConvo.render(s, state.ui, {
-        now: model.generatedAt, decision: findDecision, checked: isChecked, fold: foldStatus(s),
+      else html = cards ? CARDS_REGION : office ? OFFICE_REGION : s || (state.ui.projectBoard && state.ui.view === 'conv') ? (tools ? tools.html : '') + g.BriefConvo.render(s || null, state.ui, {
+        model, hub, transport: state.transport,
+        now: model.generatedAt, decision: findDecision, checked: isChecked, fold: s && foldStatus(s),
         reportVersion: version || null, focusPinId: routed ? state.ui.focusPinId : null,
         windowLive: g.BriefShell.windowLiveOf(model, state.ui) })
         : state.ui.active ? '<p class="empty">(지금 안 보임)</p>' : g.BriefView.renderOverview(model, state.ui);
@@ -1272,13 +1405,24 @@
     }
   }
 
+  function syncWorkspace(model) {
+    var directionHub = !!(model.flags && model.flags.directionHub === true) ||
+      !!(g.BriefDirectionData && g.BriefDirectionData.isReady());
+    state.ui.projectBoard = projects || directionHub;
+    if (state.ui.projectBoard && directionViews.includes(state.ui.view)) state.ui.peek = false;
+  }
   function show(model) {
-    var projects = !!router && g.BriefView.hasProjects(model);
-    if (!projects && state.ui.projectBoard) {
+    var hadProjects = projects;
+    projects = !!router && g.BriefView.hasProjects(model);
+    syncWorkspace(model);
+    if (!projects && hadProjects) {
       router.cancel();
+      var routed = state.ui.projectId || state.ui.view === 'project';
       clearProject();
-      state.ui = g.BriefShell.reduce(state.ui, { type: 'view', key: 'home' });
-      if (g.history?.replaceState) g.history.replaceState(null, '', state.transport === 'http' ? '/' : '#');
+      if (routed || !state.ui.projectBoard) {
+        state.ui = g.BriefShell.reduce(state.ui, { type: 'view', key: 'home' });
+        if (g.history?.replaceState) g.history.replaceState(null, '', state.transport === 'http' ? '/' : '#');
+      }
     }
     if (projects && state.ui.uiGen !== 'ab-hybrid-v1' && (model.projectCatalogue || g.BriefView.projectRows(model, {}).length)) {
       // Mark the in-memory preferences too: storage may be blocked for this entire stream.
@@ -1289,7 +1433,6 @@
         Object.assign(state.ui, { view: 'home', active: null, storedOfficeView: false, peek: false });
       }
     }
-    state.ui.projectBoard = projects;
     if (router) router.applySnapshot(model);
     else state.model = model;
     state.seq = seqOf(model); state.appliedAt = state.now();
@@ -1431,6 +1574,9 @@
     }).then(guard('data.json', receive)).catch(function (e) { fail('data.json', e); });
     var es = new g.EventSource('/events');
     state.es = es;
+    if (direction) es.addEventListener('direction_hub_changed', guard('direction hub', function (ev) {
+      direction.onSseChanged(JSON.parse(ev.data));
+    }));
     es.addEventListener('lesson_retracted', guard('lesson retracted', function () {
       lessonsView?.refresh();
       if (cardsView) syncCardLinks(true);
@@ -1565,6 +1711,8 @@
 
   function onClick(ev) {
     if (ev.target.closest('[inert]')) return;
+    var button = direction && ev.target.closest('[data-dh-retry],[data-dh-page],[data-dh-filter],button[data-dh-tier],[data-dh-bookmarked],[data-dh-reset],[data-dh-target]');
+    if (button && main.contains(button)) return directionClick(button);
     var choice = ev.target.closest('button[data-hub-decision]');
     if (choice && main.contains(choice)) {
       if (!ev.defaultPrevented && !choice.disabled && !choice.hasAttribute('disabled') && !choice.closest('[data-readonly]') &&
@@ -1946,6 +2094,13 @@
   // typing never re-renders (that would drop the focus): the draft goes to the state, the counter is set in place
   function onInput(ev) {
     var t = ev && ev.target;
+    if (t?.hasAttribute?.('data-dh-search')) return searchDirection(t.value);
+    if (t?.hasAttribute?.('data-dh-draft')) {
+      var id = t.getAttribute('data-dh-draft');
+      if (t.value) drafts.set(id, t.value);
+      else drafts.delete(id);
+      return;
+    }
     if (t && t.getAttribute && t.getAttribute('data-act') === 'rm-search') {
       state.ui.roadmapSearch = String(t.value || '');
       render();
@@ -2224,6 +2379,7 @@
     var http = !!(loc && /^https?:$/.test(loc.protocol) && g.EventSource && g.fetch);
     state.transport = http ? 'http' : 'file';
     state.ui.live = http && !!boardToken();
+    direction?.onBootstrap(bootstrapDirection);
     g.addEventListener('focus', guard('memento focus', refreshMemento));
     doc.addEventListener('visibilitychange', guard('visible', function () {
       if (doc.visibilityState === 'visible') refreshMemento();

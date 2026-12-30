@@ -121,8 +121,8 @@
 .sh-rail-hybrid :is(button, .sh-proj-link):active { background: var(--press); }
 .sh-rail-hybrid :is(button, .sh-proj-link):focus-visible { outline: 2px solid var(--b-accent); outline-offset: 2px; }
 #sh-global :focus-visible { outline-offset: -2px; }
-.sh-projects:is([data-view="home"], [data-view="project"]) .sh-tabs,
-.sh-projects:is([data-view="home"], [data-view="project"], [data-view="plans"], [data-view="memento"]) :is(.sh-side, .sh-edge, .sh-topen) { display: none; }
+.sh-projects:is([data-view="home"], [data-view="project"], [data-view="conv"], [data-view="inbox"], [data-view="archive"]) .sh-tabs,
+.sh-projects:is([data-view="home"], [data-view="project"], [data-view="plans"], [data-view="memento"], [data-view="conv"], [data-view="inbox"], [data-view="archive"]) :is(.sh-side, .sh-edge, .sh-topen) { display: none; }
 @media (min-width: 900px) {
   .sh-projects[data-view="profiles"] :is(.sh-tabs, .sh-side, .sh-edge, .sh-topen) { display: none; }
 }

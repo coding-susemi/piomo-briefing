@@ -203,7 +203,7 @@
     if (!view.readOnly && view.http && live && !closed && typeof sid === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(sid)) {
       tools += `<button type="button" class="dh-button" data-act="focus" data-session="${esc(sid)}">` +
         `${icon('app-window')}<span>열린 작업창으로 이동</span></button>`;
-      const result = view.focus?.[sid];
+      const result = view.focus && Object.hasOwn(view.focus, sid) && view.focus[sid];
       if (result) tools += `<span role="status">${result.ok ? '이동했어요' : '작업창으로 이동하지 못했습니다.'}</span>`;
     }
     const label = editable ? '이 지점에서 다시 이어하기' : '이어갈 내용 보기';

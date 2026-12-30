@@ -37,7 +37,7 @@ function project(store, sources, { now, snapshot = store.readSnapshot(now), canR
       const projectId = projectKey.startsWith('prj_') ? projectKey : undefined;
       const scope = projectId ?? `isolated_${directionId(['memo', memoId]).slice(3)}`;
       if (!projectId) memoScopes.set(scope, projectKey);
-      links.set(directionId([scope, 'memo', memoId]), { memoId, targetId, projectKey });
+      links.set(directionId([scope, 'memo', memoId]), { memoId, targetId, targetVersion: target.version, projectKey });
       notes.push({ key: memoId, text, createdAt, projectId });
     }
     model = buildDirectionModel({ ...input, ownerState: { items, memos: notes },
@@ -242,7 +242,9 @@ export function createDirectionHubController({
     get stale() { return stale; },
     getLatest: () => active() && current ? reply(current.descriptor) : unavailable(),
     queryInbox: opts => query('inbox', opts, model => {
-      const rows = opts.filter === 'deferred' ? model.archive.filter(row => row.deferred) : inboxRows(model);
+      const rows = opts.filter === 'deferred'
+        ? model.archive.filter(row => row.deferred || (row.kind === 'deferred' && row.tier === 2))
+        : inboxRows(model);
       return rows.filter(row => (!opts.tier || opts.tier === 'all' || row.tier === Number(opts.tier))
         && (opts.filter !== 'unread' || row.unread) && (opts.filter !== 'bookmarked' || row.bookmarked));
     }),

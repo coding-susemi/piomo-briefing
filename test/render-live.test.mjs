@@ -187,8 +187,8 @@ test('a plan file with structure but no summary is a labelled skeleton, never a 
 test('pageHtml inlines every page module and the first-paint model, with generation and mode markers; script text cannot break out', () => {
   const vm = { schema: 1, seq: 7, gen: 4, sessions: [{ id: 'x', title: '</script><script>alert(1)</script>' }], waiting: [], server: null };
   const html = pageHtml(vm, 4, { mode: 'server' });
-  assert.equal(PAGE_JS.length, 26);
-  assert.equal(PAGE_CSS.length, 18);
+  assert.equal(PAGE_JS.length, 30);
+  assert.equal(PAGE_CSS.length, 21);
   assert.deepEqual(PAGE_CSS.slice(-2), ['project-hub.css', 'lesson-inbox.css']);
   assert.ok(PAGE_JS.includes('lesson-inbox.js') && PAGE_JS.indexOf('lesson-inbox.js') < PAGE_JS.indexOf('project-hub.js'));
   assert.match(html, /\.ph-frames\s*\{/);
@@ -197,7 +197,7 @@ test('pageHtml inlines every page module and the first-paint model, with generat
   }
   assert.match(html, /<meta name="omo-briefing-generation" content="4">/);
   assert.match(html, /<meta name="omo-briefing-mode" content="server">/);
-  const order = ['BriefIcons', 'BriefView', 'BriefPlanView', 'BriefRoadmapView', 'BriefWorkersView', 'BriefBlocks', 'BriefConvo', 'BriefShell', 'BriefProfiles', 'BriefAlarm', 'BriefAnnotate', 'BriefCards', 'BriefOfficeArt', 'BriefOffice', 'BriefOfficeView', 'BriefFeedbackCompose', 'BriefFeedbackView', 'BriefAssigneePanel', 'BriefPage'].map((name) => html.search(new RegExp('\\.' + name + '\\s*=')));
+  const order = ['BriefIcons', 'BriefView', 'BriefPlanView', 'BriefRoadmapView', 'BriefWorkersView', 'BriefBlocks', 'BriefDirectionData', 'BriefDirectionUI', 'BriefInbox', 'BriefArchive', 'BriefConvo', 'BriefShell', 'BriefProfiles', 'BriefAlarm', 'BriefAnnotate', 'BriefCards', 'BriefOfficeArt', 'BriefOffice', 'BriefOfficeView', 'BriefFeedbackCompose', 'BriefFeedbackView', 'BriefAssigneePanel', 'BriefPage'].map((name) => html.search(new RegExp('\\.' + name + '\\s*=')));
   assert.ok(order.every((i) => i > 0), `required modules are inline: ${order}`);
   assert.deepEqual(order, [...order].sort((a, b) => a - b), 'icons.js first, page.js last');
   for (const css of ['.plan-view', '.w-row', '.alarm-sound', '.sh-shell', '.pf-sec', '.cv-page', '.ann-tray', '.mcards-root', '.of-stage', '.fb .fb-stage', '.ap-panel']) assert.ok(html.includes(css), css);

@@ -969,7 +969,7 @@
   function width(st) { return typeof st.sideWidth === 'number' && isFinite(st.sideWidth) ? clampW(st.sideWidth) : DEF_W; }
   function viewOf(st) { return st.projectBoard && st.view === 'project' ? 'project' : VIEWS.indexOf(st.view) >= 0 ? st.view : 'conv'; }
   function fullPage(st, view = viewOf(st)) {
-    return st.projectBoard === true ? ['home', 'project', 'plans', 'memento'].includes(view) : view === 'plans' && Boolean(g.BriefRoadmapIndex);
+    return st.projectBoard === true ? ['home', 'project', 'plans', 'memento', 'conv', 'inbox', 'archive'].includes(view) : view === 'plans' && Boolean(g.BriefRoadmapIndex);
   }
   function panelState(st) {
     var single = fullPage(st);
