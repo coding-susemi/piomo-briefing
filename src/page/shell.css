@@ -102,6 +102,8 @@
 @media (min-width: 900px) {
   /* 4 px flex gap + 8 px margin = 12 px from the selected row above (HB7) */
   .sh-rail-hybrid .sh-mode { margin-top: var(--sp-2); }
+  /* Round 15px * 1.5 (22.5px) to an integer so scrolled rail links stay off H-0.5 viewport edges. */
+  .sh-profile strong { line-height: 22px; }
 }
 .sh-rail-hybrid .sh-menu { display: none; }
 #sh-global { display: flex; flex: 1; flex-direction: column; gap: var(--sp-3); overflow-y: auto; scrollbar-width: thin; }

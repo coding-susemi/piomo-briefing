@@ -1898,7 +1898,9 @@ async function runDetectGate(replayUrl, ctx) {
     const warningFindings = Array.isArray(findings) ? findings.filter((f) => f.severity === 'warning') : [];
     const infoFindings = Array.isArray(findings) ? findings.filter((f) => f.severity !== 'error' && f.severity !== 'warning') : [];
     const stderrClean = redactHomeText((res.stderr || '').trim());
-    const conditionMismatch = /CONDITION_MISMATCH|UNMEASURED_GATE_BLOCKED/i.test(stderrClean);
+    const hasThemeMismatch = /CONDITION_MISMATCH/i.test(stderrClean);
+    const hasUnmeasuredBlock = /UNMEASURED_GATE_BLOCKED/i.test(stderrClean);
+    const conditionMismatch = hasThemeMismatch || hasUnmeasuredBlock;
     ctx.log(`detect/cli.ts (light+dark) exit=${res.status} errors=${errorFindings.length} warnings=${warningFindings.length} conditionMismatch=${conditionMismatch}`);
 
     // If primary light+dark gate blocks on CONDITION_MISMATCH:theme, also run a supplemental system-theme pass
@@ -1932,10 +1934,10 @@ async function runDetectGate(replayUrl, ctx) {
 
     if (res.status === 2 || conditionMismatch || errorFindings.length > 0) {
       ctx.realDefects.push({
-        id: 'DEFECT-DETECT-THEME-MISMATCH',
+        id: hasThemeMismatch ? 'DEFECT-DETECT-THEME-MISMATCH' : (hasUnmeasuredBlock ? 'DEFECT-DETECT-UNMEASURED' : 'DEFECT-DETECT-ERROR'),
         severity: 'high',
-        area: 'src/page/shell.js:1035 (BriefShell.sync) + frontend/scripts/detect/cli.ts',
-        summary: `detect/cli.ts (light+dark+reflow) exited ${res.status} (${stderrClean.slice(0, 120)}): BriefShell.sync() unconditionally writes data-theme="system" when localStorage has no saved theme, overwriting detect/render/renderer.ts root.dataset.theme="light"|"dark" during async bootstrap.`,
+        area: hasThemeMismatch ? 'src/page/shell.js (BriefShell.sync) + frontend/scripts/detect/cli.ts' : 'frontend/scripts/detect/cli.ts',
+        summary: `detect/cli.ts (light+dark+reflow) exited ${res.status} (${stderrClean.slice(0, 160)})`,
         stderr: stderrClean.slice(0, 600),
         errorSample: errorFindings.slice(0, 10),
         supplementalSystemCountsByRule: supplementalSystemDiagnostic?.countsByRule ?? null,
