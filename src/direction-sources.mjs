@@ -1,0 +1,268 @@
+import nodeFs from 'node:fs';
+import { homedir } from 'node:os';
+import { join, relative } from 'node:path';
+import { redactText } from './redact-patterns.mjs';
+
+const freeze = Object.freeze;
+const bounds = { queue: 8 * 1024 * 1024, lane: 256 * 1024, report: 16 * 1024, reports: 64 * 1024 };
+const same = (a, b) => ['dev', 'ino', 'size', 'mtimeMs'].every(key => a[key] === b[key]);
+const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const status = error => {
+  if (!(error instanceof Error)) throw error;
+  return error.code === 'ENOENT' ? 'missing' : 'error';
+};
+
+export function createSourceCache({ maxBytes = 32 * 1024 * 1024 } = {}) {
+  const entries = new Map();
+  const budget = Math.min(maxBytes, 32 * 1024 * 1024);
+  let used = 0;
+  function remove(key) {
+    used -= entries.get(key)?.bytes ?? 0;
+    entries.delete(key);
+  }
+  return {
+    get(key, stat, now) {
+      const hit = entries.get(key);
+      if (!hit || !same(stat, hit.stat) || now < hit.at || now - hit.at > 2000) return;
+      entries.delete(key);
+      entries.set(key, hit);
+      return hit.buffer;
+    },
+    put(key, stat, { buffer, at }) {
+      const bytes = buffer.buffer.byteLength + Buffer.byteLength(key);
+      if (at - stat.mtimeMs <= 2000 || bytes > budget || entries.get(key)?.at > at) return;
+      remove(key);
+      while (used + bytes > budget) remove(entries.keys().next().value);
+      entries.set(key, { stat, buffer, at, bytes });
+      used += bytes;
+    },
+  };
+}
+
+// One read protocol: a sync adapter returns values, the promises adapter suspends at the same yields.
+function run(job, input, method = 'next') {
+  let step = job[method](input);
+  while (!step.done) {
+    if (step.value instanceof Promise) return step.value.then(value => run(job, value), error => run(job, error, 'throw'));
+    step = job.next(step.value);
+  }
+  return step.value;
+}
+
+function syncFiles(fs) {
+  return {
+    lstat: fs.lstatSync, realpath: fs.realpathSync, readdir: fs.readdirSync,
+    open(path, flags) {
+      const fd = fs.openSync(path, flags);
+      return {
+        stat: () => fs.fstatSync(fd), close: () => fs.closeSync(fd),
+        read: (buffer, { offset, length, position }) => ({ bytesRead: fs.readSync(fd, buffer, offset, length, position) }),
+      };
+    },
+  };
+}
+
+function* checked(fs, parent, name) {
+  const path = parent ? join(parent, name) : name;
+  const stat = yield fs.lstat(path);
+  if (stat.isSymbolicLink()) throw new TypeError('link');
+  const real = yield fs.realpath(path);
+  if (parent && relative(parent, real) !== name) throw new TypeError('containment');
+  return { path: real, stat };
+}
+
+function* bounded(io, parent, { name, kind }) {
+  const { fs, now, cache } = io;
+  const limit = Math.min(bounds[kind], io.limits?.[kind] ?? bounds[kind]);
+  const { path, stat } = yield* checked(fs, parent, name);
+  const json = kind === 'queue' || kind === 'lane';
+  if (!stat.isFile() || (json && stat.size > limit)) throw new RangeError('invalid source');
+  const key = `${path}:${limit}`;
+  const hit = cache?.get(key, stat, now);
+  const clipped = stat.size > limit;
+  if (hit) return { bytes: hit, clipped };
+  const handle = yield fs.open(path, nodeFs.constants.O_RDONLY | nodeFs.constants.O_NOFOLLOW);
+  try {
+    const before = yield handle.stat();
+    if (!same(stat, before) || !before.isFile()) throw new TypeError('changed');
+    const size = Math.min(before.size, limit);
+    const offset = kind === 'reports' ? before.size - size : 0;
+    const buffer = Buffer.alloc(size + Number(json));
+    let got = 0;
+    while (got < buffer.length) {
+      const { bytesRead } = yield handle.read(buffer, { offset: got, length: buffer.length - got, position: offset + got });
+      if (!bytesRead) break;
+      got += bytesRead;
+    }
+    if (got !== size || !same(before, yield handle.stat())) throw new TypeError('torn');
+    const bytes = buffer.subarray(0, size);
+    cache?.put(key, before, { buffer: bytes, at: now });
+    return { bytes, clipped };
+  } finally { yield handle.close(); }
+}
+
+const decode = (bytes, stream = false) => new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream });
+function parseRecord(bytes) {
+  const record = JSON.parse(decode(bytes));
+  if (!object(record)) throw new TypeError('invalid record');
+  return record;
+}
+
+function readTail({ bytes, clipped }) {
+  const reports = [];
+  let end = bytes.lastIndexOf(10) + 1;
+  let partial = clipped || end !== bytes.length;
+  for (let count = 0; end > 0 && count < 32; count++) {
+    if (bytes[end - 1] === 10) end--;
+    if (!end) break;
+    const start = bytes.lastIndexOf(10, end - 1) + 1;
+    if (!start && clipped) break;
+    try { reports.push(parseRecord(bytes.subarray(start, end))); }
+    catch (error) {
+      if (!(error instanceof SyntaxError || error instanceof TypeError)) throw error;
+      partial = true;
+    }
+    end = start;
+  }
+  return { reports: reports.reverse(), partial };
+}
+
+const validKey = key => /^[\p{L}\p{N}_-][\p{L}\p{N}_.-]*$/u.test(key)
+  && !key.includes('..') && !key.endsWith('.') && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(key);
+
+function* lanePart(io, parent, entry) {
+  const { name } = entry;
+  const directory = entry.isDirectory();
+  if (name.startsWith('brief-attempt-') || (!directory && entry.isFile() && !name.endsWith('.json'))) return;
+  const key = directory ? name : name.slice(0, -5);
+  if (!validKey(key) || !(directory || entry.isFile())) return 'partial';
+  try {
+    if (!directory) return { key, data: parseRecord((yield* bounded(io, parent, { name, kind: 'lane' })).bytes) };
+    const dir = yield* checked(io.fs, parent, name);
+    if (!dir.stat.isDirectory()) return 'partial';
+    const part = { key, report: '', reports: [], partial: false };
+    for (const [kind, file] of [['report', 'report.md'], ['reports', 'reports.jsonl']]) {
+      try {
+        const piece = yield* bounded(io, dir.path, { name: file, kind });
+        if (kind === 'report') {
+          part.report = decode(piece.bytes, piece.clipped);
+          part.partial = piece.clipped;
+        } else {
+          const tail = readTail(piece);
+          part.reports = tail.reports;
+          part.partial ||= tail.partial;
+        }
+      } catch (error) { part.partial ||= status(error) !== 'missing'; }
+    }
+    return part;
+  } catch (error) { return status(error); }
+}
+
+function* load(io, root) {
+  const coverage = { queue: 'missing', lanes: 'missing' };
+  const lanes = new Map();
+  let queue = {};
+  if (root) {
+    let base;
+    try {
+      const dir = yield* checked(io.fs, null, root);
+      if (!dir.stat.isDirectory()) throw new TypeError('invalid root');
+      base = dir.path;
+    } catch (error) { coverage.queue = coverage.lanes = status(error); }
+    if (base) {
+      try {
+        const piece = yield* bounded(io, base, { name: 'work-queue.json', kind: 'queue' });
+        queue = parseRecord(piece.bytes);
+        coverage.queue = 'ok';
+      } catch (error) { coverage.queue = status(error); }
+      try {
+        const dir = yield* checked(io.fs, base, 'lanes');
+        if (!dir.stat.isDirectory()) throw new TypeError('invalid lanes');
+        const entries = yield io.fs.readdir(dir.path, { withFileTypes: true });
+        coverage.lanes = 'ok';
+        for (let index = 0; index < entries.length; index += 8) {
+          const jobs = entries.slice(index, index + 8).map(entry => run(lanePart(io, dir.path, entry)));
+          for (const part of io.sync ? jobs : yield Promise.all(jobs)) {
+            if (!part) continue;
+            if (!part.key || part.partial) coverage.lanes = 'partial';
+            if (part.key) lanes.set(part.key, { ...lanes.get(part.key), ...part });
+          }
+        }
+      } catch (error) { coverage.lanes = status(error); }
+    }
+  }
+  return snapshot(queue, lanes, coverage);
+}
+
+const groups = `activeLanes completedLanes recentCompleted completedRecent deferredMemos pendingActions
+  pendingAfterRestart savedRoadmaps orderedRoadmap ownerDecisions ownerNotes queue`.split(/\s+/);
+const numeric = new Set(`order step count seq total revision port at openedAt startedAt closedAt updatedAt completedAt
+  requestedAt recordedAt createdAt decidedAt approvedAt`.split(/\s+/));
+const fields = new Set(`key id title name pane agent model status summary notes note text task state event type project
+  repo targetRepo targetArea priority trigger source laneId laneKey rule choice decision autoExecuteAfterPlanOkay commit branch pushed verdict`.split(/\s+/));
+
+const normalize = value => value.normalize('NFKC').replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '');
+const textLike = value => typeof value === 'string' || Number.isFinite(value);
+export function sanitizeHubText(raw, denySet = new Set()) {
+  const value = normalize(raw).replaceAll(homedir(), '~').replace(/(?:[a-z]:[\\/]users|\/users|\/home)[\\/][^\\/\r\n]+[\\/]/gi, '~/');
+  if (/(?:mon|bash)_[\w-]+|[a-z]:users/i.test(value)) return '[REDACTED]';
+  for (const token of denySet) if (token !== '' && value.includes(token)) return '[REDACTED]';
+  return redactText(value);
+}
+
+function secrets(queue, lanes) {
+  const deny = new Set();
+  const pending = [queue, ...lanes.values()];
+  for (const record of pending) {
+    for (const [key, value] of Object.entries(record)) {
+      if (value && typeof value === 'object') pending.push(value);
+      else if (textLike(value) && /(?:serial|monitorId|bashId|sha256\w*|hash|digest|checksum)$/i.test(key)) deny.add(normalize(String(value)));
+      else if (/apk|install/i.test(key)) for (const hex of String(value).match(/[a-f0-9]{8,}/gi) ?? []) deny.add(hex);
+    }
+  }
+  return deny;
+}
+
+function snapshot(source, parts, coverage) {
+  const deny = secrets(source, parts);
+  const clean = text => sanitizeHubText(text, deny);
+  function project(record) {
+    const row = {};
+    for (const [key, value] of Object.entries(record)) {
+      if (fields.has(key) || numeric.has(key.replace(/AtKst$/, 'At'))) {
+        if (numeric.has(key) && Number.isFinite(value)) row[key] = deny.has(String(value)) ? '[REDACTED]' : value;
+        else if (textLike(value)) row[key] = clean(String(value));
+        else if (typeof value === 'boolean') row[key] = value;
+      } else if (['items', 'lanes', 'orderedFollowups'].includes(key) && Array.isArray(value)) {
+        row[key] = freeze(value.filter(item => typeof item === 'string').map(clean));
+      }
+    }
+    return freeze(row);
+  }
+  const queue = {};
+  for (const group of groups) {
+    let rows = source[group] ?? [];
+    if (group === 'orderedRoadmap') rows = rows.steps ?? rows;
+    if (['ownerDecisions', 'ownerNotes'].includes(group) && object(rows)) {
+      rows = Object.entries(rows).map(([key, item]) => object(item) ? { ...item, key } : item);
+    }
+    if (!Array.isArray(rows) || rows.some(item => !object(item))) coverage.queue = 'partial';
+    queue[group] = freeze(Array.isArray(rows) ? rows.filter(object).map(project) : []);
+  }
+  const lanes = new Map();
+  for (const [key, { data, report = '', reports = [] }] of parts) {
+    if (clean(key) !== key) { coverage.lanes = 'partial'; continue; }
+    lanes.set(key, freeze({ ...project(data ?? {}), key, report: clean(report), reports: freeze(reports.map(project)) }));
+  }
+  const reject = () => { throw new TypeError('read-only lanes'); };
+  for (const method of ['set', 'delete', 'clear']) Object.defineProperty(lanes, method, { value: reject });
+  return freeze({ queue: freeze(queue), lanes: freeze(lanes), coverage: freeze(coverage) });
+}
+
+function read({ doriStateDir, fs = nodeFs, now = Date.now(), cache, limits }, sync) {
+  const files = doriStateDir && (sync ? syncFiles(fs) : fs.promises ?? fs);
+  return run(load({ fs: files, sync, now: typeof now === 'function' ? now() : now, cache, limits }, doriStateDir));
+}
+
+export async function readDirectionSources(options = {}) { return read(options, false); }
+export function readDirectionSourcesSync(options = {}) { return read(options, true); }

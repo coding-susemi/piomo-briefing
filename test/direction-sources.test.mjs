@@ -1,0 +1,256 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { createSourceCache, readDirectionSources, readDirectionSourcesSync, sanitizeHubText } from '../src/direction-sources.mjs';
+
+const fixture = join(import.meta.dirname, 'fixtures', 'direction-hub');
+const serialize = ({ queue, lanes, coverage }) => JSON.stringify({ queue, lanes: [...lanes], coverage });
+
+function sandbox(t) {
+  const root = fs.mkdtempSync(join(tmpdir(), 'direction-sources-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(join(root, 'lanes'));
+  return root;
+}
+
+function writeQueue(root, queue) {
+  fs.writeFileSync(join(root, 'work-queue.json'), JSON.stringify(queue));
+}
+
+test('sanitization checks the full field and normalized home paths', () => {
+  const deny = new Set(['private-id']);
+  for (const field of ['private-id', 'mon_echo', 'bash_42', 'C:\\Users\\TESTUSER\\project', '/Users/me/a', '/home/me/b', 'password=private']) {
+    assert.equal(sanitizeHubText('safe '.repeat(1000) + field, deny), '[REDACTED]');
+  }
+  assert.equal(sanitizeHubText('확인 완료', deny), '확인 완료');
+});
+
+for (const read of [readDirectionSources, readDirectionSourcesSync]) {
+  const prefix = read.name;
+
+  test(`${prefix}: disabled Dori never touches fs`, async () => {
+    for (const doriStateDir of [null, undefined, '']) {
+      const result = await read({ doriStateDir, fs: new Proxy({}, { get: () => assert.fail('unexpected fs access') }) });
+      assert.deepEqual(result.coverage, { queue: 'missing', lanes: 'missing' });
+      assert.equal(result.lanes.size, 0);
+      assert.deepEqual(Object.values(result.queue), Array.from({ length: 12 }, () => []));
+    }
+  });
+
+  test(`${prefix}: fixture retains each queue family, including keyed decisions and ordered steps`, async () => {
+    const { queue, coverage } = await read({ doriStateDir: fixture });
+    assert.deepEqual(coverage, { queue: 'ok', lanes: 'partial' });
+    assert.deepEqual(Object.fromEntries(Object.entries(queue).map(([name, rows]) => [name, rows.length])), {
+      activeLanes: 2, completedLanes: 2, recentCompleted: 2, completedRecent: 1, deferredMemos: 3,
+      pendingActions: 2, pendingAfterRestart: 1, savedRoadmaps: 1, orderedRoadmap: 2,
+      ownerDecisions: 2, ownerNotes: 2, queue: 4,
+    });
+    assert.equal(queue.ownerDecisions[1].autoExecuteAfterPlanOkay, false);
+    assert.deepEqual(queue.orderedRoadmap[0].lanes, ['demo-active-build-20261230']);
+    assert.equal(queue.deferredMemos[1].items[2], '알림 권한 거부 재진입 확인');
+    assert.equal(queue.queue[1].status, 'completed_plan_okay_awaiting_execute');
+  });
+
+  test(`${prefix}: merges records by filename and keeps complete reports alongside broken siblings`, async () => {
+    const result = await read({ doriStateDir: fixture });
+    const lane = result.lanes.get('demo-active-build-20261230');
+    assert.equal(result.lanes.size, 5);
+    assert.equal(lane.status, 'running');
+    assert.equal(lane.report, '[REDACTED]');
+    assert.equal(lane.reports.at(-1).text, '최신 테일 보고: 단위 테스트 12/12 통과, UI 스냅샷 대기');
+    assert.equal(result.lanes.get('demo-plan-approved-awaiting-exec-20261230').status, 'completed_plan_okay_awaiting_execute');
+    assert.deepEqual(result.lanes.get('edge-truncated-utf8').reports.map(r => r.text), ['정상 첫 번째 보고 줄', '정상 두 번째 보고 줄']);
+    assert.equal(result.lanes.has('edge-malformed-json'), false);
+    assert.doesNotMatch(serialize(result), /TESTUSER|SERIAL_TEST_0001|mon_TEST|bash_99|SHOULD_BE_IGNORED|ENOTDIR|�|apkSha|reportPath|memoPath/);
+    assert.throws(() => result.lanes.clear(), TypeError);
+    assert.throws(() => { lane.reports[0].text = 'changed'; }, TypeError);
+    assert.throws(() => { result.queue.activeLanes[0].title = 'changed'; }, TypeError);
+  });
+
+  test(`${prefix}: suppresses echoes across files before publishing any record`, async t => {
+    const doriStateDir = sandbox(t);
+    writeQueue(doriStateDir, {
+      activeLanes: [{ key: 'ok', title: 'serial SERIAL_TEST_0001', unknown: 'not-public', notes: 'digest aabb1234' }],
+      ownerNotes: { note1: { note: 'arbitrary-id' } }, otherMonitorId: 'arbitrary-id',
+      s25Installs: [{ serial: 'SERIAL_TEST_0001', apkSha256Short: 'aabb1234', apk: { digest: 'cafe5678' } }],
+      pendingActions: [{ title: 'digest cafe5678' }],
+      deferredMemos: [{ summary: 'elsewhere device-21', memoPath: '../sensitive' }],
+    });
+    fs.writeFileSync(join(doriStateDir, 'lanes', 'ok.json'), JSON.stringify({
+      title: 'serial SERIAL_TEST_0001', nested: [{ serial: 'device-21' }], key: 'imposter', arbitraryBashId: 'worker-17',
+    }));
+    fs.mkdirSync(join(doriStateDir, 'lanes', 'ok'));
+    fs.writeFileSync(join(doriStateDir, 'lanes', 'ok', 'report.md'), 'worker-17');
+    const result = await read({ doriStateDir });
+    assert.deepEqual(result.coverage, { queue: 'ok', lanes: 'ok' });
+    assert.equal(result.queue.activeLanes[0].title, '[REDACTED]');
+    assert.equal(result.lanes.get('ok').key, 'ok');
+    assert.doesNotMatch(serialize(result), /SERIAL_TEST_0001|device-21|worker-17|not-public|arbitrary-id|aabb1234|cafe5678|sensitive|imposter/);
+  });
+
+  for (const serial of ['7654321', 7654321, 0]) {
+    test(`${prefix}: redacts numeric echoes of ${typeof serial} serial ${serial} in text and typed fields`, async t => {
+      const doriStateDir = sandbox(t);
+      const value = Number(serial);
+      writeQueue(doriStateDir, {
+        s25Installs: [{ serial }],
+        activeLanes: [{ title: value, summary: String(serial) }, { key: value, summary: value, count: value }],
+      });
+      const { queue } = await read({ doriStateDir });
+      assert.deepEqual(queue.activeLanes, [
+        { title: '[REDACTED]', summary: '[REDACTED]' },
+        { key: '[REDACTED]', summary: '[REDACTED]', count: '[REDACTED]' },
+      ]);
+    });
+  }
+
+  test(`${prefix}: preserves typed timestamps, ordering and counts but sanitizes numeric text`, async t => {
+    const doriStateDir = sandbox(t);
+    const typed = { at: 1798588800000, updatedAt: 1798588800001, count: 0, seq: 3, total: 8, order: 4, step: 2 };
+    writeQueue(doriStateDir, { queue: [{ ...typed, title: 1234, notes: 2125550123 }] });
+    const { queue } = await read({ doriStateDir });
+    assert.deepEqual(queue.queue, [{ ...typed, title: '1234', notes: '[REDACTED]' }]);
+  });
+
+  test(`${prefix}: cuts a multibyte report head and takes only the final 32 complete JSONL lines`, async t => {
+    const doriStateDir = sandbox(t);
+    const dir = join(doriStateDir, 'lanes', 'ok');
+    fs.mkdirSync(dir);
+    const head = '가'.repeat(5461);
+    fs.writeFileSync(join(dir, 'report.md'), head + '끝'.repeat(100));
+    const rows = Array.from({ length: 40 }, (_, i) => JSON.stringify({ text: `row${i}` }) + '\n');
+    fs.writeFileSync(join(dir, 'reports.jsonl'), Buffer.concat([
+      Buffer.from('가'.repeat(25000) + '\n' + rows.join('')), Buffer.from([0xe1, 0x81]),
+    ]));
+    const { lanes, coverage } = await read({ doriStateDir });
+    assert.equal(coverage.lanes, 'partial');
+    assert.equal(lanes.get('ok').report, head);
+    assert.deepEqual(lanes.get('ok').reports.map(r => r.text), Array.from({ length: 32 }, (_, i) => `row${i + 8}`));
+  });
+
+  test(`${prefix}: refuses oversized queue and lane JSON even if valid`, async t => {
+    const doriStateDir = sandbox(t);
+    fs.writeFileSync(join(doriStateDir, 'work-queue.json'), '{}'.padEnd(8 * 1024 * 1024 + 1));
+    fs.writeFileSync(join(doriStateDir, 'lanes', 'big.json'), '{}'.padEnd(256 * 1024 + 1));
+    const result = await read({ doriStateDir });
+    assert.deepEqual(result.coverage, { queue: 'error', lanes: 'partial' });
+    assert.equal(result.lanes.size, 0);
+  });
+
+  test(`${prefix}: malformed queue is scoped and never exposes OS paths`, async t => {
+    const doriStateDir = sandbox(t);
+    fs.writeFileSync(join(doriStateDir, 'work-queue.json'), '{"secret":"broken"');
+    fs.writeFileSync(join(doriStateDir, 'lanes', 'ok.json'), '{"title":"alive"}');
+    const result = await read({ doriStateDir });
+    assert.deepEqual(result.coverage, { queue: 'error', lanes: 'ok' });
+    assert.equal(result.lanes.get('ok').title, 'alive');
+    assert.doesNotMatch(serialize(result), /direction-sources-|SyntaxError|broken|ENOENT|ENOTDIR/);
+  });
+
+  test(`${prefix}: rejects a junction or symlink before reading its reports`, async t => {
+    const doriStateDir = sandbox(t);
+    const outside = sandbox(t);
+    fs.writeFileSync(join(outside, 'report.md'), 'outside');
+    try {
+      fs.symlinkSync(outside, join(doriStateDir, 'lanes', 'linked'), 'junction');
+    } catch (err) {
+      if (err.code === 'EPERM' || err.code === 'EACCES') return t.skip(err.code);
+      throw err;
+    }
+    const result = await read({ doriStateDir });
+    assert.equal(result.coverage.lanes, 'partial');
+    assert.equal(result.lanes.size, 0);
+  });
+
+  test(`${prefix}: invalid lane names never reach file operations`, async t => {
+    const doriStateDir = sandbox(t);
+    const names = ['../bad', 'nested/a', 'x\\a', 'x:ads', 'CON', 'Lpt9.txt', 'PRN', 'AUX', 'nul', 'com1', 'end.', 'end '];
+    const entries = names.map(name => ({ name: name + '.json', isDirectory: () => false, isFile: () => true }));
+    const unexpected = [];
+    const safe = path => {
+      if (![doriStateDir, join(doriStateDir, 'work-queue.json'), join(doriStateDir, 'lanes')].includes(path)) unexpected.push(path);
+      return fs.lstatSync(path);
+    };
+    const injected = { ...fs, readdirSync: () => entries, lstatSync: safe,
+      promises: { ...fs.promises, readdir: async () => entries, lstat: async path => safe(path) } };
+    const result = await read({ doriStateDir, fs: injected });
+    assert.deepEqual(unexpected, []);
+    assert.equal(result.coverage.lanes, 'partial');
+    assert.equal(result.lanes.size, 0);
+  });
+
+  for (const field of ['dev', 'ino', 'size', 'mtimeMs']) {
+    test(`${prefix}: rejects a torn queue when ${field} changes on the open descriptor`, async t => {
+      const doriStateDir = sandbox(t);
+      writeQueue(doriStateDir, { queue: [{ title: 'torn' }] });
+      let first = true;
+      function changed(stat) {
+        if (!first) stat[field] += 10;
+        first = false;
+        return stat;
+      }
+      const injected = { ...fs, fstatSync: fd => changed(fs.fstatSync(fd)),
+        promises: { ...fs.promises, async open(path, flags) {
+          const handle = await fs.promises.open(path, flags);
+          const stat = handle.stat.bind(handle);
+          handle.stat = async () => changed(await stat());
+          return handle;
+        } } };
+      const result = await read({ doriStateDir, fs: injected });
+      assert.equal(result.coverage.queue, 'error');
+      assert.deepEqual(result.queue.queue, []);
+    });
+  }
+
+  test(`${prefix}: settled cached data expires even for same-size same-mtime rewrites`, async t => {
+    const doriStateDir = sandbox(t);
+    const cache = createSourceCache();
+    const stamp = new Date('2026-01-01T00:00:00Z');
+    const load = async delta => (await read({ doriStateDir, cache, now: +stamp + delta })).queue.queue[0].title;
+    function replace(title) {
+      writeQueue(doriStateDir, { queue: [{ title }] });
+      fs.utimesSync(join(doriStateDir, 'work-queue.json'), stamp, stamp);
+    }
+    replace('old');
+    assert.equal(await load(3000), 'old');
+    replace('new');
+    assert.equal(await load(4000), 'old');
+    assert.equal(await load(5001), 'new');
+  });
+}
+
+test('async reads never have more than eight open descriptors across mixed entries', async t => {
+  const doriStateDir = sandbox(t);
+  for (let i = 0; i < 17; i++) fs.writeFileSync(join(doriStateDir, 'lanes', `${i}.json`), '{}');
+  let open = 0;
+  let peak = 0;
+  const files = { ...fs.promises, async open(path, flags) {
+    const handle = await fs.promises.open(path, flags);
+    peak = Math.max(peak, ++open);
+    const close = handle.close.bind(handle);
+    handle.close = async () => { await close(); open--; };
+    return handle;
+  } };
+  const result = await readDirectionSources({ doriStateDir, fs: files });
+  assert.equal(result.lanes.size, 17);
+  assert.ok(peak > 0 && peak <= 8);
+  assert.equal(open, 0);
+});
+
+test('a shared byte-limited cache evicts the least recently used settled file', async t => {
+  const roots = Array.from({ length: 3 }, () => sandbox(t));
+  const stamp = new Date('2026-02-03T00:00:00Z');
+  function write(root, title) {
+    writeQueue(root, { queue: [{ title }], pad: 'x'.repeat(2000) });
+    fs.utimesSync(join(root, 'work-queue.json'), stamp, stamp);
+  }
+  const cache = createSourceCache({ maxBytes: 5200 });
+  const options = index => ({ cache, doriStateDir: roots[index], now: +stamp + 5000 });
+  for (const root of roots) write(root, 'old');
+  for (const index of [0, 1, 0, 2]) await readDirectionSources(options(index));
+  for (const root of roots) write(root, 'new');
+  assert.equal(readDirectionSourcesSync(options(0)).queue.queue[0].title, 'old');
+  assert.equal(readDirectionSourcesSync(options(1)).queue.queue[0].title, 'new');
+});
