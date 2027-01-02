@@ -1,0 +1,115 @@
+/* The top-layer dialog owns vertical scroll. Shared .dh typography, buttons and status
+ * pairs retain the current workspace theme; the underlying project route stays mounted. */
+.hub-panel {
+  --hub-width: 62rem;
+  --hub-drawer: 32rem;
+  --hub-select: 16rem;
+  --hub-edge: 1px solid var(--b-edge);
+  --hub-inset: var(--sp-6);
+  --hub-gutter: var(--sp-4);
+  --hub-action: var(--hit);
+  width: min(var(--hub-width), 100% - var(--sp-8));
+  max-width: 100%;
+  max-height: calc(100dvh - var(--sp-8));
+  margin: auto;
+  padding: 0;
+  border: var(--hub-edge);
+  border-radius: var(--curve);
+  box-shadow: var(--shadow-pop);
+  background: var(--b-paper);
+  color: var(--b-ink);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--b-line) var(--b-paper);
+}
+/* The dialog replaces the board visually, but its route and state remain mounted. */
+body:has(> .hub-panel:modal) > #app { display: none; }
+.hub-panel::backdrop { background: var(--b-side); }
+.hub-panel.hub-drawer {
+  width: min(100%, var(--hub-drawer));
+  max-height: 100dvh;
+  height: 100dvh;
+  margin-inline-end: 0;
+  border-radius: 0;
+}
+.hub-panel .dh { padding: var(--hub-inset); gap: var(--hub-gutter); font-size: max(var(--body), 1rem); }
+.hub-panel .dh h1:focus { outline: none; }
+.hub-panel [role="status"]:empty { display: none; }
+.hub-panel [role="status"]:not(:empty) {
+  background: var(--b-tint);
+  color: var(--b-ink);
+  padding: var(--sp-3) var(--hub-gutter);
+  border-radius: var(--r-md);
+}
+.hub-panel :is(.hub-overview, .hub-sync, .hub-actions, article) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+.hub-panel .hub-overview { font-weight: var(--fw-medium); }
+.hub-panel :is(.hub-sync, .hub-list) {
+  background: var(--b-card);
+  border: var(--hub-edge);
+  border-radius: var(--r-xl);
+  padding: var(--hub-gutter);
+}
+.hub-panel .hub-sync p, .hub-panel .hub-copy p { color: var(--b-dim); }
+.hub-panel .hub-list > .dh-header { padding-bottom: var(--hub-gutter); }
+.hub-panel article {
+  border-top: var(--hub-edge);
+  padding-block: var(--hub-gutter);
+  gap: var(--hub-gutter);
+}
+.hub-panel article:last-child { padding-bottom: 0; }
+.hub-panel .hub-copy { flex: 1 1 var(--hub-select); display: grid; gap: var(--sp-1); }
+.hub-panel .hub-copy .dh-meta { margin-top: var(--sp-1); }
+.hub-panel .hub-copy p { white-space: pre-wrap; }
+.hub-panel .hub-actions { gap: var(--sp-2); justify-content: flex-start; }
+.hub-panel .hub-actions select { flex: 1 1 auto; }
+.hub-panel.hub-drawer .hub-actions { display: grid; width: 100%; grid-template-columns: minmax(0, 1fr) auto; }
+.hub-panel.hub-drawer .hub-actions select { width: 100%; }
+.hub-panel select {
+  width: var(--hub-select);
+  font: inherit;
+  padding-inline: var(--sp-2);
+  border: 1px solid var(--b-line);
+  border-radius: var(--r-md);
+  color: var(--b-ink);
+  background: var(--b-card);
+}
+.hub-panel .dh-button { min-inline-size: var(--hub-action); white-space: nowrap; }
+.hub-panel .dh-button:is([data-hub="promote"], [data-hub="relink"]) {
+  background: var(--b-accent);
+  border-color: var(--b-accent);
+  color: var(--b-on);
+}
+.hub-panel .dh-button:is([data-hub="promote"], [data-hub="relink"]):enabled:hover {
+  background: color-mix(in srgb, var(--b-accent) 88%, var(--b-ink));
+}
+.hub-panel .dh-button[data-hub="discard"] { color: var(--stop); }
+.hub-panel .dh-button:enabled:active { box-shadow: inset 0 0 0 2px currentColor; }
+.hub-panel .dh-button:disabled { cursor: not-allowed; }
+.hub-panel .dh-pages { justify-content: center; }
+@media (min-width: 900px) and (max-height: 820px) {
+  .hub-panel:not(.hub-drawer) {
+    --hub-inset: var(--sp-4);
+    --hub-gutter: var(--sp-3);
+  }
+  .hub-panel:not(.hub-drawer) article { padding-block: var(--sp-2); }
+}
+@media (max-width: 599px) {
+  .hub-panel {
+    --hub-inset: var(--sp-4);
+    --hub-gutter: var(--sp-3);
+    width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    border: 0;
+    border-radius: 0;
+  }
+  .hub-panel .hub-overview, .hub-panel .hub-sync { align-items: flex-start; }
+  .hub-panel [data-project], .hub-panel .hub-actions { width: 100%; }
+  .hub-panel .hub-actions button { flex: 1; }
+}

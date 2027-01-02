@@ -41,9 +41,17 @@
 //   'server:sse'    - HTTP parser/request/response/socket failures and getPage/getViewModel/onAnswer/onFocus
 //                     throwing or returning garbage; cleared by the next successful request, write or broadcast
 // The only intentionally ignored errors are EADDRINUSE/EACCES while scanning ports.
+//
+// Project hub (opt-in: projectHubStore, a store or a function returning it; projectHubSyncBridge defaults to the
+// process-wide src/project-hub/sync-bridge.mjs; getProjectHubAdcStatus is optional): GET /api/project-hub/* reads and
+// /project-hub-panel.{mjs,css} assets have the Sec-Fetch-Site gate of /direction-hub/; POST /api/project-hub/actions
+// and POST /api/ledger/sync are write routes with every guard above. The first successful listen calls
+// triggerSync('server_startup') once; no timer is started. Without projectHubStore these routes do not exist and no
+// project-hub state is opened.
 import http from 'node:http';
-import { open as openFile, lstat } from 'node:fs/promises';
+import { open as openFile, lstat, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { timingSafeEqual, createHash, randomBytes } from 'node:crypto';
 import { ASSET_NAME_RE, MIME, MAX_IMAGE_BYTES, sniffImage } from './assets.mjs';
 import { readRoadmapArtifact } from './roadmap-publication.mjs';
@@ -53,6 +61,9 @@ import { deniedPageHtml } from './board-deeplinks.mjs';
 import { PROJECT_ID, UUID } from './board-ledger.mjs';
 import { handleLessonAction, handleLessonGet, validLessonActionBody } from './board-lessons.mjs';
 import { getMementoApi } from './memento-bridge.mjs';
+import { createProjectHubApi, LEDGER_SYNC, PROJECT_HUB_ACTIONS, PROJECT_HUB_PREFIX } from './project-hub-api.mjs';
+import * as processSyncBridge from './project-hub/sync-bridge.mjs';
+import './project-hub/runtime-bootstrap.mjs';
 
 const HOST = '127.0.0.1';
 const MAX_CLIENTS = 16;
@@ -91,6 +102,16 @@ const BOARD_RESOLVE_RE = /^\/board\/resolve\/([0-9A-HJKMNP-TV-Z]{12})\.json$/;
 const BOARD_REPORT_RE = /^\/board\/report\/([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/v\/([1-9][0-9]{0,15})\.json$/;
 const PROJECT_DETAIL_RE = /^\/project-data\/[a-f0-9]{64}\/detail-(prj_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.json$/;
 const PROJECT_INDEX_RE = /^\/project-data\/[a-f0-9]{64}\/index-\d+\.json$/;
+const PROJECT_HUB_PANEL_ASSETS = new Map([
+  ['/project-hub-panel.mjs', Object.freeze({
+    path: fileURLToPath(new URL('./page/project-hub-panel.mjs', import.meta.url)),
+    type: 'text/javascript; charset=utf-8',
+  })],
+  ['/project-hub-panel.css', Object.freeze({
+    path: fileURLToPath(new URL('./page/project-hub-panel.css', import.meta.url)),
+    type: 'text/css; charset=utf-8',
+  })],
+]);
 const SITE_OK = new Set(['same-origin', 'none']);
 const MAX_BODY_BYTES = 4096;
 const MAX_ANSWER_BYTES = 65536;
@@ -283,6 +304,9 @@ export function createBoardServer(options) {
     onBoardDecision,
     canReadProject,
     directionHub,
+    projectHubStore,
+    projectHubSyncBridge = processSyncBridge,
+    getProjectHubAdcStatus,
     lessons,
     bodyTimeoutMs = BODY_TIMEOUT_MS,
     feedbackBodyTimeoutMs = FEEDBACK_BODY_TIMEOUT_MS,
@@ -339,6 +363,19 @@ export function createBoardServer(options) {
       }
       return directionHub.onAction(body);
     });
+  }
+  const projectHub = projectHubStore ? createProjectHubApi({
+    store: projectHubStore,
+    syncBridge: projectHubSyncBridge,
+    getAdcStatus: getProjectHubAdcStatus,
+    onError: err => report('server:sse', err),
+  }) : null;
+  const projectHubDenied = () => typeof canReadProject === 'function' && canReadProject(null) !== true;
+  if (tokenBytes && projectHub) {
+    writeHandlers.set(PROJECT_HUB_ACTIONS, body => (projectHubDenied()
+      ? { status: 403, json: { ok: false, code: 'UNAUTHORIZED' } } : projectHub.action(body)));
+    writeHandlers.set(LEDGER_SYNC, () => (projectHubDenied()
+      ? { status: 403, json: { ok: false, code: 'UNAUTHORIZED' } } : projectHub.sync()));
   }
   if (tokenBytes && lessons) {
     writeHandlers.set('/lessons/action', Object.assign(
@@ -563,7 +600,8 @@ export function createBoardServer(options) {
   function readBody(req, pathname) {
     const maxBytes = pathname === '/feedback' ? MAX_FEEDBACK_BYTES
       : pathname === '/profiles' ? MAX_PROFILES_BYTES
-      : pathname === '/answer' || pathname === '/board/decision' ? MAX_ANSWER_BYTES : MAX_BODY_BYTES;
+      : pathname === '/answer' || pathname === '/board/decision' || pathname === PROJECT_HUB_ACTIONS
+        ? MAX_ANSWER_BYTES : MAX_BODY_BYTES;
     const timeoutMs = pathname === '/feedback' ? feedbackBodyTimeoutMs : bodyTimeoutMs;
     return new Promise((resolve) => {
       if (Number(req.headers['content-length']) > maxBytes) {
@@ -721,7 +759,8 @@ export function createBoardServer(options) {
     if (pathname === '/memento') return !duplicateAnswerKey(text, false) && validMemento(value) ? value : null;
     if (pathname === '/answer' || pathname === '/profiles' || pathname === '/feedback'
       || pathname === '/feedback/action' || pathname === '/projects/registry' || pathname === '/telemetry/office'
-      || pathname === '/board/decision' || pathname === '/lessons/action' || pathname === DIRECTION_ACTION) {
+      || pathname === '/board/decision' || pathname === '/lessons/action' || pathname === DIRECTION_ACTION
+      || pathname === PROJECT_HUB_ACTIONS || pathname === LEDGER_SYNC) {
       const duplicate = duplicateAnswerKey(text, pathname === '/answer');
       if (duplicate) return { [DUPLICATE_KEY]: duplicate };
     }
@@ -736,6 +775,8 @@ export function createBoardServer(options) {
       case '/board/decision': return validBoardDecision(value) ? value : null;
       case DIRECTION_ACTION: return validDirectionAction(value) ? value : null;
       case '/lessons/action': return validLessonActionBody(value) ? value : null;
+      case PROJECT_HUB_ACTIONS: return value; // the project-hub API owns the per-action key sets and answers 400
+      case LEDGER_SYNC: return Object.keys(value).length === 0 ? value : null;
       default: return null;
     }
   }
@@ -774,7 +815,8 @@ export function createBoardServer(options) {
       json(res, refusal[0], { ok: false, code: refusal[1] });
       return;
     }
-    if ((pathname === '/lessons/action' || pathname === DIRECTION_ACTION) && req.url.includes('?')) {
+    if ((pathname === '/lessons/action' || pathname === DIRECTION_ACTION || pathname === PROJECT_HUB_ACTIONS
+      || pathname === LEDGER_SYNC) && req.url.includes('?')) {
       json(res, 400, { ok: false, code: 'BAD_QUERY' });
       return;
     }
@@ -1068,6 +1110,28 @@ export function createBoardServer(options) {
       else await serveLessonGet(req, res);
       return;
     }
+    const panelAsset = projectHub ? PROJECT_HUB_PANEL_ASSETS.get(pathname) : null;
+    if (projectHub?.handlesGet(pathname) || panelAsset) {
+      const site = req.headers['sec-fetch-site'];
+      if (site !== undefined && !SITE_OK.has(site)) {
+        json(res, 403, { ok: false, code: 'FORBIDDEN_SITE' });
+        return;
+      }
+      if (projectHubDenied()) {
+        json(res, 403, { ok: false, code: 'UNAUTHORIZED' });
+        return;
+      }
+      if (panelAsset) {
+        const body = await readFile(panelAsset.path);
+        send(res, 200, panelAsset.type, body);
+        recoverSse();
+        return;
+      }
+      const result = await projectHub.get(pathname, query);
+      json(res, result.status, result.json);
+      if (result.status < 500) recoverSse();
+      return;
+    }
     if (GATED_PATHS.has(pathname) || pathname.startsWith(ASSET_PREFIX) || pathname.startsWith(CONVO_PREFIX)
       || pathname.startsWith('/roadmap-data/') || pathname.startsWith('/project-data/') || pathname.startsWith('/board/')) {
       const site = req.headers['sec-fetch-site'];
@@ -1288,6 +1352,13 @@ export function createBoardServer(options) {
       }, pingMs);
       pingTimer.unref();
       safe(onRecover, 'server:listen');
+      if (projectHub) {
+        try {
+          projectHub.triggerStartupSync().then(null, err => report('server:sse', err));
+        } catch (err) {
+          report('server:sse', err);
+        }
+      }
       return { port };
     }
     const last = candidates[candidates.length - 1];

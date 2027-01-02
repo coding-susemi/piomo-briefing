@@ -1425,15 +1425,56 @@ const FAVICON_HREF = "data:image/svg+xml;charset=utf-8," +
   "%3Ccircle%20fill='%235143bd'%20cx='14.8'%20cy='13.3'%20r='1.05'/%3E" +
   "%3C/svg%3E";
 
+// Server-only launch control. Extend the rail renderer so subsequent board repaints keep the entry.
+function mountProjectHub() {
+  const nonce = document.currentScript.nonce, rail = BriefShell.rail;
+  const button = '<button type="button" class="sh-rb" data-hub-open aria-haspopup="dialog"><span class="sh-ri">' +
+    BriefIcons.icon('layout-grid', 'ic-rail') + '</span><span class="sh-label">프로젝트 허브</span></button>';
+  BriefShell.rail = (model, state) => {
+    const html = rail(model, state);
+    return model?.publicMode || state.publicMode ? html : html.replace('<div class="sh-destinations">', '$&' + button);
+  };
+  let loading, opening;
+  function load(tag, props) {
+    return new Promise((resolve, reject) => {
+      const node = Object.assign(document.createElement(tag), props, { nonce, onload: resolve, onerror: reject });
+      document.head.append(node);
+    });
+  }
+  document.addEventListener('click', async event => {
+    const opener = event.target.closest('[data-hub-open]');
+    if (!opener || opening) return;
+    opening = true;
+    const label = opener.querySelector('.sh-label');
+    opener.setAttribute('aria-busy', 'true');
+    label.textContent = '불러오는 중…';
+    try {
+      await (loading ??= Promise.all([
+        load('link', { rel: 'stylesheet', href: '/project-hub-panel.css' }),
+        load('script', { type: 'module', src: '/project-hub-panel.mjs' })
+      ]));
+      label.textContent = '프로젝트 허브';
+      document.querySelector('[data-hub-open]')?.focus();
+      window.openProjectHub();
+    } catch {
+      loading = null;
+      label.textContent = '허브 다시 시도';
+    } finally {
+      opening = false;
+      opener.removeAttribute('aria-busy');
+    }
+  });
+}
+
 /**
- * The whole board page (all scripts, styles and icons inline, first paint from `vm`). mode 'file' = STATE/index.html,
+ * The whole board shell (inline first paint from `vm`, private hub loaded on demand). mode 'file' = STATE/index.html,
  * 'server' = GET / of the board server; both are built from the same template of this generation.
  * `token` (the board server's per-process write token) is emitted as <meta name="omo-board-token"> in server mode ONLY:
  * the file page, data.js, /data.json and the SSE model never carry it. `nonce`, also server mode only, is the fresh
  * per-response CSP nonce: it is put on the combined <style>, every page script and the bootstrap script. Any nonce that
  * is not 16 bytes as base64 is ignored, so a legacy caller's bytes stay exactly today's.
  */
-export function pageHtml(vm, generation, { mode = 'file', token, nonce, fs = nodeFs } = {}) {
+export function pageHtml(vm, generation, { mode = 'file', token, nonce, projectHub = true, fs = nodeFs } = {}) {
   const read = (name) => name === 'profiles-view.js' ? readProfilesScript(PAGE_DIR, fs) :
     CLASSIC_SCRIPTS.includes(name) ? readClassicScript(PAGE_DIR, name, fs) : fs.readFileSync(join(PAGE_DIR, name), 'utf8');
   const css = PAGE_CSS.map((n) => read(n).replace(/<\/style/gi, '<\\/style')).join('\n');
@@ -1448,7 +1489,9 @@ export function pageHtml(vm, generation, { mode = 'file', token, nonce, fs = nod
     PAGE_JS.map((n) => '<script' + nonceAttr + '>\n' + inlineJs(read(n)) + '\n</script>\n').join('') +
     // Runs after page.js's own DOMContentLoaded start(): first paint uses the inline data,
     // data.js re-injection then only raises the badge for a larger seq.
-    '<script' + nonceAttr + '>\ndocument.addEventListener("DOMContentLoaded", function () { window.__briefData && window.__briefData(' +
+    '<script' + nonceAttr + '>\n' +
+    (nonceAttr && token && projectHub && !vm?.publicMode ? `(${mountProjectHub})();\n` : '') +
+    'document.addEventListener("DOMContentLoaded", function () { window.__briefData && window.__briefData(' +
     scriptJson(vm) + '); });\n</script>\n</body></html>\n';
 }
 

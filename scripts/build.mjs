@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Build: copy sources (with assets/: the page's vendored icons and their licence) to .dist-stage-<pid>, node --check
 // every .mjs/.js, then replace dist/ atomically. On failure keep existing dist, remove stage, exit 1.
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, renameSync, statSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, renameSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { readProfilesScript } from '../src/profiles-script.mjs';
 import { CLASSIC_SCRIPTS, readClassicScript } from '../src/page-script.mjs';
@@ -36,8 +36,20 @@ try {
   // Validate the staged pair, not just the working source, before touching old dist.
   readProfilesScript(join(STAGE, 'src', 'page'));
   for (const name of CLASSIC_SCRIPTS) readClassicScript(join(STAGE, 'src', 'page'), name);
+  // Same VM as the whole-page fixture check; include the larger private shell and its lazy entry.
+  const { pageHtml } = await import(pathToFileURL(join(STAGE, 'src', 'render.mjs')));
+  const vm = JSON.parse(readFileSync(join(REPO, 'test', 'fixtures', 'view-model-board.json'), 'utf8'));
+  const limit = 1_050_000;
+  for (const ext of ['mjs', 'css']) {
+    if (!statSync(join(STAGE, 'src', 'page', `project-hub-panel.${ext}`)).size) throw new Error(`empty project hub ${ext}`);
+  }
+  for (const opts of [{ mode: 'file' }, { mode: 'server', token: 'b'.repeat(64), nonce: 'a'.repeat(22) + '==', projectHub: true }]) {
+    const bytes = Buffer.byteLength(pageHtml(vm, opts.mode === 'file' ? 7 : 999999, opts));
+    if (bytes > limit) throw new Error(`${opts.mode} HTML shell ${bytes} B exceeds ${limit} B`);
+    console.log(`${opts.mode} HTML shell ${bytes} B`);
+  }
   for (const f of listJs(STAGE)) {
-    const r = spawnSync(process.execPath, ['--check', f], { encoding: 'utf8' });
+    const r = spawnSync(process.execPath, ['--check', f], { encoding: 'utf8', windowsHide: true });
     if (r.status !== 0) throw new Error('syntax check failed: ' + f + '\n' + (r.stderr || r.stdout));
   }
   const tmpDist = join(REPO, '.dist-new-' + process.pid);

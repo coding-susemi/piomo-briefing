@@ -4,6 +4,7 @@ import nodeFs from 'node:fs';
 import { homedir } from 'node:os';
 import { join, posix, relative, win32 } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { classifyProject, UNCLASSIFIED_SLUG } from './project-hub/identity.mjs';
 import { redactText } from './redact-patterns.mjs';
 
 const freeze = Object.freeze;
@@ -256,6 +257,7 @@ const pendingDevice = new Set(`pending awaiting_owner waiting_for_owner awaiting
   needs_owner owner_required pending_owner pending_device_test pending_install awaiting_device_test`.split(/\s+/));
 
 const normalize = value => value.normalize('NFKC').replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '');
+const GIT_SHA = /^[0-9a-f]{7,40}$/i;
 const textLike = value => typeof value === 'string' || Number.isFinite(value);
 const foldToken = token => normalize(String(token)).toLowerCase();
 function denied(value, tokens) {
@@ -328,9 +330,17 @@ function snapshot(source, parts, coverage, { lanesDenyOk = false } = {}) {
     const row = {};
     for (const [key, value] of Object.entries(record)) {
       if (!allowed.has(key)) continue;
+      // Local references are derived from the raw value first: the general sanitizer below strips paths and
+      // redacts every 32+ hex run, which would erase a full 40-char commit SHA and the cwd's project-hub slug.
       if (key === 'cwd') {
         const cwd = typeof value === 'string' && privateCwd(value);
-        if (cwd) row.cwd = cwd;
+        if (cwd) {
+          row.cwd = cwd;
+          const { projectSlug } = classifyProject({ cwd: value });
+          if (projectSlug !== UNCLASSIFIED_SLUG) row.projectSlug = projectSlug;
+        }
+      } else if (key === 'commit' && typeof value === 'string' && GIT_SHA.test(value.trim()) && !denied(value.trim(), deny)) {
+        row.commit = value.trim().toLowerCase();
       } else if (flags.has(key)) {
         if (typeof value === 'boolean') row[key] = value;
       } else if (lists.has(key)) {
@@ -375,6 +385,8 @@ function snapshot(source, parts, coverage, { lanesDenyOk = false } = {}) {
   }
   const reject = () => { throw new TypeError('read-only lanes'); };
   for (const method of ['set', 'delete', 'clear']) Object.defineProperty(lanes, method, { value: reject });
+  // Legacy lanes/ records are evidence only: they can never write or complete a canonical project-hub item.
+  Object.defineProperties(lanes, { readOnly: { value: true }, denyComplete: { value: true } });
   const complete = coverage.queue === 'ok' && lanesDenyOk;
   denyContextByQueue.set(queue, { deny, complete });
   return freeze({ queue: freeze(queue), lanes: freeze(lanes), coverage: freeze(coverage) });
